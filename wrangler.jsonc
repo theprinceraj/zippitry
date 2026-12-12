@@ -1,5 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // Top level is local dev and tests only. Deploy with CLOUDFLARE_ENV=staging|production
+  // (see README "Environments"). The D1 id below is a placeholder, not a real database.
   "name": "zippitry",
   "main": "./workers/app.ts",
   "compatibility_date": "2026-12-08",
@@ -7,4 +9,40 @@
     "enabled": true,
   },
   "upload_source_maps": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "zippitry-local",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+  "r2_buckets": [{ "binding": "TRIAL_BUCKET", "bucket_name": "zippitry-trial-local" }],
+  "env": {
+    // Worker zippitry-staging: `main` deploys here; PR previews are versions of it, so they share these bindings.
+    "staging": {
+      "workers_dev": true,
+      "preview_urls": true,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "zippitry-staging",
+          "database_id": "60c3f9f2-04e4-44ad-8747-25cac667dabb",
+        },
+      ],
+      "r2_buckets": [{ "binding": "TRIAL_BUCKET", "bucket_name": "zippitry-trial-staging" }],
+    },
+    // Worker zippitry-production: on workers.dev until the root domain and routes land (#46).
+    "production": {
+      "workers_dev": true,
+      "preview_urls": false,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "zippitry-production",
+          "database_id": "675304f9-4414-4a62-92b1-b72eef8be9df",
+        },
+      ],
+      "r2_buckets": [{ "binding": "TRIAL_BUCKET", "bucket_name": "zippitry-trial-production" }],
+    },
+  },
 }
