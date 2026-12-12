@@ -20,7 +20,15 @@ function gh(args) {
 const ghJson = (args) => JSON.parse(gh(args));
 
 function statusField() {
-  const { fields } = ghJson(["project", "field-list", PROJECT, "--owner", OWNER, "--format", "json"]);
+  const { fields } = ghJson([
+    "project",
+    "field-list",
+    PROJECT,
+    "--owner",
+    OWNER,
+    "--format",
+    "json",
+  ]);
   const field = fields.find((f) => f.name === "Status");
   if (!field) throw new Error("Project has no Status field");
   const option = (name) => {
@@ -36,11 +44,32 @@ function projectId() {
 }
 
 function items() {
-  return ghJson(["project", "item-list", PROJECT, "--owner", OWNER, "--limit", "1000", "--format", "json"]).items;
+  return ghJson([
+    "project",
+    "item-list",
+    PROJECT,
+    "--owner",
+    OWNER,
+    "--limit",
+    "1000",
+    "--format",
+    "json",
+  ]).items;
 }
 
 function issues() {
-  const list = ghJson(["issue", "list", "-R", REPO, "--state", "all", "--limit", "1000", "--json", "number,state,body,title,milestone"]);
+  const list = ghJson([
+    "issue",
+    "list",
+    "-R",
+    REPO,
+    "--state",
+    "all",
+    "--limit",
+    "1000",
+    "--json",
+    "number,state,body,title,milestone",
+  ]);
   return new Map(list.map((i) => [i.number, i]));
 }
 
@@ -52,8 +81,18 @@ function dependsOn(body) {
 }
 
 function setStatus(itemId, optionName, ctx) {
-  gh(["project", "item-edit", "--id", itemId, "--project-id", ctx.projectId,
-      "--field-id", ctx.field.id, "--single-select-option-id", ctx.field.option(optionName)]);
+  gh([
+    "project",
+    "item-edit",
+    "--id",
+    itemId,
+    "--project-id",
+    ctx.projectId,
+    "--field-id",
+    ctx.field.id,
+    "--single-select-option-id",
+    ctx.field.option(optionName),
+  ]);
 }
 
 function issueItem(all, number) {
@@ -74,7 +113,7 @@ if (cmd === "ready") {
     .filter((i) => i.content?.type === "Issue" && i.status === "Ready")
     .map((i) => byNum.get(i.content.number))
     .filter((i) => i && i.state === "OPEN")
-    .sort((a, b) => milestoneOrder(a) - milestoneOrder(b) || a.number - b.number);
+    .toSorted((a, b) => milestoneOrder(a) - milestoneOrder(b) || a.number - b.number);
   if (!ready.length) console.log("No Ready issues. Run `promote` after merges.");
   for (const i of ready) console.log(`#${i.number}\t${i.milestone?.title ?? "-"}\t${i.title}`);
 } else if (cmd === "start") {
@@ -97,7 +136,9 @@ if (cmd === "ready") {
     const open = deps.filter((d) => byNum.get(d)?.state !== "CLOSED");
     if (open.length) continue;
     if (!dryRun) setStatus(item.id, "Ready", ctx);
-    console.log(`${dryRun ? "[dry-run] " : ""}#${issue.number} -> Ready${deps.length ? ` (deps ${deps.map((d) => "#" + d).join(", ")} closed)` : " (no deps)"}`);
+    console.log(
+      `${dryRun ? "[dry-run] " : ""}#${issue.number} -> Ready${deps.length ? ` (deps ${deps.map((d) => "#" + d).join(", ")} closed)` : " (no deps)"}`,
+    );
     moved++;
   }
   if (!moved) console.log("Nothing to promote.");

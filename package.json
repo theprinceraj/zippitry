@@ -9,7 +9,11 @@
     "preview": "npm run build && vite preview",
     "cf-typegen": "wrangler types",
     "postinstall": "wrangler types",
-    "check": "npm run typecheck"
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run"
   },
   "dependencies": {
     "isbot": "^5.1.36",
@@ -19,14 +23,19 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/vitest-plugin": "^1.11.3",
     "@react-router/dev": "^8.5.3",
     "@tailwindcss/vite": "^4.2.2",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "tailwindcss": "^4.2.2",
     "typescript": "^5.9.3",
     "vite": "^8.0.3",
+    "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
   }
 }
