@@ -35,7 +35,7 @@ Zippitry lets creators publish resources behind follow/like/email gates on `<han
 
 ## Project board
 
-Board: https://github.com/users/theprinceraj/projects/2. Columns: Backlog → Ready → In progress → In review → Done. GitHub workflows handle: new items → Backlog, PR linked → In review, changes requested → In progress, merged/closed → Done, reopened → Ready. `scripts/board.mjs` handles the rest (steps 1–2 above). When writing a new issue, list blocking issues under a `Depends on` heading (`##` or `###`, as the issue form makes) as `- #<n>`; `promote` reads only that heading.
+Board: https://github.com/users/theprinceraj/projects/2. Columns: Backlog → Ready → In progress → In review → Done. Only issues are cards; a PR moves its issue's card through `Closes #<n>`. GitHub workflows handle: new issues → Backlog, PR linked → In review, changes requested → In progress, merged/closed → Done, reopened → Ready. `scripts/board.mjs` handles the rest (steps 1–2 above). When writing a new issue, list blocking issues under a `Depends on` heading (`##` or `###`, as the issue form makes) as `- #<n>`; `promote` reads only that heading.
 
 ## Agent guide
 
