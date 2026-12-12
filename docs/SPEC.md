@@ -20,7 +20,7 @@ Principles:
 | Topic | Decision |
 |---|---|
 | Hosting | Cloudflare Workers (one Worker), D1, R2, Queues, KV, Analytics Engine, Turnstile |
-| Framework | React Router v7 (framework mode) on Workers, server-rendered (X link cards need server-rendered meta tags) |
+| Framework | React Router v8 (framework mode) on Workers, server-rendered (X link cards need server-rendered meta tags) |
 | Creator auth | Sign in with X, Sign in with Google |
 | Tenancy | One owner per workspace (tenant). A user owns 0 or 1 workspace. Pooled tenancy layer (§4) |
 | URLs | `<root>` marketing, `app.<root>` dashboard and admin, `<handle>.<root>` public creator site. Root domain undecided, set in config |
@@ -36,7 +36,7 @@ Principles:
 
 ## 3. Stack
 
-- **App:** React Router v7 + `@cloudflare/vite-plugin`, TypeScript, Tailwind CSS v4
+- **App:** React Router v8 + `@cloudflare/vite-plugin`, TypeScript, Tailwind CSS v4
 - **DB:** D1 + Drizzle ORM (migrations through `drizzle-kit` → `wrangler d1 migrations`)
 - **Validation:** Zod, with schemas derived from the Drizzle tables by `drizzle-zod` ([ADR-0003](adr/0003-db-types-and-validation.md))
 - **OAuth clients:** `oauth4webapi` (maintained, standards-based, runs on Workers) for all three flows: X (OAuth 2.0 + PKCE), Google (OIDC, with ID-token validation) and Cloudflare (authorization code + client secret). Sessions are our own (D1 `sessions` table). `arctic` was dropped because it was deprecated in July 2026
@@ -222,7 +222,7 @@ Small milestones on purpose (ADR-0001): each is a few PRs and ends in something 
 | # | Milestone | Done when |
 |---|---|---|
 | M0 | Factory & environments | CI required on `main`; preview deploy per PR, staging on merge, prod on tag with approval; D1 per environment |
-| M1 | App scaffold | React Router v7 app runs on Workers locally and in preview; `npm run check` (typecheck, lint, Vitest in Workers pool) passes; design tokens and fonts in place |
+| M1 | App scaffold | React Router v8 app runs on Workers locally and in preview; `npm run check` (typecheck, lint, Vitest in Workers pool) passes; design tokens and fonts in place |
 | M2 | Host routing | apex / `app` / `<handle>` hosts route to the right app sections locally (`*.localhost`) and in preview; reserved handles rejected |
 | M3 | Data & tenancy layer | Drizzle schema for users, auth_accounts, sessions, tenants; migrations apply in CI; `TenantScope` + scoped repo + lint test that fails on raw tenant-table access |
 | M4 | Creator sign-in | Google and X sign-in via `oauth4webapi`; D1 sessions; sign-out; protected `app.` routes |
