@@ -29,6 +29,8 @@ jobs:
         run: npm run build
         env:
           CLOUDFLARE_ENV: staging
+          # Previews only: serves /_dev/ui (the UI kit). deploy.yml never sets it, so staging and prod 404.
+          VITE_DEV_UI: "1"
       - name: Upload preview version
         id: upload
         env:
