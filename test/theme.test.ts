@@ -85,6 +85,8 @@ describe("POST /_theme", () => {
       const res = await postTheme({ theme, redirectTo: "/_dev/ui" });
       expect(res.status).toBe(302);
       expect(res.headers.get("Location")).toBe("/_dev/ui");
+      // Fetcher submissions replace the history entry instead of pushing one per click.
+      expect(res.headers.get("X-Remix-Replace")).toBe("true");
       expect(res.headers.get("Set-Cookie")).toBe(
         `theme=${theme}; Max-Age=31536000; Path=/; SameSite=Lax; HttpOnly`,
       );
@@ -110,6 +112,17 @@ describe("POST /_theme", () => {
     }
   });
 
+  it("accepts a same-origin submission", async () => {
+    const res = await postTheme({ theme: "dark" }, { Origin: "http://localhost" });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Set-Cookie")).toContain("theme=dark");
+  });
+
+  it("404s on GET", async () => {
+    const res = await exports.default.fetch("http://localhost/_theme");
+    expect(res.status).toBe(404);
+  });
+
   it("rejects a cross-origin submission", async () => {
     const res = await postTheme({ theme: "dark" }, { Origin: "https://evil.com" });
     expect(res.status).toBe(403);
@@ -128,6 +141,11 @@ describe("root theme", () => {
   it("renders data-theme from the cookie", async () => {
     expect(await htmlTag("theme=dark")).toContain('data-theme="dark"');
     expect(await htmlTag("theme=light")).toContain('data-theme="light"');
+  });
+
+  it("varies HTML on the cookie", async () => {
+    const res = await exports.default.fetch("http://localhost/_dev/ui");
+    expect(res.headers.get("Vary")).toContain("Cookie");
   });
 
   it("renders no data-theme without a valid cookie (System)", async () => {

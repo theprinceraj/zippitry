@@ -17,6 +17,9 @@ export function loader({ request }: Route.LoaderArgs) {
   return { theme: parseThemeCookie(request.headers.get("Cookie")) };
 }
 
+// The HTML differs by the theme cookie; keep any cache from serving one theme to everyone.
+export const headers: Route.HeadersFunction = () => ({ Vary: "Cookie" });
+
 export const links: Route.LinksFunction = () => [
   {
     rel: "preload",

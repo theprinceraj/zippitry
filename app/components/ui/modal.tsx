@@ -11,18 +11,22 @@ export type ModalProps = {
 };
 
 // Native <dialog>: showModal() traps focus and makes the page inert; the browser
-// returns focus to the opener on close. Escape fires "close", which we report up.
+// returns focus to the opener on close. Escape and the Close button both end in the native "close"
+// event, the only path to onClose. The backdrop colour is literal: ::backdrop does not inherit
+// custom properties before Chrome 122 / Safari 17.4.
 export function Modal({ open, onClose, title, description, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
 
+  // No deps: re-sync with the prop on every render, so a parent that left `open` true after an
+  // Escape still reopens the dialog on its next render.
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
-  }, [open]);
+  });
 
   return (
     <dialog
@@ -30,7 +34,7 @@ export function Modal({ open, onClose, title, description, children }: ModalProp
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onClose={onClose}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-scrim/40"
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-[rgb(28_26_23/0.4)]"
     >
       <h2 id={titleId} className="font-display text-3xl">
         {title}
@@ -42,7 +46,7 @@ export function Modal({ open, onClose, title, description, children }: ModalProp
       )}
       {children && <div className="mt-4">{children}</div>}
       <div className="mt-6 flex justify-end">
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" onClick={() => ref.current?.close()}>
           Close
         </Button>
       </div>
