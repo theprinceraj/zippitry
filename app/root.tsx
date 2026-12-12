@@ -5,14 +5,43 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useFetcher,
+  useRouteLoaderData,
 } from "react-router";
 
 import type { Route } from "./+types/root";
 import "./app.css";
+import { isThemePreference, parseThemeCookie, THEME_FETCHER_KEY } from "./lib/theme";
+
+// Theme from the cookie, so the first paint is already in the chosen theme (null = System).
+export function loader({ request }: Route.LoaderArgs) {
+  return { theme: parseThemeCookie(request.headers.get("Cookie")) };
+}
+
+// The HTML differs by the theme cookie; keep any cache from serving one theme to everyone.
+// React Router uses the deepest route's `headers`: a child route that exports its own must keep
+// `parentHeaders` (or at least Vary: Cookie).
+export const headers: Route.HeadersFunction = () => ({ Vary: "Cookie" });
+
+export const links: Route.LinksFunction = () => [
+  {
+    rel: "preload",
+    href: "/fonts/geist-latin.woff2",
+    as: "font",
+    type: "font/woff2",
+    crossOrigin: "anonymous",
+  },
+];
 
 export function Layout({ children }: { children: React.ReactNode }) {
+  // Undefined when the root loader itself failed; the page then falls back to System.
+  const saved = useRouteLoaderData<typeof loader>("root")?.theme ?? undefined;
+  // While the toggle's request is in flight, show the chosen theme at once instead of waiting
+  // for the cookie round trip and the loader revalidation that follows it.
+  const pending = useFetcher({ key: THEME_FETCHER_KEY }).formData?.get("theme");
+  const theme = isThemePreference(pending) ? (pending === "system" ? undefined : pending) : saved;
   return (
-    <html lang="en">
+    <html lang="en" data-theme={theme}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />

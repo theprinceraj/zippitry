@@ -30,7 +30,7 @@ Principles:
 | Visitor entry | Direct resource link, "paste the post link" matching, creator profile page |
 | Gates v1 | Honor follow/subscribe/like (X, Instagram, TikTok, YouTube), email capture (unverified) |
 | Editor | Notion-style block editor |
-| Design | Shara-like: light theme, Instrument Serif display + Geist / Geist Mono, cards, smooth unlock animation, our own brand |
+| Design | Shara-like: light and dark themes on the same tokens, everywhere (System default via `prefers-color-scheme`; System/Light/Dark toggle stored in a first-party `theme` cookie and rendered server-side, no flash), Instrument Serif display + Geist / Geist Mono, cards, smooth unlock animation, our own brand |
 | Billing | None in v1 |
 | Admin | Minimal: reports, suspend workspace or resource, basic stats |
 
@@ -211,6 +211,7 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 
 ## 10. Security
 - Session cookie: `__Host-` prefix, HttpOnly, Secure, SameSite=Lax, on `app.<root>`. The session token is stored hashed.
+- Cookies on `<handle>.<root>`: only the signed unlock cookie (`zp_u`, §7) and the functional `theme` preference (§2), both first-party and HttpOnly. "Cookieless" creator pages means no tracking or analytics cookies; adding any other cookie there needs an ADR.
 - CSRF: SameSite plus Origin header check on mutations.
 - Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys.
 - Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.
