@@ -30,7 +30,7 @@ export function Modal({ open, onClose, title, description, children }: ModalProp
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onClose={onClose}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-ink/40"
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-scrim/40"
     >
       <h2 id={titleId} className="font-display text-3xl">
         {title}

@@ -5,6 +5,7 @@ import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Modal } from "~/components/ui/modal";
 import { Pill } from "~/components/ui/pill";
+import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { isDevUiEnabled } from "~/lib/dev-ui";
 
 export function loader() {
@@ -24,7 +25,10 @@ export default function DevUi() {
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-10 px-6 py-12">
       <header>
-        <p className="font-mono text-xs text-muted uppercase">/_dev/ui</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="font-mono text-xs text-muted uppercase">/_dev/ui</p>
+          <ThemeToggle />
+        </div>
         <h1 className="mt-2 font-display text-5xl">
           UI kit <em>preview</em>
         </h1>

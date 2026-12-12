@@ -5,10 +5,17 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useRouteLoaderData,
 } from "react-router";
 
 import type { Route } from "./+types/root";
 import "./app.css";
+import { parseThemeCookie } from "./lib/theme";
+
+// Theme from the cookie, so the first paint is already in the chosen theme (null = System).
+export function loader({ request }: Route.LoaderArgs) {
+  return { theme: parseThemeCookie(request.headers.get("Cookie")) };
+}
 
 export const links: Route.LinksFunction = () => [
   {
@@ -21,8 +28,10 @@ export const links: Route.LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
+  // Undefined when the root loader itself failed; the page then falls back to System.
+  const theme = useRouteLoaderData<typeof loader>("root")?.theme ?? undefined;
   return (
-    <html lang="en">
+    <html lang="en" data-theme={theme}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
