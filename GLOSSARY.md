@@ -1,0 +1,67 @@
+---
+documentLanguage: en
+---
+
+# Glossary
+
+One entry per term: definition, boundaries, one resolved ambiguity. Agents write here the moment a term is settled. Vocabulary here is law for all specs, tickets, and code naming. Ship-specific terms only: a concept any sea chart carries does not get an entry.
+
+## Creator
+- Definition: the person who owns a workspace and publishes resources.
+- Boundary: is the signed-in owner, not the visitor.
+- Avoid: "user" when the creator is meant (`users` is the auth table for anyone who signs in).
+- Resolved ambiguity: one creator owns exactly one workspace in v1.
+
+## Workspace (tenant)
+- Definition: a creator's isolated space, served at `<handle>.<root>`; the row in `tenants`.
+- Boundary: is the unit of data isolation (`tenant_id`), not a team; v1 has no members besides the owner.
+- Avoid: "organization", "account", "site".
+- Resolved ambiguity: code says `tenant`/`tenantId`; UI copy says "workspace" only where needed, otherwise "your page".
+
+## Visitor
+- Definition: an anonymous person viewing a creator's public pages and passing gates.
+- Boundary: never has an account; identified only by the unlock cookie.
+- Avoid: "follower", "fan", "user".
+- Resolved ambiguity: an email captured by an email gate makes a lead, not an account.
+
+## Resource
+- Definition: one publishable item (blocks + files + gates) at `<handle>.<root>/r/<slug>`.
+- Boundary: is the thing being unlocked, not a single file.
+- Avoid: "post" (that means a social-media post), "asset", "drop".
+- Resolved ambiguity: a resource may have zero files (prompt/text only).
+
+## Gate
+- Definition: one condition a visitor completes to unlock a resource (`follow`, `like`, `email`).
+- Boundary: all gates on a resource must be completed (AND), shown as numbered steps.
+- Avoid: "lock", "wall", "task".
+- Resolved ambiguity: social gates are honor gates in v1.
+
+## Honor gate
+- Definition: a gate where we open the platform's follow/like/subscribe page and trust the visitor's "Done" after a short delay.
+- Boundary: never calls a platform API; bypassable by design.
+- Avoid: "verified", "checked" in UI copy for these gates.
+- Resolved ambiguity: YouTube subscribe is also an honor gate (decided 2026-12-12).
+
+## Unlock
+- Definition: the moment all gates on a resource are completed; recorded in the signed `zp_u` cookie on the creator's subdomain.
+- Boundary: per resource, per browser; not an account entitlement.
+- Avoid: "purchase", "access grant".
+- Resolved ambiguity: the cookie lasts 30 days.
+
+## Post link
+- Definition: a URL of a creator's social post (X, Instagram, TikTok, YouTube) linked to a resource in `resource_posts`.
+- Boundary: used for "paste the post link" matching and attribution; not a gate.
+- Avoid: "source link", "tweet" (platform-specific).
+- Resolved ambiguity: matching is by platform + post ID within one workspace.
+
+## Trial storage
+- Definition: up to 50 MB of a creator's files kept on our R2 before they connect Cloudflare.
+- Boundary: moved automatically to the creator's bucket on connect, then deleted from ours.
+- Avoid: "free tier".
+- Resolved ambiguity: avatars and covers are not trial storage; they always live on our R2.
+
+## Connect Cloudflare
+- Definition: the one-time Cloudflare OAuth flow that creates the creator's bucket, CORS and bucket-scoped R2 keys, after which the OAuth token is discarded.
+- Boundary: we keep only the encrypted bucket-scoped keys (`storage_conns`).
+- Avoid: "link storage", "BYO setup".
+- Resolved ambiguity: a broken connection (keys revoked, bucket gone) is shown as "Reconnect", never as an R2 error to visitors.

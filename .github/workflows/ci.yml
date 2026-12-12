@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect app
+        id: app
+        run: |
+          if [ -f package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.app.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        if: steps.app.outputs.present == 'true'
+        run: npm ci
+      - name: Typecheck, lint, test
+        if: steps.app.outputs.present == 'true'
+        run: npm run check
+      - name: No app yet
+        if: steps.app.outputs.present != 'true'
+        run: echo "No package.json yet; nothing to check (scaffold arrives in milestone M1)."
