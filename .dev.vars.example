@@ -1,0 +1,19 @@
+# Copy to .dev.vars for local dev. Never commit real values.
+# Names follow SPEC §10; each is a Workers secret in staging and production.
+
+# AES-GCM master key that encrypts creators' R2 secrets (storage_conns.secret_ct)
+STORAGE_KEK=
+# HMAC key that signs the zp_u unlock cookie
+COOKIE_HMAC_KEY=
+
+# OAuth client secrets
+X_CLIENT_SECRET=
+GOOGLE_CLIENT_SECRET=
+CLOUDFLARE_CLIENT_SECRET=
+
+# Turnstile (email gate, post-link match, report form)
+TURNSTILE_SECRET_KEY=
+
+# S3 API keys for our trial R2 bucket (presigned uploads/downloads)
+TRIAL_R2_ACCESS_KEY_ID=
+TRIAL_R2_SECRET_ACCESS_KEY=
