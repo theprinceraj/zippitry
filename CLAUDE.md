@@ -1,0 +1,38 @@
+# Zippitry — Agent & Human Shipyard
+
+Zippitry lets creators publish resources behind follow/like/email gates on `<handle>.<root>`. Product and technical source of truth: `docs/SPEC.md`. This file holds only the rules that cannot be looked up there or in code.
+
+## How work flows (do these in order)
+
+1. **Pick one issue.** Work comes only from GitHub issues in `theprinceraj/zippitry` (milestones = phases, see SPEC §11). If a change has no issue, open one first using a template in `.github/ISSUE_TEMPLATE/`. Done when you have an issue number. Why: the issue carries the acceptance criteria the reviewer checks against.
+2. **Branch** `<issue-number>-<short-slug>` from `main`. Never commit to `main`. Why: `main` is protected and deploys to staging.
+3. **Stay inside the issue.** One PR per issue, ideally < 400 changed lines excluding lockfiles and generated migrations. If the work grows, split it into a new issue instead of widening the PR. Why: small PRs are what keep an AI-built product from accumulating bugs; the owner reviews every PR.
+4. **Prove it.** Run typecheck, lint and tests locally (`npm run check` once it exists) and add tests for the behavior in the acceptance criteria. Done when all pass and each criterion is ticked in the PR body.
+5. **Open the PR** with `.github/pull_request_template.md`, linking `Closes #<n>`. The owner merges; agents never merge, approve, or push to `main`.
+
+## Architecture principles (violations block review)
+
+- **Tenant scope on every tenant query.** Tenant-owned tables are read and written only through `app/server/repo/**`, whose functions take `TenantScope` first. Cross-tenant access uses the explicit `PLATFORM_SCOPE` and appears only in admin code and background jobs. Why: D1 has no row-level security; this is the only isolation between creators.
+- **The Worker never carries creator file bytes.** Uploads and downloads use presigned R2 URLs straight between browser and bucket. Allowed exceptions: the 50 MB trial migration job and avatar/cover images (≤ 1 MB, our R2). Why: creators bring their own R2 so our costs stay flat.
+- **Creator R2 secrets never leave the server.** Decrypt only inside the request that signs a URL; never log, return, or put them in client bundles. Why: a leak exposes a creator's bucket.
+- **No third-party scripts on `<handle>.<root>`.** Creator analytics are written server-side to Analytics Engine; PostHog loads only on `app.<root>` and the marketing site. Why: visitors arrive in in-app browsers; pages must stay fast, cookieless and unblockable.
+- **Gated content never renders before unlock.** Gated blocks and `/d/:fileId` check the signed unlock cookie on the server; hiding with CSS/JS is not gating. Why: page source is readable by anyone.
+- **Honor gates are labelled honestly.** No v1 gate calls a social-platform API; creator UI must not claim a follow/like was verified. Why: misleading creators is a product-trust bug.
+
+## Project conventions
+
+- Stack decisions and their reasons live in `docs/SPEC.md` §2–3 and `docs/adr/`. Adding a runtime dependency not listed there needs an ADR. Why: agents otherwise pull in overlapping libraries (e.g. the deprecated `arctic`).
+- Every D1 schema change ships as a Drizzle-generated migration in the same PR as the code using it. Why: preview, staging and prod each have their own D1 and apply migrations in CI.
+- Local dev uses `*.localhost` subdomains (`app.localhost`, `<handle>.localhost`); never hard-code the root domain, read it from config. Why: the production domain is undecided (SPEC §12).
+- Commits and PRs carry no AI-attribution trailers or footers.
+
+## Shared background
+
+- Product + technical spec: `docs/SPEC.md`
+- Decision records: `docs/adr/` (one file per load-bearing decision, numbered)
+- Glossary: `GLOSSARY.md` — on term conflicts GLOSSARY.md wins; record a new term the moment it settles.
+
+## Agent guide
+
+- Delivery follows plan → execute → review → verify. `/oh-my-claudecode:launch` is an optional governed pipeline; invoke it explicitly.
+- When a deferred surface first appears (`docs/standards/`, `docs/business/`, `design-system/`, `.omc/skills/`, `scripts/`), add an index line for it here in the same change.

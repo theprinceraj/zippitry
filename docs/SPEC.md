@@ -213,14 +213,31 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 - Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.
 - Uploads: per-file size limit (default 2 GB), executable files blocked by default, and the content type stored for reference only.
 
-## 11. Phases
+## 11. Milestones
 
-| Phase | Scope | Done when |
+Small milestones on purpose (ADR-0001): each is a few PRs and ends in something testable. They are GitHub milestones `M0`–`M18`; issues inside them carry the acceptance criteria. Gates (M9) come before file storage (M12) so files are gated from the first upload.
+
+| # | Milestone | Done when |
 |---|---|---|
-| **1. Foundation** | Scaffold, host routing, D1 schema and migrations, tenancy layer + lint test, X/Google sign-in, onboarding, block editor, resource CRUD, public profile and resource pages (text only, no gates) | A creator signs in, claims a handle, and publishes a text resource that renders at `handle.localhost` |
-| **2. Storage** | Trial uploads and downloads, Cloudflare OAuth connect, bucket-scoped keys, migration queue, health cron, zip in the browser | Files upload straight to R2, download through presigned links, and migrate when the creator connects |
-| **3. Gates** | Honor gates + modal (X, IG, TikTok, YouTube), email gate + leads, unlock cookie, paste-link matching | Every gate type unlocks correctly; content is never served before an unlock |
-| **4. Ops** | Admin area, reports, Analytics Engine creator stats + nightly D1 rollup, share links per platform, PostHog milestones, Turnstile, rate limits, polish | Admin can suspend; creators see funnel and top-post stats; PostHog shows the onboarding funnel |
+| M0 | Factory & environments | CI required on `main`; preview deploy per PR, staging on merge, prod on tag with approval; D1 per environment |
+| M1 | App scaffold | React Router v7 app runs on Workers locally and in preview; `npm run check` (typecheck, lint, Vitest in Workers pool) passes; design tokens and fonts in place |
+| M2 | Host routing | apex / `app` / `<handle>` hosts route to the right app sections locally (`*.localhost`) and in preview; reserved handles rejected |
+| M3 | Data & tenancy layer | Drizzle schema for users, auth_accounts, sessions, tenants; migrations apply in CI; `TenantScope` + scoped repo + lint test that fails on raw tenant-table access |
+| M4 | Creator sign-in | Google and X sign-in via `oauth4webapi`; D1 sessions; sign-out; protected `app.` routes |
+| M5 | Onboarding & profile | Claim a handle (prefilled from X); edit name, bio, socials; avatar upload to our R2 served via `/_img` |
+| M6 | Resources (text) | Create, edit metadata, slug, draft/publish, delete; resources list in the dashboard |
+| M7 | Block editor | BlockNote with custom blocks (prompt, steps, callout, video, image, file list placeholder); JSON saved; our own read-only renderer |
+| M8 | Public pages | `<handle>.<root>` profile and `/r/:slug` render server-side in the Shara-like design with correct OG/X card meta |
+| M9 | Unlock core & honor gates | Gate editor; numbered gate modal; honor gates for X, IG, TikTok, YouTube; signed `zp_u` cookie; gated blocks never rendered before unlock |
+| M10 | Email gate & leads | Email gate with Turnstile; `leads` table; leads page with CSV export |
+| M11 | Post links & matching | Creators attach post links; "paste the post link" box matches X/IG/TikTok/YouTube URLs; suggestion on no match |
+| M12 | Trial storage | Presigned uploads to our trial bucket with 50 MB quota; file list block; gated `/d/:fileId` downloads; browser-built "download all" zip |
+| M13 | Connect Cloudflare | Spike confirms OAuth scopes (or picks fallback, recorded as an ADR); bucket + CORS + bucket-scoped keys created; secrets encrypted; probe passes; OAuth token discarded |
+| M14 | BYO storage operations | Uploads/downloads use the creator's bucket; trial files migrate via Queue; daily health check with reconnect banner |
+| M15 | Creator analytics | Analytics Engine events, dashboard funnel/top resources/top posts, share links per platform (`?s=`), nightly rollup into `stats_daily` |
+| M16 | Product analytics | PostHog on `app.` and marketing only; server-side milestone events; onboarding funnel visible |
+| M17 | Admin & reports | Report form; admin reports list; suspend/restore workspace and resource; `admin_audit` |
+| M18 | Hardening & launch | Rate limiting, security review, error monitoring, production domain and OAuth apps, launch checklist |
 
 ## 12. Open items
 
