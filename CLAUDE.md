@@ -4,8 +4,8 @@ Zippitry lets creators publish resources behind follow/like/email gates on `<han
 
 ## How work flows (do these in order)
 
-1. **Pick one issue.** Work comes only from GitHub issues in `theprinceraj/zippitry` (milestones = phases, see SPEC §11). If a change has no issue, open one first using a template in `.github/ISSUE_TEMPLATE/`. Done when you have an issue number. Why: the issue carries the acceptance criteria the reviewer checks against.
-2. **Branch** `<issue-number>-<short-slug>` from `main`. Never commit to `main`. Why: `main` is protected and deploys to staging.
+1. **Pick one issue.** Run `node scripts/board.mjs promote`, then `node scripts/board.mjs ready`, and take the first Ready issue unless the owner named one. Work comes only from GitHub issues in `theprinceraj/zippitry` (milestones = phases, see SPEC §11). If a change has no issue, open one first using a template in `.github/ISSUE_TEMPLATE/`. Done when you have an issue number. Why: the issue carries the acceptance criteria the reviewer checks against; `promote` moves issues whose "Depends on" issues are all closed from Backlog to Ready, which GitHub's board workflows cannot do.
+2. **Mark it started and branch.** Run `node scripts/board.mjs start <n>`, then branch `<issue-number>-<short-slug>` from an up-to-date `main`. Never commit to `main`. Done when the board shows the issue In progress. Why: the owner reads the board to see what is being worked on; `main` is protected and deploys to staging.
 3. **Stay inside the issue.** One PR per issue, ideally < 400 changed lines excluding lockfiles and generated migrations. If the work grows, split it into a new issue instead of widening the PR. Why: small PRs are what keep an AI-built product from accumulating bugs; the owner reviews every PR.
 4. **Prove it.** Run typecheck, lint and tests locally (`npm run check` once it exists) and add tests for the behavior in the acceptance criteria. Done when all pass and each criterion is ticked in the PR body.
 5. **Open the PR** with `.github/pull_request_template.md`, linking `Closes #<n>`. The owner merges; agents never merge, approve, or push to `main`.
@@ -31,6 +31,11 @@ Zippitry lets creators publish resources behind follow/like/email gates on `<han
 - Product + technical spec: `docs/SPEC.md`
 - Decision records: `docs/adr/` (one file per load-bearing decision, numbered)
 - Glossary: `GLOSSARY.md` — on term conflicts GLOSSARY.md wins; record a new term the moment it settles.
+- Scripts: `scripts/` — repo automation. `board.mjs` keeps the Project board in sync (needs `gh` with the `project` scope).
+
+## Project board
+
+Board: https://github.com/users/theprinceraj/projects/2. Columns: Backlog → Ready → In progress → In review → Done. Only issues are cards; a PR moves its issue's card through `Closes #<n>`. GitHub workflows handle: new issues → Backlog, PR linked → In review, changes requested → In progress, merged/closed → Done, reopened → Ready. `scripts/board.mjs` handles the rest (steps 1–2 above). When writing a new issue, list blocking issues under a `Depends on` heading (`##` or `###`, as the issue form makes) as `- #<n>`; `promote` reads only that heading.
 
 ## Agent guide
 
