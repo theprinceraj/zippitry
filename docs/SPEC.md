@@ -1,0 +1,236 @@
+# Zippitry — Product & Technical Spec (v1)
+
+Status: draft for review, 2026-12-12
+Reference product: shara-resources.vercel.app (single-creator, honor-mode follow gate)
+Storage-connect reference: showthrough.com/guide/connect-cloudflare (one-click Cloudflare OAuth)
+
+---
+
+## 1. What we're building
+
+Zippitry is a multi-creator platform. A creator gets `handle.<root>` and publishes **resources**: prompts, guides, files and skills. Each resource sits behind one or more **gates** (follow, like, email, YouTube subscribe). Visitors arrive from a social post, pass the gate, and get the resource.
+
+Principles:
+- **Creator files live in the creator's own Cloudflare R2.** We store text and metadata only. The one exception is a 50 MB trial (§6.2).
+- **Everything runs on our own Cloudflare account.** Vercel is not used.
+- **Gates are honest about what they check.** Honor gates are labelled as such in the creator UI. In v1 every social gate is honor-mode, and email is collected without verification.
+
+## 2. Decisions (confirmed with the user)
+
+| Topic | Decision |
+|---|---|
+| Hosting | Cloudflare Workers (one Worker), D1, R2, Queues, KV, Analytics Engine, Turnstile |
+| Framework | React Router v7 (framework mode) on Workers, server-rendered (X link cards need server-rendered meta tags) |
+| Creator auth | Sign in with X, Sign in with Google |
+| Tenancy | One owner per workspace (tenant). A user owns 0 or 1 workspace. Pooled tenancy layer (§4) |
+| URLs | `<root>` marketing, `app.<root>` dashboard and admin, `<handle>.<root>` public creator site. Root domain undecided, set in config |
+| Handle | Defaults to the X handle, editable; reserved names blocked |
+| Storage | Creator connects Cloudflare via OAuth. We create a bucket, set CORS and mint R2 keys limited to that bucket, store them encrypted, and discard the OAuth token |
+| No R2 yet | 50 MB trial on our R2. Files move automatically when they connect |
+| Visitor entry | Direct resource link, "paste the post link" matching, creator profile page |
+| Gates v1 | Honor follow/subscribe/like (X, Instagram, TikTok, YouTube), email capture (unverified) |
+| Editor | Notion-style block editor |
+| Design | Shara-like: light theme, Instrument Serif display + Geist / Geist Mono, cards, smooth unlock animation, our own brand |
+| Billing | None in v1 |
+| Admin | Minimal: reports, suspend workspace or resource, basic stats |
+
+## 3. Stack
+
+- **App:** React Router v7 + `@cloudflare/vite-plugin`, TypeScript, Tailwind CSS v4
+- **DB:** D1 + Drizzle ORM (migrations through `drizzle-kit` → `wrangler d1 migrations`)
+- **Validation:** Zod
+- **OAuth clients:** `oauth4webapi` (maintained, standards-based, runs on Workers) for all three flows: X (OAuth 2.0 + PKCE), Google (OIDC, with ID-token validation) and Cloudflare (authorization code + client secret). Sessions are our own (D1 `sessions` table). `arctic` was dropped because it was deprecated in July 2026
+- **S3 signing:** `aws4fetch` (presigned PUT/GET against R2's S3 API)
+- **Zip in the browser:** `fflate`
+- **Block editor:** BlockNote (Notion-style, custom blocks). Visitors get our own lightweight renderer, never the editor bundle
+- **Tests:** Vitest + `@cloudflare/vitest-pool-workers`
+- **Bindings:** `DB` (D1), `TRIAL_BUCKET` (R2), `KV` (OAuth state, caches), `JOBS` (Queue), `EVENTS` (Analytics Engine), `RATE_LIMITER` (Rate Limiting), plus secrets
+
+## 4. Tenancy
+
+Pooled model: one DB, a `tenant_id` column, and scoping in the app layer. No row-level security, schema-per-tenant or DB-per-tenant.
+
+- `tenants`: one row per creator workspace. `owner_user_id` is UNIQUE (one owner per workspace).
+- Every table the tenant owns has `tenant_id TEXT NOT NULL`, indexed. Unique indexes include `tenant_id`, e.g. `(tenant_id, slug)`.
+- **`TenantScope`** is a branded type `{ kind: 'tenant', tenantId }`. Every data-access function for tenant data takes it first, so leaving it out is a compile error.
+- **`PLATFORM_SCOPE`** is the explicit, greppable cross-tenant scope. It is used only by admin code and background jobs.
+- **Scoped repository helper**: a Drizzle wrapper that ANDs in `eq(table.tenantId, scope.tenantId)` on every select, update and delete, and stamps `tenantId` on insert. Raw `db` access to tenant tables outside `app/server/repo/**` fails a lint test.
+- **How a request finds its tenant**:
+  - `<handle>.<root>` → look up `tenants` by handle (cached in KV for 60 s) → `TenantScope`. Visitors are anonymous.
+  - `app.<root>` → session → user → their tenant (one join, done once per request) → `TenantScope`.
+- **Tenant `status`**: `active | suspended | deleted`. Suspended means the public site returns 451/"unavailable" and the dashboard is read-only.
+- **Trial storage prefix**: `tenants/{tenantId}/…` in `TRIAL_BUCKET`.
+
+## 5. Data model (D1)
+
+```
+users            id, email, name, avatar_url, platform_role NULL|'admin', created_at
+auth_accounts    id, user_id, provider 'x'|'google', provider_user_id, username, created_at
+                 UNIQUE(provider, provider_user_id)
+sessions         id (hash of token), user_id, expires_at, created_at
+tenants          id, owner_user_id UNIQUE, handle UNIQUE, display_name, bio, avatar_key,
+                 socials JSON {x, instagram, tiktok, youtube}, status,
+                 storage_mode 'trial'|'byo', trial_bytes_used, created_at, updated_at
+storage_conns    tenant_id PK, cf_account_id, bucket, access_key_id, secret_ct, secret_iv,
+                 key_version, status 'ok'|'broken'|'migrating', last_checked_at, last_error
+resources        id, tenant_id, slug, title, summary, cover_key, status 'draft'|'published'|'suspended',
+                 blocks JSON, gates JSON, featured BOOL, sort, created_at, updated_at
+                 UNIQUE(tenant_id, slug)
+resource_posts   id, tenant_id, resource_id, platform 'x'|'instagram'|'tiktok'|'youtube',
+                 post_id, url, preview JSON, created_at
+                 UNIQUE(tenant_id, platform, post_id)
+files            id, tenant_id, resource_id, location 'trial'|'byo', object_key, name, size, mime,
+                 kind 'file'|'bundle'|'media', status 'uploading'|'ready'|'migrating', created_at
+leads            id, tenant_id, resource_id, email, created_at  UNIQUE(tenant_id, resource_id, email)
+reports          id, tenant_id, resource_id NULL, reason, details, status 'open'|'actioned'|'dismissed', created_at
+admin_audit      id, admin_user_id, action, target_type, target_id, note, created_at
+```
+
+Analytics events go to **Workers Analytics Engine** (see §8a), not D1. Only the daily rollups below live in D1:
+
+```
+stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlocks, downloads,
+                 prompt_copies, emails   PRIMARY KEY(tenant_id, resource_id, day, source)
+```
+
+`gates` JSON (all gates must pass, shown as numbered steps):
+```json
+[{ "type": "follow", "platform": "x", "handle": "itsshara_ai" },
+ { "type": "like", "platform": "instagram", "url": "https://instagram.com/reel/..." },
+ { "type": "email" },
+ { "type": "follow", "platform": "youtube", "channelId": "UC..." }]
+```
+
+## 6. Storage
+
+### 6.1 Connect Cloudflare (one-time OAuth, then discard)
+1. The creator clicks **Connect Cloudflare** on `app.<root>` and is redirected to Cloudflare's authorize page. Our OAuth client is public and verified for our domain.
+2. On callback, we swap the code for a token and list the creator's accounts. If there is more than one, they pick one.
+3. We check that R2 is enabled. If not, we show "Turn on R2" instructions (a card is required, $0 due) and a retry button.
+4. We create the bucket `zippitry-<handle>-<rand>` and set CORS: PUT/GET/HEAD from `https://app.<root>`, exposing the `ETag` header.
+5. We create an account API token limited to that bucket with **R2 object read/write**, then get S3 keys from it: access key ID = token ID, secret = SHA-256 of the token value.
+6. We probe: PUT, GET and DELETE `.zippitry-probe`.
+7. We encrypt the secret with AES-GCM; the master key is the Worker secret `STORAGE_KEK`, and `key_version` allows rotation. We save `storage_conns` and discard the OAuth access and refresh tokens, revoking them if Cloudflare offers a revoke endpoint.
+8. We queue the trial→BYO migration (§6.4).
+
+> **Check before building:** make sure Cloudflare's OAuth scopes let us create bucket-scoped account API tokens. If they don't:
+> - fallback A is Showthrough's approach: deploy a small storage Worker with an R2 binding into their account and keep only a shared HMAC secret;
+> - fallback B is pasting keys by hand.
+
+### 6.2 Trial storage (our R2)
+- Quota is 50 MB per tenant. Bytes are reserved when we sign the upload (using the declared size). Once it completes, a HEAD confirms the real size, and the object is deleted if the quota is exceeded.
+- Keys follow `tenants/{tenantId}/files/{fileId}/{name}`.
+
+### 6.3 Uploads and downloads
+- **Upload:** the dashboard asks for a presigned PUT. Large files use multipart, with one presigned URL per part. The browser uploads directly to the creator's bucket (or the trial bucket). Our Worker never streams file bytes.
+- **"Download all":** the zip is built in the creator's browser with `fflate` at publish time and uploaded as a `bundle` file.
+- **Download:** visitor → `<handle>.<root>/d/:fileId` → we check the unlock cookie → 302 to a presigned GET (5 min, `response-content-disposition=attachment; filename=…`). R2 has no egress fees.
+- **Preview media in public blocks** (video, image): presigned GET at render time, 1 h. The HTML is sent `private, no-store`.
+- **Avatars and cover images** need stable public URLs for X/OG crawlers. They go on our R2 (≤ 1 MB each, served through `/_img/:key`). Decided.
+
+### 6.4 Migration and health
+- **Migration job** (Queue): for each trial file, stream GET (ours) → PUT (theirs), switch `files.location`, delete ours, and reset `trial_bytes_used`. It can be repeated safely.
+- **Daily cron health check:** HEAD the probe object per connection. On failure, set `status=broken`; the dashboard shows a banner with a reconnect button, and visitors see "temporarily unavailable" instead of an R2 error.
+
+## 7. Gates and unlock
+
+- **Honor follow/subscribe/like:** like Shara. The step button opens the intent or profile link:
+  - X: `x.com/intent/follow?screen_name=`, `x.com/intent/like?tweet_id=`
+  - YouTube: `youtube.com/channel/<id>?sub_confirmation=1` (opens the subscribe prompt), or the video URL for likes
+  - IG and TikTok: profile or post URL
+
+  The "Done" button unlocks about 3 s after the click, and the server records it. These gates can be bypassed by design. No visitor OAuth and no platform APIs in v1.
+- **Email:** an email field plus Turnstile → row in `leads`. Creators can export CSV.
+- **Unlock cookie:** host-only on `<handle>.<root>`, `zp_u` = HMAC-signed `{ r: [resourceIds], exp }`, valid 30 days.
+- **Paste the post link:** parse X (`/status/<id>`), Instagram (`/p|reel/<shortcode>`), TikTok (`/video/<id>`) and YouTube (`v=`/`shorts/`) → look up `resource_posts` within the tenant → go to the resource gate. If nothing matches, suggest the creator's featured resource or post.
+- **Abuse controls:** Turnstile on email, match and report; the Rate Limiting binding on `/api/*` for each IP.
+
+## 8. Pages
+
+**`<handle>.<root>`** (public, server-rendered, Shara-like)
+- `/`: profile card, "paste the post link" box, and a grid of published resources with lock badges
+- `/r/:slug`: resource page. Title, summary and preview blocks are public; content and files show only once the cookie covers the resource, otherwise the gate modal appears
+- `/d/:fileId`: download redirect
+- `/report`: report form
+
+**`app.<root>`** (signed in)
+- `/login` (X, Google) → `/onboarding` (handle, prefilled from X)
+- `/`: resources list, plus a setup checklist (connect Cloudflare, first resource) like Showthrough
+- `/resources/:id`: BlockNote editor, gates panel, linked posts, files, publish
+- `/storage`: connection status, trial usage, connect or reconnect
+- `/leads`: list and CSV export
+- `/settings`: profile, handle, socials
+- `/admin/*` (only when `platform_role='admin'`, set by hand with `wrangler d1 execute`): reports, suspend or restore a workspace or resource, basic stats. Every action is written to `admin_audit`
+
+**`<root>`**: marketing page and sign-up CTA.
+
+**Custom blocks for the editor:** prompt/code (copy button), file list (+ download all), video, image, steps, callout.
+
+## 8a. Analytics
+
+**Creator stats: Workers Analytics Engine (server-side only)**
+- Events are written by the Worker while it handles each request, so there is no script on creator pages, no cookies, and nothing for ad blockers or in-app browsers to block.
+- `writeDataPoint({ indexes: [tenantId], blobs: [event, resourceId, source, platform, postId, country], doubles: [1] })`
+- Events:
+  - `view` (profile or resource)
+  - `gate_step_click` (with the platform)
+  - `unlock`
+  - `download`
+  - `prompt_copy` (sent from the client through our own `/api/e` endpoint)
+  - `email_captured`
+  - `match_success` / `match_fail` (with the post ID)
+- **Where visitors came from:** in-app browsers often strip the referrer, so the dashboard creates share links per platform (`?s=x|ig|tt|yt`). A link pasted into "paste the post link" names the exact post. The referrer is a fallback.
+- **Dashboard queries** use the SQL API filtered by `index1 = tenantId` and weighted by `_sample_interval`.
+- **Long-term history:** a nightly cron rolls up yesterday's data into `stats_daily` in D1, because Analytics Engine keeps raw data for only about 3 months. Charts older than that come from `stats_daily`.
+- **Creator dashboard shows:**
+  - views → gate clicks → unlocks
+  - top resources
+  - top posts (by unlocks)
+  - breakdown by platform or source
+  - email count
+
+**Our product analytics: PostHog Cloud**
+- Loaded only on `app.<root>` and the marketing site, **never on `<handle>.<root>`**.
+- Key milestones are sent from the server (`posthog-node`-style capture through `fetch`, sent with `ctx.waitUntil`):
+  - `signed_up`
+  - `handle_claimed`
+  - `cloudflare_connect_started` / `_succeeded` / `_failed` (with a reason)
+  - `trial_quota_hit`
+  - `resource_published`
+  - `first_unlock_received`
+- Used for funnels (sign-up → connected → published → first unlock), retention and session replay on the dashboard, with text inputs masked.
+- The PostHog distinct ID is our `users.id`. Visitors are never identified to PostHog.
+
+## 9. Routing and DNS
+- One Worker with routes `<root>/*` and `*.<root>/*`. A proxied wildcard DNS record `*` is covered by the free Universal SSL certificate (first-level wildcard).
+- Host parsing: apex → marketing; `app` → dashboard; anything else → handle lookup.
+- Reserved handles: `www app api admin mail cdn static assets help support blog docs status dev staging`.
+
+## 10. Security
+- Session cookie: `__Host-` prefix, HttpOnly, Secure, SameSite=Lax, on `app.<root>`. The session token is stored hashed.
+- CSRF: SameSite plus Origin header check on mutations.
+- Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys.
+- Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.
+- Uploads: per-file size limit (default 2 GB), executable files blocked by default, and the content type stored for reference only.
+
+## 11. Phases
+
+| Phase | Scope | Done when |
+|---|---|---|
+| **1. Foundation** | Scaffold, host routing, D1 schema and migrations, tenancy layer + lint test, X/Google sign-in, onboarding, block editor, resource CRUD, public profile and resource pages (text only, no gates) | A creator signs in, claims a handle, and publishes a text resource that renders at `handle.localhost` |
+| **2. Storage** | Trial uploads and downloads, Cloudflare OAuth connect, bucket-scoped keys, migration queue, health cron, zip in the browser | Files upload straight to R2, download through presigned links, and migrate when the creator connects |
+| **3. Gates** | Honor gates + modal (X, IG, TikTok, YouTube), email gate + leads, unlock cookie, paste-link matching | Every gate type unlocks correctly; content is never served before an unlock |
+| **4. Ops** | Admin area, reports, Analytics Engine creator stats + nightly D1 rollup, share links per platform, PostHog milestones, Turnstile, rate limits, polish | Admin can suspend; creators see funnel and top-post stats; PostHog shows the onboarding funnel |
+
+## 12. Open items
+
+1. **Root domain.** It's needed before the OAuth clients can be registered: their redirect URLs and the Cloudflare OAuth domain verification depend on it. Local development uses `*.localhost`.
+2. ~~Avatars and covers on our R2~~ — **decided:** host them ourselves (≤ 1 MB each) for stable link-preview URLs.
+3. **Cloudflare OAuth scopes.** Confirm we can mint bucket-scoped tokens, or choose fallback A or B (§6.1).
+4. **X API tier.** Make sure Sign in with X (`users.read`) works on our X developer plan.
+## 13. Accounts the owner must set up
+- The domain, added as a zone on our Cloudflare account
+- Cloudflare: Workers Paid plan, D1, R2 (trial bucket), Turnstile site, OAuth client (domain verified)
+- X developer app (OAuth 2.0, PKCE)
+- Google Cloud project: OAuth client for creator sign-in only (basic scopes, no YouTube API)
+- PostHog Cloud project (pick the US or EU region): project API key
