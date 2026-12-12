@@ -18,6 +18,8 @@ export function loader({ request }: Route.LoaderArgs) {
 }
 
 // The HTML differs by the theme cookie; keep any cache from serving one theme to everyone.
+// React Router uses the deepest route's `headers`: a child route that exports its own must keep
+// `parentHeaders` (or at least Vary: Cookie).
 export const headers: Route.HeadersFunction = () => ({ Vary: "Cookie" });
 
 export const links: Route.LinksFunction = () => [

@@ -20,11 +20,8 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
 
   return (
     <fetcher.Form method="post" action="/_theme" preventScrollReset className={className}>
-      <input
-        type="hidden"
-        name="redirectTo"
-        value={location.pathname + location.search + location.hash}
-      />
+      {/* No hash: a redirect to a #fragment scrolls to the anchor, which preventScrollReset can't stop. */}
+      <input type="hidden" name="redirectTo" value={location.pathname + location.search} />
       <div
         role="group"
         aria-label="Theme"

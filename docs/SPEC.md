@@ -211,6 +211,7 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 
 ## 10. Security
 - Session cookie: `__Host-` prefix, HttpOnly, Secure, SameSite=Lax, on `app.<root>`. The session token is stored hashed.
+- Cookies on `<handle>.<root>`: only the signed unlock cookie (`zp_u`, §7) and the functional `theme` preference (§2), both first-party and HttpOnly. "Cookieless" creator pages means no tracking or analytics cookies; adding any other cookie there needs an ADR.
 - CSRF: SameSite plus Origin header check on mutations.
 - Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys.
 - Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.
