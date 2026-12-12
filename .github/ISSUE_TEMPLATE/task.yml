@@ -35,4 +35,4 @@ body:
     id: deps
     attributes:
       label: Depends on
-      description: "Issue numbers that must merge first, e.g. #12"
+      description: "One `- #<n>` line per issue that must close first. `scripts/board.mjs promote` reads this section."
