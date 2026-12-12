@@ -1,6 +1,6 @@
 import { useFetcher, useLocation, useRouteLoaderData } from "react-router";
 
-import type { ThemePreference } from "~/lib/theme";
+import { THEME_FETCHER_KEY, type ThemePreference } from "~/lib/theme";
 import type { loader as rootLoader } from "~/root";
 
 const options: { value: ThemePreference; label: string }[] = [
@@ -12,7 +12,7 @@ const options: { value: ThemePreference; label: string }[] = [
 // A plain POST form, so it works before (or without) JS; with JS the fetcher submits it in place
 // and the root loader revalidates to apply the theme without a reload.
 export function ThemeToggle({ className = "" }: { className?: string }) {
-  const fetcher = useFetcher({ key: "theme" });
+  const fetcher = useFetcher({ key: THEME_FETCHER_KEY });
   const location = useLocation();
   const saved = useRouteLoaderData<typeof rootLoader>("root")?.theme ?? "system";
   const pending = fetcher.formData?.get("theme");

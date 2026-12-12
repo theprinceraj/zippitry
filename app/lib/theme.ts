@@ -4,6 +4,8 @@ export type Theme = "light" | "dark";
 export type ThemePreference = Theme | "system";
 
 export const THEME_COOKIE = "theme";
+// Shared by the toggle and the root Layout, which reads the in-flight choice to apply it at once.
+export const THEME_FETCHER_KEY = "theme";
 const ONE_YEAR = 60 * 60 * 24 * 365;
 
 export function isThemePreference(value: unknown): value is ThemePreference {

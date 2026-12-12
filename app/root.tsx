@@ -5,12 +5,13 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useFetcher,
   useRouteLoaderData,
 } from "react-router";
 
 import type { Route } from "./+types/root";
 import "./app.css";
-import { parseThemeCookie } from "./lib/theme";
+import { isThemePreference, parseThemeCookie, THEME_FETCHER_KEY } from "./lib/theme";
 
 // Theme from the cookie, so the first paint is already in the chosen theme (null = System).
 export function loader({ request }: Route.LoaderArgs) {
@@ -34,7 +35,11 @@ export const links: Route.LinksFunction = () => [
 
 export function Layout({ children }: { children: React.ReactNode }) {
   // Undefined when the root loader itself failed; the page then falls back to System.
-  const theme = useRouteLoaderData<typeof loader>("root")?.theme ?? undefined;
+  const saved = useRouteLoaderData<typeof loader>("root")?.theme ?? undefined;
+  // While the toggle's request is in flight, show the chosen theme at once instead of waiting
+  // for the cookie round trip and the loader revalidation that follows it.
+  const pending = useFetcher({ key: THEME_FETCHER_KEY }).formData?.get("theme");
+  const theme = isThemePreference(pending) ? (pending === "system" ? undefined : pending) : saved;
   return (
     <html lang="en" data-theme={theme}>
       <head>
