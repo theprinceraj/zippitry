@@ -38,7 +38,7 @@ Principles:
 
 - **App:** React Router v7 + `@cloudflare/vite-plugin`, TypeScript, Tailwind CSS v4
 - **DB:** D1 + Drizzle ORM (migrations through `drizzle-kit` → `wrangler d1 migrations`)
-- **Validation:** Zod
+- **Validation:** Zod, with schemas derived from the Drizzle tables by `drizzle-zod` ([ADR-0003](adr/0003-db-types-and-validation.md))
 - **OAuth clients:** `oauth4webapi` (maintained, standards-based, runs on Workers) for all three flows: X (OAuth 2.0 + PKCE), Google (OIDC, with ID-token validation) and Cloudflare (authorization code + client secret). Sessions are our own (D1 `sessions` table). `arctic` was dropped because it was deprecated in July 2026
 - **S3 signing:** `aws4fetch` (presigned PUT/GET against R2's S3 API)
 - **Zip in the browser:** `fflate`
@@ -85,6 +85,8 @@ leads            id, tenant_id, resource_id, email, created_at  UNIQUE(tenant_id
 reports          id, tenant_id, resource_id NULL, reason, details, status 'open'|'actioned'|'dismissed', created_at
 admin_audit      id, admin_user_id, action, target_type, target_id, note, created_at
 ```
+
+Row types are inferred from the Drizzle schema. Every JSON column (`socials`, `blocks`, `gates`, `preview`) has a Zod schema that the repo layer applies on every write, and enum values are defined once as `as const` arrays (ADR-0003).
 
 Analytics events go to **Workers Analytics Engine** (see §8a), not D1. Only the daily rollups below live in D1:
 
