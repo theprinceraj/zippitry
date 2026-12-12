@@ -1,0 +1,73 @@
+name: Preview
+
+# Uploads a version of zippitry-staging for each PR and comments its URLs.
+# Previews use the staging D1 and bucket; PR migrations are not applied (#5).
+on:
+  pull_request:
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  preview:
+    # Fork PRs get no secrets, so they get no preview.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build for staging
+        run: npm run build
+        env:
+          CLOUDFLARE_ENV: staging
+      - name: Upload preview version
+        id: upload
+        env:
+          # Secrets only in this step, never during npm ci or the build.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_DIRECTORY: ${{ runner.temp }}/wrangler-output
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          npx wrangler versions upload --preview-alias "pr-$PR" --message "PR #$PR @ ${HEAD_SHA::7}"
+          out=$(cat "$WRANGLER_OUTPUT_FILE_DIRECTORY"/*.json | jq -s 'map(select(.type == "version-upload")) | last')
+          preview=$(jq -r '.preview_url // empty' <<<"$out")
+          alias=$(jq -r '.preview_alias_url // empty' <<<"$out")
+          for u in "$preview" "$alias"; do
+            [[ "$u" =~ ^https://[a-z0-9.-]+$ ]] || { echo "Unexpected preview URL: '$u'"; exit 1; }
+          done
+          echo "preview=$preview" >> "$GITHUB_OUTPUT"
+          echo "alias=$alias" >> "$GITHUB_OUTPUT"
+      - name: Comment preview URLs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_URL: ${{ steps.upload.outputs.preview }}
+          ALIAS_URL: ${{ steps.upload.outputs.alias }}
+        run: |
+          marker='<!-- zippitry-preview -->'
+          body="$marker
+          **Preview** (staging D1 and bucket)
+
+          - Latest for this PR: $ALIAS_URL
+          - This commit (\`${HEAD_SHA::7}\`): $PREVIEW_URL
+
+          Migrations in this PR are not applied to staging until it merges, so a PR that changes the schema may error here."
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq "map(select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))) | .[0].id // empty" | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh pr comment "$PR" --body "$body"
+          fi
