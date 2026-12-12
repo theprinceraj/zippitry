@@ -4,6 +4,7 @@
     ".react-router/types/**/*",
     "app/**/*",
     "workers/**/*",
+    "test/**/*",
     "worker-configuration.d.ts"
   ],
   "compilerOptions": {

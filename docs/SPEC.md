@@ -43,7 +43,8 @@ Principles:
 - **S3 signing:** `aws4fetch` (presigned PUT/GET against R2's S3 API)
 - **Zip in the browser:** `fflate`
 - **Block editor:** BlockNote (Notion-style, custom blocks). Visitors get our own lightweight renderer, never the editor bundle
-- **Tests:** Vitest + `@cloudflare/vitest-pool-workers`
+- **Tests:** Vitest + `@cloudflare/vitest-plugin` (tests run inside the Workers runtime; formerly `@cloudflare/vitest-pool-workers`)
+- **Lint and format:** oxlint with type-aware rules (`oxlint-tsgolint`) and oxfmt. `npm run check` runs typecheck, lint, format check and tests
 - **Bindings:** `DB` (D1), `TRIAL_BUCKET` (R2), `KV` (OAuth state, caches), `JOBS` (Queue), `EVENTS` (Analytics Engine), `RATE_LIMITER` (Rate Limiting), plus secrets
 
 ## 4. Tenancy
