@@ -1,0 +1,14 @@
+node_modules/
+.react-router/
+build/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+.omc/
