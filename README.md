@@ -12,6 +12,8 @@ See [docs/SPEC.md](docs/SPEC.md).
 | staging (`main`, PR previews) | `zippitry-staging` | `zippitry-staging` | `zippitry-trial-staging` |
 | production (release tag) | `zippitry-production` | `zippitry-production` | `zippitry-trial-production` |
 
+GitHub Actions deploys: each PR gets a preview URL comment (`preview.yml`), `main` deploys to staging and a `v*` tag on `main` deploys to production after the owner approves (`deploy.yml`). Both apply D1 migrations before deploying; previews never do. To deploy by hand:
+
 The environment is chosen at build time by the Vite plugin, not with `wrangler --env`. Always set `CLOUDFLARE_ENV` before a build you deploy; a build without it is for local use only.
 
 ```sh
