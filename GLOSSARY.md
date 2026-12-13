@@ -18,6 +18,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "organization", "account", "site".
 - Resolved ambiguity: code says `tenant`/`tenantId`; UI copy says "workspace" only where needed, otherwise "your page".
 
+## Soft delete
+- Definition: marking a row deleted instead of removing it: `deleted_at` on `users` and `auth_accounts`, `status = 'deleted'` on `tenants`.
+- Boundary: a soft-deleted user's email and provider accounts are free to sign up again; a deleted workspace keeps its handle forever. Sessions are always hard-deleted.
+- Avoid: "archive", "deactivate".
+- Resolved ambiguity: "delete" on users, auth accounts and workspaces means soft delete unless stated otherwise.
+
 ## Visitor
 - Definition: an anonymous person viewing a creator's public pages and passing gates.
 - Boundary: never has an account; identified only by the unlock cookie.

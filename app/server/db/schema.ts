@@ -1,0 +1,145 @@
+// D1 schema (SPEC §5) and the Zod schemas derived from it (ADR-0003).
+// Row types: `typeof users.$inferSelect` / `$inferInsert`. Never write row interfaces by hand.
+import { sql } from "drizzle-orm";
+import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
+import { z } from "zod";
+
+import { isValidHandle } from "../../lib/handle";
+import { uuidv7 } from "./ids";
+
+// Enum values, defined once: columns, Zod schemas and UI all import these arrays.
+export const AUTH_PROVIDERS = ["x", "google"] as const;
+export const PLATFORM_ROLES = ["admin"] as const;
+export const TENANT_STATUSES = ["active", "suspended", "deleted"] as const;
+export const STORAGE_MODES = ["trial", "byo"] as const;
+export const SOCIAL_PLATFORMS = ["x", "instagram", "tiktok", "youtube"] as const;
+export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
+
+const id = () =>
+  text("id")
+    .primaryKey()
+    .$defaultFn(() => uuidv7());
+const createdAt = () =>
+  integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date());
+// Soft delete: set together on a user and their auth_accounts; unique indexes skip deleted rows.
+const deletedAt = () => integer("deleted_at", { mode: "timestamp_ms" });
+const notDeleted = sql`deleted_at is null`;
+
+export const users = sqliteTable(
+  "users",
+  {
+    id: id(),
+    email: text("email"),
+    name: text("name"),
+    avatarUrl: text("avatar_url"),
+    platformRole: text("platform_role", { enum: PLATFORM_ROLES }),
+    createdAt: createdAt(),
+    deletedAt: deletedAt(),
+  },
+  // X sign-in often has no email, so it is nullable; SQLite lets NULLs repeat under UNIQUE.
+  (t) => [uniqueIndex("users_email_unique").on(t.email).where(notDeleted)],
+);
+
+export const authAccounts = sqliteTable(
+  "auth_accounts",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    provider: text("provider", { enum: AUTH_PROVIDERS }).notNull(),
+    providerUserId: text("provider_user_id").notNull(),
+    // X username; Google has none.
+    username: text("username"),
+    createdAt: createdAt(),
+    deletedAt: deletedAt(),
+  },
+  (t) => [
+    uniqueIndex("auth_accounts_provider_user_unique")
+      .on(t.provider, t.providerUserId)
+      .where(notDeleted),
+    index("auth_accounts_user_id_idx").on(t.userId),
+  ],
+);
+
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    // Hash of the session token; the token itself is never stored.
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_id_idx").on(t.userId)],
+);
+
+// Bare handles without "@", per each platform's username rules.
+// Instagram and TikTok: no leading, trailing or doubled dots.
+const SOCIAL_HANDLE_PATTERNS = {
+  x: /^[A-Za-z0-9_]{1,15}$/,
+  instagram: /^(?!\.)(?!.*\.\.)[A-Za-z0-9._]{1,30}(?<!\.)$/,
+  tiktok: /^(?!\.)(?!.*\.\.)[A-Za-z0-9._]{2,24}(?<!\.)$/,
+  youtube: /^[A-Za-z0-9._-]{3,30}$/,
+} satisfies Record<SocialPlatform, RegExp>;
+
+export const socialsSchema = z.strictObject({
+  x: z.string().regex(SOCIAL_HANDLE_PATTERNS.x).optional(),
+  instagram: z.string().regex(SOCIAL_HANDLE_PATTERNS.instagram).optional(),
+  tiktok: z.string().regex(SOCIAL_HANDLE_PATTERNS.tiktok).optional(),
+  youtube: z.string().regex(SOCIAL_HANDLE_PATTERNS.youtube).optional(),
+});
+export type Socials = z.infer<typeof socialsSchema>;
+
+export const tenants = sqliteTable(
+  "tenants",
+  {
+    id: id(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .unique()
+      .references(() => users.id),
+    // Stored lowercase; deleted tenants keep their handle, so it is never reused.
+    handle: text("handle").notNull().unique(),
+    displayName: text("display_name").notNull(),
+    bio: text("bio"),
+    avatarKey: text("avatar_key"),
+    socials: text("socials", { mode: "json" }).$type<Socials>().notNull().default({}),
+    status: text("status", { enum: TENANT_STATUSES }).notNull().default("active"),
+    storageMode: text("storage_mode", { enum: STORAGE_MODES }).notNull().default("trial"),
+    trialBytesUsed: integer("trial_bytes_used").notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date())
+      .$onUpdateFn(() => new Date()),
+  },
+  (t) => [check("tenants_handle_lowercase", sql`${t.handle} = lower(${t.handle})`)],
+);
+
+// Write schemas (ADR-0003), for the repo layer. They accept every column, including
+// id, platformRole, status and deletedAt, so never parse a request body with them directly:
+// .pick the fields a form or API may set.
+// Overrides are whole Zod schemas, which replace the column's optionality too.
+// Emails and handles are stored trimmed and lowercase, so uniqueness ignores case.
+const email = z.string().trim().toLowerCase().pipe(z.email()).nullable().optional();
+const handle = z.string().trim().toLowerCase().refine(isValidHandle, "Invalid handle");
+const trialBytesUsed = z.number().int().nonnegative().optional();
+const tenantOverrides = { handle, socials: socialsSchema.optional(), trialBytesUsed };
+
+export const userInsertSchema = createInsertSchema(users, { email });
+export const userUpdateSchema = createUpdateSchema(users, { email });
+export const authAccountInsertSchema = createInsertSchema(authAccounts);
+export const authAccountUpdateSchema = createUpdateSchema(authAccounts);
+export const sessionInsertSchema = createInsertSchema(sessions);
+export const sessionUpdateSchema = createUpdateSchema(sessions);
+export const tenantInsertSchema = createInsertSchema(tenants, tenantOverrides);
+export const tenantUpdateSchema = createUpdateSchema(tenants, {
+  ...tenantOverrides,
+  handle: handle.optional(),
+});

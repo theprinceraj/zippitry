@@ -65,9 +65,10 @@ Pooled model: one DB, a `tenant_id` column, and scoping in the app layer. No row
 ## 5. Data model (D1)
 
 ```
-users            id, email, name, avatar_url, platform_role NULL|'admin', created_at
-auth_accounts    id, user_id, provider 'x'|'google', provider_user_id, username, created_at
-                 UNIQUE(provider, provider_user_id)
+users            id, email NULL, name, avatar_url, platform_role NULL|'admin', created_at, deleted_at
+                 UNIQUE(email) among rows not deleted
+auth_accounts    id, user_id, provider 'x'|'google', provider_user_id, username, created_at, deleted_at
+                 UNIQUE(provider, provider_user_id) among rows not deleted
 sessions         id (hash of token), user_id, expires_at, created_at
 tenants          id, owner_user_id UNIQUE, handle UNIQUE, display_name, bio, avatar_key,
                  socials JSON {x, instagram, tiktok, youtube}, status,
@@ -86,6 +87,8 @@ leads            id, tenant_id, resource_id, email, created_at  UNIQUE(tenant_id
 reports          id, tenant_id, resource_id NULL, reason, details, status 'open'|'actioned'|'dismissed', created_at
 admin_audit      id, admin_user_id, action, target_type, target_id, note, created_at
 ```
+
+IDs are UUIDv7 text and timestamps are integer epoch ms. Deleting a user is a soft delete: `deleted_at` is set on the user and their `auth_accounts`, their sessions are deleted, and the rest is kept, so the same person can sign up again. Foreign keys have no cascades. `tenants.handle` is stored lowercase (enforced by a CHECK), and a deleted tenant keeps its handle. `socials` values are bare handles without `@`, every key optional.
 
 Row types are inferred from the Drizzle schema. Every JSON column (`socials`, `blocks`, `gates`, `preview`) has a Zod schema that the repo layer applies on every write, and enum values are defined once as `as const` arrays (ADR-0003).
 
