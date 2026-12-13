@@ -13,7 +13,7 @@ Zippitry lets creators publish resources behind follow/like/email gates on `<han
 
 ## Architecture principles (violations block review)
 
-- **Tenant scope on every tenant query.** Tenant-owned tables are read and written only through `app/server/repo/**`, whose functions take `TenantScope` first. Cross-tenant access uses the explicit `PLATFORM_SCOPE` and appears only in admin code and background jobs. Why: D1 has no row-level security; this is the only isolation between creators.
+- **Tenant scope on every tenant query.** Tenant-owned tables are read and written only through `app/server/repo/**`, whose functions take `TenantScope` first. Cross-tenant access uses the explicit `PLATFORM_SCOPE` and appears only in admin code and background jobs. Enforced by `test/tenant-access.node.test.ts`. Why: D1 has no row-level security; this is the only isolation between creators.
 - **The Worker never carries creator file bytes.** Uploads and downloads use presigned R2 URLs straight between browser and bucket. Allowed exceptions: the 50 MB trial migration job and avatar/cover images (≤ 1 MB, our R2). Why: creators bring their own R2 so our costs stay flat.
 - **Creator R2 secrets never leave the server.** Decrypt only inside the request that signs a URL; never log, return, or put them in client bundles. Why: a leak exposes a creator's bucket.
 - **No third-party scripts on `<handle>.<root>`.** Creator analytics are written server-side to Analytics Engine; PostHog loads only on `app.<root>` and the marketing site. Why: visitors arrive in in-app browsers; pages must stay fast, cookieless and unblockable.
