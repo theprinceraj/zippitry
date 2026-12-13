@@ -1,7 +1,8 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-import { isValidHandle, RESERVED_HANDLES, routeHost } from "~/lib/site";
+import { isValidHandle, RESERVED_HANDLES } from "~/lib/handle";
+import { routeHost } from "~/lib/site";
 
 const site = (s: object) => ({ kind: "site", site: s });
 

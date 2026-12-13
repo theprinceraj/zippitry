@@ -14,6 +14,8 @@ See [docs/SPEC.md](docs/SPEC.md).
 
 Locally, open `http://localhost:5173` (marketing), `http://app.localhost:5173` (dashboard) and `http://<handle>.localhost:5173` (creator site). PR previews are on `workers.dev`, which has no subdomains, so they show marketing (and `/_dev/ui`).
 
+Database: the schema lives in `app/server/db/schema.ts`. After changing it, run `npm run db:generate` to write a migration to `migrations/` and commit that migration with the change. `npm run db:migrate:local` applies migrations to the local D1; tests apply them automatically.
+
 GitHub Actions deploys: each PR gets a preview URL comment (`preview.yml`), `main` deploys to staging and a `v*` tag on `main` deploys to production after the owner approves (`deploy.yml`). Both apply D1 migrations before deploying; previews never do.
 
 The environment is chosen at build time by the Vite plugin, not with `wrangler --env`. Always set `CLOUDFLARE_ENV` before a build you deploy; a build without it is for local use only. To deploy by hand:
