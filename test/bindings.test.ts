@@ -7,6 +7,11 @@ describe("environment bindings", () => {
     expect(row?.one).toBe(1);
   });
 
+  it("exposes the KV namespace as KV", async () => {
+    await env.KV.put("probe", "ok");
+    expect(await env.KV.get("probe")).toBe("ok");
+  });
+
   it("exposes the trial R2 bucket as TRIAL_BUCKET", async () => {
     await env.TRIAL_BUCKET.put("probe.txt", "ok");
     const obj = await env.TRIAL_BUCKET.get("probe.txt");

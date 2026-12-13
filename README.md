@@ -32,7 +32,7 @@ Previews are versions of `zippitry-staging`, so they use the staging D1 and buck
 
 ### Creating the Cloudflare resources
 
-One-off, already done for the current account. Rerun on a new account and put the printed D1 ids in `wrangler.jsonc`:
+One-off, already done for the current account. Rerun on a new account and put the printed D1 and KV ids in `wrangler.jsonc`:
 
 ```sh
 npx wrangler login
@@ -40,4 +40,6 @@ npx wrangler d1 create zippitry-staging
 npx wrangler d1 create zippitry-production
 npx wrangler r2 bucket create zippitry-trial-staging
 npx wrangler r2 bucket create zippitry-trial-production
+npx wrangler kv namespace create zippitry-staging
+npx wrangler kv namespace create zippitry-production
 ```

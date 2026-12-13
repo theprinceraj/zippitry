@@ -1,0 +1,35 @@
+// Scopes for tenant data (SPEC §4). Only this module can build one: the brand stops a
+// hand-written `{ kind: "tenant", tenantId }` at compile time, and `scopeTenantId` rejects
+// anything this module did not issue (a cast, a copy, a scope rebuilt from JSON) at runtime.
+const BRAND: unique symbol = Symbol("scope");
+
+export type TenantScope = {
+  readonly kind: "tenant";
+  readonly tenantId: string;
+  readonly [BRAND]: true;
+};
+export type PlatformScope = { readonly kind: "platform"; readonly [BRAND]: true };
+export type Scope = TenantScope | PlatformScope;
+
+const issued = new WeakSet();
+
+// Built once per request, from the handle (creator site) or the session (dashboard).
+export function tenantScope(tenantId: string): TenantScope {
+  if (!tenantId) throw new Error("tenantScope needs a tenant id");
+  const scope = Object.freeze({ kind: "tenant", tenantId, [BRAND]: true as const });
+  issued.add(scope);
+  return scope;
+}
+
+// Cross-tenant access. Only admin code and background jobs may use it; it is greppable on purpose.
+export const PLATFORM_SCOPE: PlatformScope = Object.freeze({
+  kind: "platform",
+  [BRAND]: true as const,
+});
+
+// The tenant id to filter on, or null for PLATFORM_SCOPE. Fails closed on anything else.
+export function scopeTenantId(scope: Scope): string | null {
+  if (scope === PLATFORM_SCOPE) return null;
+  if (issued.has(scope) && scope.kind === "tenant") return scope.tenantId;
+  throw new TypeError("Not a scope issued by tenantScope() or PLATFORM_SCOPE");
+}

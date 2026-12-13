@@ -55,9 +55,10 @@ Pooled model: one DB, a `tenant_id` column, and scoping in the app layer. No row
 - Every table the tenant owns has `tenant_id TEXT NOT NULL`, indexed. Unique indexes include `tenant_id`, e.g. `(tenant_id, slug)`.
 - **`TenantScope`** is a branded type `{ kind: 'tenant', tenantId }`. Every data-access function for tenant data takes it first, so leaving it out is a compile error.
 - **`PLATFORM_SCOPE`** is the explicit, greppable cross-tenant scope. It is used only by admin code and background jobs.
-- **Scoped repository helper**: a Drizzle wrapper that ANDs in `eq(table.tenantId, scope.tenantId)` on every select, update and delete, and stamps `tenantId` on insert. Raw `db` access to tenant tables outside `app/server/repo/**` fails a lint test.
+- **Scoped repository helper** (`scopedTable` in `app/server/repo/scoped.ts`): a Drizzle wrapper that ANDs in `eq(table.tenantId, scope.tenantId)` on every select, update and delete, and stamps `tenantId` on insert. It runs the table's ADR-0003 write schema on insert and update. `tenants` uses the same helper with `id` as its scope column, so a creator can only write their own row. Raw `db` access to tenant tables outside `app/server/repo/**` fails a lint test.
 - **How a request finds its tenant**:
   - `<handle>.<root>` → look up `tenants` by handle (cached in KV for 60 s) → `TenantScope`. Visitors are anonymous.
+    Unknown handles are cached too, so a repeatedly hit unknown subdomain reaches D1 once a minute (a flood of different random labels needs rate limiting, not this cache). Changing a tenant's handle or status deletes its entries at once. Other locations may lag up to 60 s, because KV is eventually consistent and a lookup racing a write can re-cache the old answer. KV failures are logged and never fail the request.
   - `app.<root>` → session → user → their tenant (one join, done once per request) → `TenantScope`.
 - **Tenant `status`**: `active | suspended | deleted`. Suspended means the public site returns 451/"unavailable" and the dashboard is read-only.
 - **Trial storage prefix**: `tenants/{tenantId}/…` in `TRIAL_BUCKET`.

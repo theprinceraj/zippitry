@@ -1,0 +1,91 @@
+import { eq } from "drizzle-orm";
+
+import type { Db } from "../db/client";
+import { uuidv7 } from "../db/ids";
+import { tenantInsertSchema, tenants, tenantUpdateSchema } from "../db/schema";
+import { type TenantScope, tenantScope } from "./scope";
+import { scopedTable } from "./scoped";
+
+// A tenant's own row is scoped by its id, so a creator can only write their own profile.
+const tenantRows = scopedTable(tenants, {
+  scopeKey: "id",
+  insertSchema: tenantInsertSchema,
+  updateSchema: tenantUpdateSchema,
+});
+
+type Ctx = { db: Db; kv: KVNamespace };
+type TenantRef = Pick<typeof tenants.$inferSelect, "id" | "status">;
+
+// 60 s is KV's minimum TTL (SPEC §4). Unknown handles are cached too, as `{ ref: null }`.
+const CACHE_TTL_SECONDS = 60;
+const cacheKey = (handle: string) => `tenant-by-handle:${handle.toLowerCase()}`;
+
+// The cache is an optimisation: a KV failure (e.g. 429 on hot keys) is logged, never surfaced,
+// so a D1 answer or a committed write is not turned into an error.
+async function bestEffort(action: string, op: Promise<unknown>) {
+  try {
+    await op;
+  } catch (error) {
+    console.error(`tenant cache: ${action} failed`, error);
+  }
+}
+
+const forget = (ctx: Ctx, ...handles: string[]) =>
+  bestEffort("delete", Promise.all(handles.map((h) => ctx.kv.delete(cacheKey(h)))));
+
+// Public creator sites: handle -> tenant id and status.
+// Callers turn the id into a scope with tenantScope(); `status` decides suspended/deleted pages.
+// A lookup racing a write can re-cache the old answer; it then lasts at most the TTL.
+export async function findTenantByHandle(ctx: Ctx, handle: string): Promise<TenantRef | null> {
+  const key = cacheKey(handle);
+  // A failed or corrupt read counts as a miss.
+  const cached = await ctx.kv
+    .get<{ ref: TenantRef | null }>(key, "json")
+    .catch((error: unknown) => {
+      console.error("tenant cache: get failed", error);
+      return null;
+    });
+  if (cached) return cached.ref;
+
+  // Not scoped: this lookup is what produces the scope.
+  const [row] = await ctx.db
+    .select({ id: tenants.id, status: tenants.status })
+    .from(tenants)
+    .where(eq(tenants.handle, handle.toLowerCase()));
+  const ref = row ?? null;
+  await bestEffort(
+    "put",
+    ctx.kv.put(key, JSON.stringify({ ref }), { expirationTtl: CACHE_TTL_SECONDS }),
+  );
+  return ref;
+}
+
+export const getTenant = (scope: TenantScope, ctx: Ctx) =>
+  tenantRows.select(scope, ctx.db).then(([row]) => row);
+
+// Creates a workspace; the new row's id becomes its scope.
+export async function createTenant(
+  ctx: Ctx,
+  values: Omit<typeof tenants.$inferInsert, "id">,
+): Promise<typeof tenants.$inferSelect> {
+  const [row] = await tenantRows.insert(tenantScope(uuidv7()), ctx.db, values);
+  // Drop a cached "unknown handle" so the new site is reachable at once.
+  await forget(ctx, row.handle);
+  return row;
+}
+
+// Accepts every column, including status and ownerUserId: dashboard routes must .pick
+// what a creator may change before calling this, never pass a request body through.
+export async function updateTenant(
+  scope: TenantScope,
+  ctx: Ctx,
+  set: Parameters<typeof tenantRows.update>[2],
+) {
+  // Only a handle or status change affects the cache, so only then read the old handle.
+  const affectsCache = "handle" in set || "status" in set;
+  const before = affectsCache ? await getTenant(scope, ctx) : undefined;
+  const [row] = await tenantRows.update(scope, ctx.db, set);
+  // Handle or status changes must show on the public site now, not after the TTL.
+  if (before && row) await forget(ctx, before.handle, row.handle);
+  return row;
+}
