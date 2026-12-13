@@ -6,11 +6,13 @@ See [docs/SPEC.md](docs/SPEC.md).
 
 ## Environments
 
-| Environment | Worker | D1 | R2 trial bucket |
-|---|---|---|---|
-| local (`npm run dev`, tests) | — | `zippitry-local` (simulated) | `zippitry-trial-local` (simulated) |
-| staging (`main`, PR previews) | `zippitry-staging` | `zippitry-staging` | `zippitry-trial-staging` |
-| production (release tag) | `zippitry-production` | `zippitry-production` | `zippitry-trial-production` |
+| Environment | Worker | Root domain | D1 | R2 trial bucket |
+|---|---|---|---|---|
+| local (`npm run dev`, tests) | — | `localhost` | `zippitry-local` (simulated) | `zippitry-trial-local` (simulated) |
+| staging (`main`, PR previews) | `zippitry-staging` | `watching.cv` | `zippitry-staging` | `zippitry-trial-staging` |
+| production (release tag) | `zippitry-production` | `zippitry.com` (routes in #46) | `zippitry-production` | `zippitry-trial-production` |
+
+Locally, open `http://localhost:5173` (marketing), `http://app.localhost:5173` (dashboard) and `http://<handle>.localhost:5173` (creator site). PR previews are on `workers.dev`, which has no subdomains, so they show marketing (and `/_dev/ui`).
 
 GitHub Actions deploys: each PR gets a preview URL comment (`preview.yml`), `main` deploys to staging and a `v*` tag on `main` deploys to production after the owner approves (`deploy.yml`). Both apply D1 migrations before deploying; previews never do.
 

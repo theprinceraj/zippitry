@@ -9,6 +9,9 @@
     "enabled": true,
   },
   "upload_source_maps": true,
+  // Root domain for host routing (SPEC §9): <root> marketing, app.<root> dashboard, <handle>.<root> creator.
+  // Hosts outside it (workers.dev, PR previews) serve marketing. Vars are not inherited: set it in each env.
+  "vars": { "ROOT_DOMAIN": "localhost" },
   "d1_databases": [
     {
       "binding": "DB",
@@ -22,6 +25,13 @@
     "staging": {
       "workers_dev": true,
       "preview_urls": true,
+      // watching.cv is borrowed for staging and may be taken back: swap it here (and in the zone/DNS).
+      "vars": { "ROOT_DOMAIN": "watching.cv" },
+      // Needs the watching.cv zone on this account, with proxied `@` and `*` DNS records.
+      "routes": [
+        { "pattern": "watching.cv/*", "zone_name": "watching.cv" },
+        { "pattern": "*.watching.cv/*", "zone_name": "watching.cv" },
+      ],
       "d1_databases": [
         {
           "binding": "DB",
@@ -35,6 +45,7 @@
     "production": {
       "workers_dev": true,
       "preview_urls": false,
+      "vars": { "ROOT_DOMAIN": "zippitry.com" },
       "d1_databases": [
         {
           "binding": "DB",

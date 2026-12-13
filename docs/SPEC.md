@@ -206,7 +206,9 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 
 ## 9. Routing and DNS
 - One Worker with routes `<root>/*` and `*.<root>/*`. A proxied wildcard DNS record `*` is covered by the free Universal SSL certificate (first-level wildcard).
-- Host parsing: apex → marketing; `app` → dashboard; anything else → handle lookup.
+- The root domain comes from the `ROOT_DOMAIN` var in `wrangler.jsonc`: `localhost` locally, `watching.cv` on staging (borrowed, so swappable through config only), `zippitry.com` in production.
+- Host parsing (`app/lib/site.ts`): apex → marketing; `app` → dashboard; `www` → 301 to the apex, same path; another reserved name, a multi-level subdomain or a label that isn't a valid handle → 404; anything else → handle lookup. Hosts outside the root domain (`workers.dev`, PR previews) serve marketing. `/_theme` answers on every host; `/_dev/ui` (dev and preview builds only) answers on `app.<root>` and on hosts outside the root, so PR previews keep the UI kit.
+- Handles: 3–30 characters, lowercase letters, digits and inner hyphens (always a valid DNS label). X handles' underscores become hyphens at onboarding.
 - Reserved handles: `www app api admin mail cdn static assets help support blog docs status dev staging`.
 
 ## 10. Security

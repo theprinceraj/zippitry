@@ -7,9 +7,15 @@ import { Modal } from "~/components/ui/modal";
 import { Pill } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { isDevUiEnabled } from "~/lib/dev-ui";
+import { siteContext } from "~/lib/site";
 
-export function loader() {
-  if (!isDevUiEnabled(import.meta.env)) {
+import type { Route } from "./+types/dev-ui";
+
+// Dashboard only, plus off-root hosts: PR previews have no app.<root> subdomain.
+export function loader({ context }: Route.LoaderArgs) {
+  const site = context.get(siteContext);
+  const allowedHost = site.kind === "dashboard" || (site.kind === "marketing" && site.offRoot);
+  if (!isDevUiEnabled(import.meta.env) || !allowedHost) {
     throw new Response("Not Found", { status: 404 });
   }
   return null;
