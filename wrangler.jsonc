@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // Top level is local dev and tests only. Deploy with CLOUDFLARE_ENV=staging|production
-  // (see README "Environments"). The D1 id below is a placeholder, not a real database.
+  // (see README "Environments"). The top-level D1 and KV ids are placeholders, not real resources.
   "name": "zippitry",
   "main": "./workers/app.ts",
   "compatibility_date": "2026-12-08",
@@ -20,6 +20,7 @@
     },
   ],
   "r2_buckets": [{ "binding": "TRIAL_BUCKET", "bucket_name": "zippitry-trial-local" }],
+  "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
   "env": {
     // Worker zippitry-staging: `main` deploys here; PR previews are versions of it, so they share these bindings.
     "staging": {
@@ -40,6 +41,7 @@
         },
       ],
       "r2_buckets": [{ "binding": "TRIAL_BUCKET", "bucket_name": "zippitry-trial-staging" }],
+      "kv_namespaces": [{ "binding": "KV", "id": "964ac6ade70d4f2887cecb105a81b58f" }],
     },
     // Worker zippitry-production: on workers.dev until the root domain and routes land (#46).
     "production": {
@@ -54,6 +56,7 @@
         },
       ],
       "r2_buckets": [{ "binding": "TRIAL_BUCKET", "bucket_name": "zippitry-trial-production" }],
+      "kv_namespaces": [{ "binding": "KV", "id": "2f6bc8f8c9ef4e0d824907d8228e42c8" }],
     },
   },
 }
