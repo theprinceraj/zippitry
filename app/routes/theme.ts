@@ -18,12 +18,7 @@ export function loader() {
 // replace(), not redirect(): a fetcher submission must not add a history entry per click.
 export async function action({ request }: Route.ActionArgs) {
   const url = new URL(request.url);
-  // CSRF (SPEC §10): SameSite plus an Origin check on mutations.
-  const origin = request.headers.get("Origin");
-  if (origin && origin !== url.origin) {
-    throw new Response("Forbidden", { status: 403 });
-  }
-
+  // CSRF (SPEC §10): the Worker refuses cross-origin POSTs before any route runs.
   const form = await request.formData();
   const theme = form.get("theme");
   if (!isThemePreference(theme)) {

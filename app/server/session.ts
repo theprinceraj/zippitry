@@ -113,8 +113,8 @@ export function requireWorkspace(
 }
 
 // CSRF (SPEC §10): a mutation must come from a page on the same origin. Browsers send Origin on
-// every cross-origin request and on same-origin POSTs, so a missing header is not a browser
-// form from another site; SameSite=Lax covers that case.
+// every cross-origin POST and on same-origin POSTs, so a missing header is not a browser form
+// from another site; SameSite=Lax covers that case.
 export function isCrossOriginMutation(request: Request): boolean {
   if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
   const origin = request.headers.get("Origin");

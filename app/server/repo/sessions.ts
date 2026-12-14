@@ -1,6 +1,6 @@
 // Sessions (SPEC §10). The browser holds a random token; D1 holds only its SHA-256 hash, so a
 // leaked database row cannot be replayed as a cookie. Sessions are always hard-deleted.
-import { and, eq, isNull } from "drizzle-orm";
+import { eq, inArray, isNotNull, lte, or } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { sessions, tenants, users } from "../db/schema";
@@ -37,19 +37,19 @@ export async function createSession(db: Db, userId: string, now = Date.now()) {
 
 // The signed-in user and their workspace (null before onboarding) for a token, or null.
 // One query (SPEC §4): not scoped, because this lookup is what produces the dashboard's scope.
-// Expired sessions are deleted on sight; a session whose expiry was last pushed back over a
-// day ago gets a new 30-day expiry (`refreshed`).
+// Expired sessions and sessions of soft-deleted users are deleted on sight; a session whose
+// expiry was last pushed back over a day ago gets a new 30-day expiry (`refreshed`).
 export async function findSession(db: Db, token: string, now = Date.now()) {
   if (!TOKEN_PATTERN.test(token)) return null;
   const id = await hashSessionToken(token);
   const [row] = await db
     .select({ user: users, tenant: tenants, expiresAt: sessions.expiresAt })
     .from(sessions)
-    .innerJoin(users, and(eq(users.id, sessions.userId), isNull(users.deletedAt)))
+    .innerJoin(users, eq(users.id, sessions.userId))
     .leftJoin(tenants, eq(tenants.ownerUserId, users.id))
     .where(eq(sessions.id, id));
   if (!row) return null;
-  if (row.expiresAt.getTime() <= now) {
+  if (row.expiresAt.getTime() <= now || row.user.deletedAt !== null) {
     await db.delete(sessions).where(eq(sessions.id, id));
     return null;
   }
@@ -59,6 +59,15 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
   const expiresAt = new Date(now + SESSION_TTL_MS);
   await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
   return { user: row.user, tenant: row.tenant, expiresAt, refreshed: true };
+}
+
+// The scheduled sweep (workers/app.ts): sessions that expired or belong to a soft-deleted user,
+// including ones never presented again.
+export async function deleteStaleSessions(db: Db, now = Date.now()) {
+  const deletedUsers = db.select({ id: users.id }).from(users).where(isNotNull(users.deletedAt));
+  await db
+    .delete(sessions)
+    .where(or(lte(sessions.expiresAt, new Date(now)), inArray(sessions.userId, deletedUsers)));
 }
 
 export async function deleteSession(db: Db, token: string) {
