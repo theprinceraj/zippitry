@@ -171,7 +171,7 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 - `/resources/:id`: BlockNote editor, gates panel, linked posts, files, publish
 - `/storage`: connection status, trial usage, connect or reconnect
 - `/leads`: list and CSV export
-- `/settings`: profile, handle, socials
+- `/settings`: profile, handle, socials. Display name 1–80 characters, bio up to 280 (empty is stored as NULL), socials as bare handles (a leading `@` is dropped; empty removes the link). A handle change re-runs the handle rules, a taken handle (UNIQUE index) is an inline error, the old handle becomes free to claim, and both handles' KV cache entries are cleared. Read-only (POST rejected with 403) while the workspace is suspended.
 - `/admin/*` (only when `platform_role='admin'`, set by hand with `wrangler d1 execute`): reports, suspend or restore a workspace or resource, basic stats. Every action is written to `admin_audit`
 
 **`<root>`**: marketing page and sign-up CTA.
