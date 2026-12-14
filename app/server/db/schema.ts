@@ -166,9 +166,39 @@ export const tenants = sqliteTable(
   ],
 );
 
-// Block content is defined by the editor issue; until then a block is any JSON object.
-export const blocksSchema = z.array(z.record(z.string(), z.unknown()));
-export type Blocks = z.infer<typeof blocksSchema>;
+// SPEC §5 `blocks`: BlockNote's document JSON (`editor.document`). The outer block shape is
+// checked strictly; inline and table content only need a `type`, since custom blocks add kinds.
+export const BLOCKS_MAX_BYTES = 256 * 1024;
+// BlockNote nests through indentation. The cap keeps deep junk from exhausting the parser's stack.
+export const BLOCKS_MAX_DEPTH = 32;
+export type Block = {
+  id: string;
+  type: string;
+  props: Record<string, string | number | boolean>;
+  content?: { type: string; [key: string]: unknown }[] | { type: string; [key: string]: unknown };
+  children: Block[];
+};
+const typeName = z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,49}$/);
+const blockContent = z.union([
+  z.array(z.looseObject({ type: typeName })),
+  z.looseObject({ type: z.literal("tableContent") }),
+]);
+// Built bottom-up rather than with z.lazy, so the deepest level allows no children.
+let blockSchema: z.ZodType<Block> = z.never();
+for (let depth = BLOCKS_MAX_DEPTH; depth > 0; depth--) {
+  blockSchema = z.strictObject({
+    id: z.string().min(1).max(64),
+    type: typeName,
+    props: z.record(z.string().max(64), z.union([z.string(), z.number(), z.boolean()])),
+    content: blockContent.optional(),
+    children: z.array(blockSchema),
+  });
+}
+const utf8Bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+export const blocksSchema = z
+  .array(blockSchema)
+  .refine((blocks) => utf8Bytes(blocks) <= BLOCKS_MAX_BYTES, "Content is larger than 256 KB.");
+export type Blocks = Block[];
 
 // SPEC §5 `gates`: all must pass, in order. Social gates are honor gates (SPEC §7).
 const followByHandle = <P extends "x" | "instagram" | "tiktok">(platform: P) =>

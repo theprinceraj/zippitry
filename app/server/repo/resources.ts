@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
 import type { Db } from "../db/client";
-import { resourceInsertSchema, resources, resourceUpdateSchema } from "../db/schema";
+import { type Blocks, resourceInsertSchema, resources, resourceUpdateSchema } from "../db/schema";
 import type { TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
@@ -140,5 +140,12 @@ export async function setResourceStatus(
 // A hard delete (resources have no deleted_at); returns the deleted row, or undefined.
 export async function deleteResource(scope: TenantScope, db: Db, id: string) {
   const [row] = await resourceRows.delete(scope, db, eq(resources.id, id));
+  return row;
+}
+
+// The editor's autosave (SPEC §8). The write schema checks the block shape and size; undefined
+// when the resource is gone.
+export async function setResourceBlocks(scope: TenantScope, db: Db, id: string, blocks: Blocks) {
+  const [row] = await resourceRows.update(scope, db, { blocks }, eq(resources.id, id));
   return row;
 }

@@ -1,0 +1,107 @@
+/*
+ * BlockNote on our design tokens (app.css). The tokens already switch with the theme, so the
+ * same values serve light and dark; the [data-color-scheme] selector outranks BlockNote's dark
+ * defaults. Floating menus are portalled into their own .bn-root, which this also covers.
+ */
+.bn-root,
+.bn-root[data-color-scheme] {
+  --bn-font-family-default: var(--font-sans);
+  --bn-text-color-primary: var(--color-ink);
+  --bn-text-color-secondary: var(--color-muted);
+  --bn-text-color-muted: var(--color-muted);
+  --bn-text-color-placeholder: var(--color-muted);
+  --bn-background-color-editor: var(--color-surface);
+  --bn-text-color-menu: var(--color-ink);
+  --bn-background-color-menu: var(--color-surface);
+  --bn-text-color-tooltip: var(--color-accent-foreground);
+  --bn-background-color-tooltip: var(--color-accent);
+  --bn-text-color-hovered: var(--color-ink);
+  --bn-background-color-hovered: var(--color-subtle);
+  --bn-text-color-selected: var(--color-accent-foreground);
+  --bn-background-color-selected: var(--color-accent);
+  --bn-text-color-disabled: var(--color-border-strong);
+  --bn-background-color-disabled: var(--color-subtle);
+  --bn-background-color-muted: var(--color-subtle);
+  --bn-border-color: var(--color-border);
+  --bn-border-color-strong: var(--color-border-strong);
+  --bn-focus-ring-color: var(--color-ring);
+  --bn-accent-color: var(--color-ring);
+  --bn-error-color: var(--color-danger);
+  --bn-error-background: var(--color-danger-soft);
+  --bn-success-color: var(--color-success);
+  --bn-success-background: var(--color-success-soft);
+  --bn-shadow-default: var(--shadow-card);
+  --bn-shadow-subtle: var(--shadow-card);
+  --bn-radius-small: var(--radius-sm);
+  --bn-radius-medium: var(--radius-md);
+  --bn-radius-large: var(--radius-lg);
+}
+
+/* Ariakit's menus, popovers and toolbars hard-code their colours; put them on the tokens too. */
+.bn-root
+  :is(
+    .bn-ak-menu,
+    .bn-ak-popover,
+    .bn-ak-hovercard,
+    .bn-ak-tooltip,
+    .bn-ak-toolbar,
+    .bn-ak-wrapper,
+    .bn-combobox .bn-ak-input-wrapper
+  ) {
+  color: var(--color-ink);
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-card);
+}
+.bn-root .bn-ak-button {
+  --border: var(--color-border);
+  --highlight: transparent;
+  --shadow: transparent;
+  color: var(--color-ink);
+  background-color: var(--color-surface);
+  outline-color: var(--color-ring);
+}
+.bn-root .bn-ak-secondary {
+  background-color: transparent;
+}
+.bn-root
+  :is(
+    .bn-ak-menu-item[aria-selected="true"],
+    .bn-ak-menu-item[data-active-item],
+    .bn-ak-menu-item:hover,
+    .bn-ak-select-item[data-active-item],
+    .bn-ak-tab:hover,
+    .bn-ak-button:hover
+  ) {
+  color: var(--color-ink);
+  background-color: var(--color-subtle);
+}
+.bn-root :is(.bn-ak-menu-item:active, .bn-ak-menu-item[data-active]) {
+  background-color: var(--color-border);
+}
+.bn-root :is(.bn-ak-primary, .bn-ak-tab[aria-selected="true"], .bn-ak-button[aria-pressed="true"]) {
+  color: var(--color-accent-foreground);
+  background-color: var(--color-accent);
+}
+.bn-root .bn-ak-separator {
+  border-color: var(--color-border);
+}
+.bn-root .bn-ak-input::placeholder {
+  color: var(--color-muted);
+}
+.bn-root
+  :is(
+    .bn-ak-popover:focus-visible,
+    .bn-ak-hovercard:focus-visible,
+    .bn-ak-input:focus-visible,
+    [data-focus-visible]
+  ) {
+  outline-color: var(--color-ring);
+}
+.bn-root .bn-ak-anchor {
+  color: var(--color-ink);
+}
+/* Ariakit sets overflow: scroll, which shows empty scrollbars on desktop browsers. */
+.bn-root :is(.bn-ak-toolbar, .bn-color-picker-dropdown) {
+  overflow: auto;
+}

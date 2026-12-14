@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
-import { data, Form, Link, redirect } from "react-router";
+import { data, Form, Link, redirect, type ShouldRevalidateFunctionArgs } from "react-router";
 import { z } from "zod";
 
+import { ResourceEditor } from "~/components/editor/resource-editor";
 import { draftOf, editGates } from "~/components/gates/edit";
 import { GatesPanel } from "~/components/gates/gates-panel";
 import { Button } from "~/components/ui/button";
@@ -13,11 +14,17 @@ import { siteContext } from "~/lib/site";
 import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
 import { readOnlyMessage } from "~/lib/workspace";
 import { getDb } from "~/server/db/client";
-import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
+import {
+  BLOCKS_MAX_BYTES,
+  blocksSchema,
+  RESOURCE_TITLE_MAX,
+  type ResourceStatus,
+} from "~/server/db/schema";
 import { deleteImage, imageFormTooLarge, storeImage } from "~/server/images";
 import {
   deleteResource,
   getResource,
+  setResourceBlocks,
   setResourceStatus,
   SlugTakenError,
   updateResource,
@@ -93,6 +100,8 @@ export async function loader(args: Route.LoaderArgs) {
     status: resource.status,
     coverKey: resource.coverKey,
     gates: resource.gates.map(draftOf),
+    id: resource.id,
+    blocks: resource.blocks,
     readOnly: readOnlyMessage(tenant.status, "its resources"),
   };
 }
@@ -174,6 +183,27 @@ export async function action(args: Route.ActionArgs) {
     }
     return setCover(scope, resource, upload);
   }
+  // The editor's autosave posts the whole document as JSON.
+  if (intent === "save-blocks") {
+    const raw = field("blocks");
+    if (new TextEncoder().encode(raw).length > BLOCKS_MAX_BYTES) {
+      return fail(413, { blocks: "The content is larger than 256 KB." }, valuesOf(resource));
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      json = null;
+    }
+    const parsed = blocksSchema.safeParse(json);
+    if (!parsed.success) {
+      return fail(400, { blocks: "The content is not valid editor content." }, valuesOf(resource));
+    }
+    const row = await setResourceBlocks(scope, db, resource.id, parsed.data);
+    // Answered, not thrown: a thrown response would replace the editor with the error page.
+    if (!row) return fail(404, { blocks: "This resource no longer exists." }, valuesOf(resource));
+    return saved(row);
+  }
   // Only the metadata form saves: a missing or misspelled intent changes nothing.
   if (intent !== "save") return fail(400, { form: "Unknown action." }, valuesOf(resource));
 
@@ -199,6 +229,28 @@ export async function action(args: Route.ActionArgs) {
   }
   if (!row) throw notFound();
   return saved(row);
+}
+
+export const SAVE_UNREACHABLE = "Couldn't reach the server.";
+
+// Autosave failures (network errors, thrown 404s, a signed-out redirect) come back as a failed
+// save, so the editor keeps its content instead of the page switching to the error boundary.
+export async function clientAction({ request, serverAction }: Route.ClientActionArgs) {
+  if ((await request.clone().formData()).get("intent") !== "save-blocks") return serverAction();
+  try {
+    return await serverAction();
+  } catch {
+    const errors: Errors = { blocks: SAVE_UNREACHABLE };
+    return { saved: false, errors, values: null, gateEdit: null };
+  }
+}
+
+// Autosave changes only the blocks, which the editor already holds: reloading is wasted work.
+export function shouldRevalidate({
+  formData,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  return formData?.get("intent") === "save-blocks" ? false : defaultShouldRevalidate;
 }
 
 const statusTone: Record<ResourceStatus, PillProps["tone"]> = {
@@ -348,6 +400,12 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             </label>
             <Button type="submit">Save</Button>
           </Form>
+          <ResourceEditor
+            key={loaderData.id}
+            resourceId={loaderData.id}
+            initialBlocks={loaderData.blocks}
+            readOnly={readOnly !== null}
+          />
           <GatesPanel
             drafts={gateEdit?.drafts ?? loaderData.gates}
             errors={gateEdit?.errors ?? {}}
