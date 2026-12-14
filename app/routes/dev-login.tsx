@@ -1,0 +1,62 @@
+import { env } from "cloudflare:workers";
+import { Form, redirect } from "react-router";
+
+import { Button } from "~/components/ui/button";
+import { Card } from "~/components/ui/card";
+import { Input } from "~/components/ui/input";
+import { isDevUiEnabled } from "~/lib/dev-ui";
+import { siteContext } from "~/lib/site";
+import { getDb } from "~/server/db/client";
+import { findOrCreateDevUser } from "~/server/repo/users";
+import { safeRedirectPath, startSession } from "~/server/session";
+
+import type { Route } from "./+types/dev-login";
+
+const DEFAULT_DEV_NAME = "Test Creator";
+
+// Same build gate as /_dev/ui, but app.<root> only: sessions live there.
+function assertEnabled(context: Route.LoaderArgs["context"]) {
+  if (!isDevUiEnabled(import.meta.env) || context.get(siteContext).kind !== "dashboard") {
+    throw new Response("Not Found", { status: 404 });
+  }
+}
+
+export function loader({ request, context }: Route.LoaderArgs) {
+  assertEnabled(context);
+  return { redirectTo: safeRedirectPath(new URL(request.url).searchParams.get("redirectTo")) };
+}
+
+// POST: signs in as the dev user with that name, creating it on first use. No provider involved.
+export async function action({ request, context }: Route.ActionArgs) {
+  assertEnabled(context);
+  const form = await request.formData();
+  const raw = form.get("name");
+  const name = (typeof raw === "string" && raw.trim().slice(0, 80)) || DEFAULT_DEV_NAME;
+  const db = getDb(env.DB);
+  const setCookie = await startSession(db, await findOrCreateDevUser(db, name));
+  const to = form.get("redirectTo");
+  return redirect(safeRedirectPath(typeof to === "string" ? to : null), {
+    headers: { "Set-Cookie": setCookie },
+  });
+}
+
+export const meta: Route.MetaFunction = () => [{ title: "Dev sign-in · Zippitry" }];
+
+export default function DevLogin({ loaderData: { redirectTo } }: Route.ComponentProps) {
+  return (
+    <main className="mx-auto max-w-sm p-8">
+      <Card>
+        <p className="font-mono text-xs text-muted uppercase">/_dev/login</p>
+        <h1 className="mt-2 text-2xl font-semibold">Dev sign-in</h1>
+        <p className="mt-2 text-sm text-muted">
+          Signs in without a provider. Dev and preview builds only.
+        </p>
+        <Form method="post" className="mt-6 grid gap-4">
+          <input type="hidden" name="redirectTo" value={redirectTo} />
+          <Input label="Name" name="name" defaultValue={DEFAULT_DEV_NAME} maxLength={80} />
+          <Button type="submit">Sign in</Button>
+        </Form>
+      </Card>
+    </main>
+  );
+}
