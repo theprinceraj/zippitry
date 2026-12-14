@@ -10,6 +10,7 @@ import {
   resourceInsertSchema,
   resources,
   resourceUpdateSchema,
+  tenants,
   users,
 } from "~/server/db/schema";
 import { tenantScope } from "~/server/repo/scope";
@@ -108,6 +109,11 @@ describe("createResource", () => {
     const { scope } = await workspace();
     await expect(createResource(scope, db, { title: "  " })).rejects.toThrow(/too_small/);
     await expect(createResource(scope, db, { title: "t".repeat(121) })).rejects.toThrow(/too_big/);
+    await expect(createResource(scope, db, { title: "\u200b\u202e " })).rejects.toThrow(
+      /too_small/,
+    );
+    const row = await createResource(scope, db, { title: " Pro\u200bmpt\u0007 " });
+    expect(row).toMatchObject({ title: "Prompt", slug: "prompt" });
   });
 });
 
@@ -150,6 +156,8 @@ const insert = async (tenantId: string, slug: string, status?: string) => {
   }
 };
 
+const emails = (n: number) => Array.from({ length: n }, () => ({ type: "email" }));
+
 describe("resources table rules", () => {
   it("accepts each status, rejects others, and keeps slugs unique per tenant", async () => {
     const { tenantId } = await workspace();
@@ -164,6 +172,18 @@ describe("resources table rules", () => {
     const [row] = await db.select().from(resources).where(eq(resources.slug, "published"));
     expect(row).toMatchObject({ blocks: [], gates: [], featured: false, sort: 0 });
     expect(row.createdAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it("accepts only kebab-case slugs of at most 60 characters", () => {
+    const base = { tenantId: "t", title: "T" };
+    for (const ok of ["a", "my-guide-2", "x".repeat(60)]) {
+      expect(resourceInsertSchema.safeParse({ ...base, slug: ok }).success).toBe(true);
+      expect(resourceUpdateSchema.safeParse({ slug: ok }).success).toBe(true);
+    }
+    for (const bad of ["", "-a", "a-", "a--b", "My-Guide", "a_b", "a b", "x".repeat(61)]) {
+      expect(resourceInsertSchema.safeParse({ ...base, slug: bad }).success).toBe(false);
+      expect(resourceUpdateSchema.safeParse({ slug: bad }).success).toBe(false);
+    }
   });
 
   it("validates gates and blocks JSON on write", () => {
@@ -184,6 +204,8 @@ describe("resources table rules", () => {
     ]) {
       expect(resourceInsertSchema.safeParse({ ...base, gates: bad }).success).toBe(false);
     }
+    expect(resourceInsertSchema.safeParse({ ...base, gates: emails(10) }).success).toBe(true);
+    expect(resourceInsertSchema.safeParse({ ...base, gates: emails(11) }).success).toBe(false);
     expect(resourceUpdateSchema.safeParse({ blocks: [{ type: "paragraph" }] }).success).toBe(true);
     expect(resourceUpdateSchema.safeParse({ blocks: ["text"] }).success).toBe(false);
     expect(resourceUpdateSchema.safeParse({ status: "archived" }).success).toBe(false);
@@ -222,6 +244,27 @@ describe("dashboard resources", () => {
       expect(html).toContain('aria-invalid="true"');
     }
     expect(await listResources(scope, db)).toEqual([]);
+  });
+
+  it("rejects a title of only invisible characters", async () => {
+    const { cookie, scope } = await workspace();
+    const res = await fetchApp("/?index", cookie, { title: "\u200b" });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Enter a title.");
+    expect(await listResources(scope, db)).toEqual([]);
+  });
+
+  it("refuses to create in a workspace that is not active", async () => {
+    for (const status of ["suspended", "deleted"] as const) {
+      const { cookie, scope, tenantId } = await workspace();
+      await db.update(tenants).set({ status }).where(eq(tenants.id, tenantId));
+      const res = await fetchApp("/?index", cookie, { title: "Guide" });
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain(
+        `This workspace is ${status}, so resources cannot be created.`,
+      );
+      expect(await listResources(scope, db)).toEqual([]);
+    }
   });
 
   it("needs a signed-in creator and the dashboard host", async () => {

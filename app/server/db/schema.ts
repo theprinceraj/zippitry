@@ -14,6 +14,8 @@ import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod";
 
 import { isValidHandle } from "../../lib/handle";
+import { cleanDisplayName } from "../../lib/profile";
+import { SLUG_MAX } from "../../lib/slug";
 import { uuidv7 } from "./ids";
 
 // Enum values, defined once: columns, Zod schemas and UI all import these arrays.
@@ -199,7 +201,8 @@ export const gateSchema = z.union([
   }),
   z.strictObject({ type: z.literal("email") }),
 ]);
-export const gatesSchema = z.array(gateSchema);
+export const GATES_MAX = 10;
+export const gatesSchema = z.array(gateSchema).max(GATES_MAX);
 export type Gate = z.infer<typeof gateSchema>;
 
 export const RESOURCE_TITLE_MAX = 120;
@@ -255,13 +258,23 @@ export const tenantUpdateSchema = createUpdateSchema(tenants, {
   ...tenantOverrides,
   handle: handle.optional(),
 });
-const resourceTitle = z.string().trim().min(1).max(RESOURCE_TITLE_MAX);
+// Titles are cleaned like display names: invisible characters removed, then trimmed.
+const resourceTitle = z
+  .string()
+  .transform(cleanDisplayName)
+  .pipe(z.string().min(1).max(RESOURCE_TITLE_MAX));
+const slug = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .max(SLUG_MAX);
 const resourceOverrides = { blocks: blocksSchema.optional(), gates: gatesSchema.optional() };
 export const resourceInsertSchema = createInsertSchema(resources, {
   ...resourceOverrides,
   title: resourceTitle,
+  slug,
 });
 export const resourceUpdateSchema = createUpdateSchema(resources, {
   ...resourceOverrides,
   title: resourceTitle.optional(),
+  slug: slug.optional(),
 });

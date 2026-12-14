@@ -5,6 +5,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Pill, type PillProps } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
+import { cleanDisplayName } from "~/lib/profile";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
@@ -36,9 +37,16 @@ export async function action({ context, request }: Route.ActionArgs) {
   if (context.get(siteContext).kind !== "dashboard") {
     throw new Response("Not Found", { status: 404 });
   }
-  const { scope } = requireWorkspace(context, request);
+  const { tenant, scope } = requireWorkspace(context, request);
   const value = (await request.formData()).get("title");
-  const title = typeof value === "string" ? value.trim() : "";
+  const title = typeof value === "string" ? cleanDisplayName(value) : "";
+  // A suspended workspace's dashboard is read-only (SPEC §4), like /settings.
+  if (tenant.status !== "active") {
+    return data(
+      { error: `This workspace is ${tenant.status}, so resources cannot be created.`, title },
+      { status: 403 },
+    );
+  }
   const error = !title
     ? "Enter a title."
     : title.length > RESOURCE_TITLE_MAX
