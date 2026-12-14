@@ -45,7 +45,7 @@ Principles:
 - **Block editor:** BlockNote (Notion-style, custom blocks). Visitors get our own lightweight renderer, never the editor bundle
 - **Tests:** Vitest + `@cloudflare/vitest-plugin` (tests run inside the Workers runtime; formerly `@cloudflare/vitest-pool-workers`)
 - **Lint and format:** oxlint with type-aware rules (`oxlint-tsgolint`) and oxfmt. `npm run check` runs typecheck, lint, format check and tests
-- **Bindings:** `DB` (D1), `TRIAL_BUCKET` (R2), `KV` (OAuth state, caches), `JOBS` (Queue), `EVENTS` (Analytics Engine), `RATE_LIMITER` (Rate Limiting), plus secrets
+- **Bindings:** `DB` (D1), `TRIAL_BUCKET` (R2), `IMAGES_BUCKET` (R2: avatars and covers), `KV` (OAuth state, caches), `JOBS` (Queue), `EVENTS` (Analytics Engine), `RATE_LIMITER` (Rate Limiting), plus secrets
 
 ## 4. Tenancy
 
@@ -133,7 +133,7 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 - **"Download all":** the zip is built in the creator's browser with `fflate` at publish time and uploaded as a `bundle` file.
 - **Download:** visitor → `<handle>.<root>/d/:fileId` → we check the unlock cookie → 302 to a presigned GET (5 min, `response-content-disposition=attachment; filename=…`). R2 has no egress fees.
 - **Preview media in public blocks** (video, image): presigned GET at render time, 1 h. The HTML is sent `private, no-store`.
-- **Avatars and cover images** need stable public URLs for X/OG crawlers. They go on our R2 (≤ 1 MB each, served through `/_img/:key`). Decided.
+- **Avatars and cover images** need stable public URLs for X/OG crawlers. They go on our R2 (≤ 1 MB each, served through `/_img/:key`). Decided. Bucket `IMAGES_BUCKET`, keys `tenants/{tenantId}/{avatar|cover}/{random}.{png|jpg|webp}`; the type is checked from the file's bytes. Keys are never reused, so `/_img` serves them on every host as `public, max-age=31536000, immutable`, and only keys of that exact shape.
 
 ### 6.4 Migration and health
 - **Migration job** (Queue): for each trial file, stream GET (ours) → PUT (theirs), switch `files.location`, delete ours, and reset `trial_bytes_used`. It can be repeated safely.

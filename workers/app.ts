@@ -2,6 +2,7 @@ import { createRequestHandler, RouterContextProvider } from "react-router";
 
 import { routeHost, siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
+import { serveImage } from "~/server/images";
 import {
   isCrossOriginMutation,
   loadSession,
@@ -32,6 +33,8 @@ export default {
     if (route.kind === "not-found") {
       return new Response("Not Found", { status: 404 });
     }
+    // Avatars and covers on every host (creator pages, OG crawlers), without a session lookup.
+    if (url.pathname.startsWith("/_img/")) return serveImage(request, env);
 
     const context = new RouterContextProvider();
     context.set(siteContext, route.site);

@@ -6,11 +6,11 @@ See [docs/SPEC.md](docs/SPEC.md).
 
 ## Environments
 
-| Environment | Worker | Root domain | D1 | R2 trial bucket |
-|---|---|---|---|---|
-| local (`npm run dev`, tests) | — | `localhost` | `zippitry-local` (simulated) | `zippitry-trial-local` (simulated) |
-| staging (`main`, PR previews) | `zippitry-staging` | `watching.cv` | `zippitry-staging` | `zippitry-trial-staging` |
-| production (release tag) | `zippitry-production` | `zippitry.com` (routes in #46) | `zippitry-production` | `zippitry-trial-production` |
+| Environment | Worker | Root domain | D1 | R2 trial bucket | R2 images bucket |
+|---|---|---|---|---|---|
+| local (`npm run dev`, tests) | — | `localhost` | `zippitry-local` (simulated) | `zippitry-trial-local` (simulated) | `zippitry-images-local` (simulated) |
+| staging (`main`, PR previews) | `zippitry-staging` | `watching.cv` | `zippitry-staging` | `zippitry-trial-staging` | `zippitry-images-staging` |
+| production (release tag) | `zippitry-production` | `zippitry.com` (routes in #46) | `zippitry-production` | `zippitry-trial-production` | `zippitry-images-production` |
 
 Locally, open `http://localhost:5173` (marketing), `http://app.localhost:5173` (dashboard) and `http://<handle>.localhost:5173` (creator site). PR previews are on `workers.dev`, which has no subdomains, so they show marketing (and `/_dev/ui`).
 
@@ -28,7 +28,7 @@ CLOUDFLARE_ENV=production npm run build
 npx wrangler deploy            # production (no preview URLs)
 ```
 
-Previews are versions of `zippitry-staging`, so they use the staging D1 and bucket. A version upload needs the Worker to exist, so deploy staging once first.
+Previews are versions of `zippitry-staging`, so they use the staging D1 and buckets. A version upload needs the Worker to exist, so deploy staging once first.
 
 ### Creating the Cloudflare resources
 
@@ -40,6 +40,8 @@ npx wrangler d1 create zippitry-staging
 npx wrangler d1 create zippitry-production
 npx wrangler r2 bucket create zippitry-trial-staging
 npx wrangler r2 bucket create zippitry-trial-production
+npx wrangler r2 bucket create zippitry-images-staging
+npx wrangler r2 bucket create zippitry-images-production
 npx wrangler kv namespace create zippitry-staging
 npx wrangler kv namespace create zippitry-production
 ```
