@@ -109,32 +109,24 @@ const SOCIAL_HANDLE_PATTERNS = {
   youtube: /^[A-Za-z0-9._-]{3,30}$/,
 } satisfies Record<SocialPlatform, RegExp>;
 
+// Shown under a handle that does not match its platform's pattern.
+export const SOCIAL_HANDLE_MESSAGES = {
+  x: "Use 1 to 15 letters, digits or underscores.",
+  instagram:
+    "Use 1 to 30 letters, digits, periods or underscores, with no period at the start or end and no two in a row.",
+  tiktok:
+    "Use 2 to 24 letters, digits, periods or underscores, with no period at the start or end and no two in a row.",
+  youtube: "Use 3 to 30 letters, digits, periods, hyphens or underscores.",
+} satisfies Record<SocialPlatform, string>;
+
+const socialHandle = (platform: SocialPlatform) =>
+  z.string().regex(SOCIAL_HANDLE_PATTERNS[platform], SOCIAL_HANDLE_MESSAGES[platform]);
+
 export const socialsSchema = z.strictObject({
-  x: z
-    .string()
-    .regex(SOCIAL_HANDLE_PATTERNS.x, "Use 1 to 15 letters, digits or underscores.")
-    .optional(),
-  instagram: z
-    .string()
-    .regex(
-      SOCIAL_HANDLE_PATTERNS.instagram,
-      "Use 1 to 30 letters, digits, periods or underscores, with no period at the start or end and no two in a row.",
-    )
-    .optional(),
-  tiktok: z
-    .string()
-    .regex(
-      SOCIAL_HANDLE_PATTERNS.tiktok,
-      "Use 2 to 24 letters, digits, periods or underscores, with no period at the start or end and no two in a row.",
-    )
-    .optional(),
-  youtube: z
-    .string()
-    .regex(
-      SOCIAL_HANDLE_PATTERNS.youtube,
-      "Use 3 to 30 letters, digits, periods, hyphens or underscores.",
-    )
-    .optional(),
+  x: socialHandle("x").optional(),
+  instagram: socialHandle("instagram").optional(),
+  tiktok: socialHandle("tiktok").optional(),
+  youtube: socialHandle("youtube").optional(),
 });
 export type Socials = z.infer<typeof socialsSchema>;
 
@@ -183,23 +175,65 @@ const followByHandle = <P extends "x" | "instagram" | "tiktok">(platform: P) =>
   z.strictObject({
     type: z.literal("follow"),
     platform: z.literal(platform),
-    handle: z.string().regex(SOCIAL_HANDLE_PATTERNS[platform]),
+    handle: socialHandle(platform),
   });
-export const gateSchema = z.union([
-  followByHandle("x"),
-  followByHandle("instagram"),
-  followByHandle("tiktok"),
-  z.strictObject({
-    type: z.literal("follow"),
-    platform: z.literal("youtube"),
-    channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/),
-  }),
+// The hosts a liked post's URL may be on, per platform (subdomains such as www. included).
+export const LIKE_HOSTS = {
+  x: ["x.com", "twitter.com"],
+  instagram: ["instagram.com"],
+  tiktok: ["tiktok.com"],
+  youtube: ["youtube.com", "youtu.be"],
+} satisfies Record<SocialPlatform, string[]>;
+const onHost = (url: string, hosts: readonly string[]) => {
+  const u = URL.parse(url);
+  // An unparsable URL already failed z.url, so it gets no second message.
+  if (!u) return true;
+  // A port or userinfo has no place in a post link and can disguise the real host.
+  if (u.port || u.username || u.password) return false;
+  return hosts.some((host) => u.hostname === host || u.hostname.endsWith(`.${host}`));
+};
+const likeOn = <P extends SocialPlatform>(platform: P) =>
   z.strictObject({
     type: z.literal("like"),
-    platform: z.enum(SOCIAL_PLATFORMS),
-    url: z.url({ protocol: /^https$/ }),
+    platform: z.literal(platform),
+    url: z
+      .url({ protocol: /^https$/, error: "Enter the post's https:// link." })
+      .refine((url) => onHost(url, LIKE_HOSTS[platform]), {
+        error: `Use a link on ${LIKE_HOSTS[platform].join(" or ")}.`,
+      }),
+  });
+// One schema per gate kind (`type:platform`, or `email`), so an editor knows each kind's fields.
+export const GATE_SCHEMAS = {
+  "follow:x": followByHandle("x"),
+  "follow:instagram": followByHandle("instagram"),
+  "follow:tiktok": followByHandle("tiktok"),
+  "follow:youtube": z.strictObject({
+    type: z.literal("follow"),
+    platform: z.literal("youtube"),
+    channelId: z
+      .string()
+      .regex(
+        /^UC[A-Za-z0-9_-]{22}$/,
+        "Use the channel ID: UC followed by 22 letters, digits, hyphens or underscores.",
+      ),
   }),
-  z.strictObject({ type: z.literal("email") }),
+  "like:x": likeOn("x"),
+  "like:instagram": likeOn("instagram"),
+  "like:tiktok": likeOn("tiktok"),
+  "like:youtube": likeOn("youtube"),
+  email: z.strictObject({ type: z.literal("email") }),
+};
+export type GateKind = keyof typeof GATE_SCHEMAS;
+export const gateSchema = z.union([
+  GATE_SCHEMAS["follow:x"],
+  GATE_SCHEMAS["follow:instagram"],
+  GATE_SCHEMAS["follow:tiktok"],
+  GATE_SCHEMAS["follow:youtube"],
+  GATE_SCHEMAS["like:x"],
+  GATE_SCHEMAS["like:instagram"],
+  GATE_SCHEMAS["like:tiktok"],
+  GATE_SCHEMAS["like:youtube"],
+  GATE_SCHEMAS.email,
 ]);
 export const GATES_MAX = 10;
 export const gatesSchema = z.array(gateSchema).max(GATES_MAX);
