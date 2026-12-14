@@ -31,6 +31,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     summary: resource.summary,
     coverKey: resource.coverKey,
     blocks: normalizeLegacyBlocks(visibleBlocks(resource.blocks, false)),
+    unlocked: false,
   };
   // Drafts are private: never stored by a browser or a shared cache.
   return data({ view, id: resource.id }, { headers: { "Cache-Control": "private, no-store" } });

@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { data } from "react-router";
 
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
@@ -5,20 +6,23 @@ import { normalizeLegacyBlocks, visibleBlocks } from "~/lib/blocks";
 import { siteContext } from "~/lib/site";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { getPublishedResourceBySlug } from "~/server/repo/resources";
+import { readUnlocks } from "~/server/unlock";
 
 import type { Route } from "./+types/public-resource";
 
 const notFound = () => new Response("Not Found", { status: 404 });
 
 // `<handle>.<root>/r/:slug` (SPEC §8): a published resource, anonymous like the profile (no
-// session, no cookie). Drafts, suspended and unknown slugs are 404; other hosts have no /r/.
+// session). Drafts, suspended and unknown slugs are 404; other hosts have no /r/. Gated blocks
+// reach the HTML only when the visitor's zp_u cookie covers this resource (SPEC §7).
 export async function loader({ context, request, params }: Route.LoaderArgs) {
   const site = context.get(siteContext);
   if (site.kind !== "creator") throw notFound();
   const { tenant, scope, db } = await creatorTenant(site.handle);
   const resource = await getPublishedResourceBySlug(scope, db, params.slug);
   if (!resource) throw notFound();
-  // Only public fields leave the server, and no gated block (gates and unlock are M9).
+  const unlocked = (await readUnlocks(request, env, tenant.id)).has(resource.id);
+  // Only public fields leave the server, and gated blocks only after unlock.
   const view: ResourceViewData = {
     creator: {
       handle: tenant.handle,
@@ -29,7 +33,8 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     title: resource.title,
     summary: resource.summary,
     coverKey: resource.coverKey,
-    blocks: normalizeLegacyBlocks(visibleBlocks(resource.blocks, false)),
+    blocks: normalizeLegacyBlocks(visibleBlocks(resource.blocks, unlocked)),
+    unlocked,
   };
   // Absolute URLs for link previews, from the request origin (the root domain is config).
   const origin = new URL(request.url).origin;
@@ -40,7 +45,8 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       url: `${origin}/r/${resource.slug}`,
       image: imageKey ? `${origin}/_img/${imageKey}` : null,
     },
-    { headers: { "Cache-Control": CREATOR_CACHE_CONTROL } },
+    // Unlocked HTML is this visitor's alone: no shared or browser cache may keep it.
+    { headers: { "Cache-Control": unlocked ? "private, no-store" : CREATOR_CACHE_CONTROL } },
   );
 }
 

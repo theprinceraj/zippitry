@@ -151,7 +151,7 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 
   The "Done" button unlocks about 3 s after the click, and the server records it. These gates can be bypassed by design. No visitor OAuth and no platform APIs in v1.
 - **Email:** an email field plus Turnstile → row in `leads`. Creators can export CSV.
-- **Unlock cookie:** host-only on `<handle>.<root>`, `zp_u` = HMAC-signed `{ r: [resourceIds], exp }`, valid 30 days.
+- **Unlock cookie:** host-only on `<handle>.<root>`, `zp_u` = HMAC-signed `{ r: [resourceIds], exp }`, valid 30 days. The value is base64url(JSON `{ t: tenantId, r, exp }`) `.` base64url(HMAC-SHA-256 with `COOKIE_HMAC_KEY`); `t` makes another creator's cookie fail on this subdomain. Attributes: `Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=30 days`, no `Domain`. It keeps the newest 50 ids, and each unlock restarts the 30 days. A missing, malformed, oversize (> 4000 characters), tampered, expired or other-tenant cookie unlocks nothing. Without a key of at least 32 bytes, no unlock is honoured or issued. `/r/:slug` renders gated blocks only when the cookie covers the resource, and then sends `Cache-Control: private, no-store`; otherwise the page keeps its public cache.
 - **Paste the post link:** parse X (`/status/<id>`), Instagram (`/p|reel/<shortcode>`), TikTok (`/video/<id>`) and YouTube (`v=`/`shorts/`) → look up `resource_posts` within the tenant → go to the resource gate. If nothing matches, suggest the creator's featured resource or post.
 - **Abuse controls:** Turnstile on email, match and report; the Rate Limiting binding on `/api/*` for each IP.
 
@@ -272,3 +272,4 @@ Small milestones on purpose (ADR-0001): each is a few PRs and ends in something 
 - X developer app (OAuth 2.0, PKCE)
 - Google Cloud project: OAuth client for creator sign-in only (basic scopes, no YouTube API)
 - PostHog Cloud project (pick the US or EU region): project API key
+- Workers secret `COOKIE_HMAC_KEY` on staging and production: at least 32 random bytes (e.g. `openssl rand -base64 32`), different per environment. Rotating it locks out every visitor's unlocks.
