@@ -62,7 +62,12 @@ export function safeRedirectPath(value: string | null | undefined): string {
   if (!value?.startsWith("/") || value[1] === "/" || value[1] === "\\") return "/";
   // The URL parser drops tabs and newlines, so "/\t/evil.com" would still become "//evil.com".
   const base = "http://same.invalid";
-  const url = new URL(value, base);
+  let url: URL;
+  try {
+    url = new URL(value, base);
+  } catch {
+    return "/";
+  }
   if (url.origin !== base) return "/";
   // Dot segments and %2e collapse while parsing: "/.//evil.com" comes out as "//evil.com".
   const path = url.pathname + url.search + url.hash;

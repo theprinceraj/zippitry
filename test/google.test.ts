@@ -155,6 +155,9 @@ describe("safeRedirectPath", () => {
       "/%2E%2E//evil.com",
       "/./\\evil.com",
       "/a/../\\evil.com",
+      // Inputs the URL parser rejects outright fall back too, instead of throwing.
+      "/\t/",
+      "/\n/",
     ]) {
       expect(safeRedirectPath(bad)).toBe("/");
     }
