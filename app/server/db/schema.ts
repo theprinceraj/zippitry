@@ -1,7 +1,15 @@
 // D1 schema (SPEC §5) and the Zod schemas derived from it (ADR-0003).
 // Row types: `typeof users.$inferSelect` / `$inferInsert`. Never write row interfaces by hand.
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  type AnySQLiteColumn,
+  check,
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -16,14 +24,19 @@ export const STORAGE_MODES = ["trial", "byo"] as const;
 export const SOCIAL_PLATFORMS = ["x", "instagram", "tiktok", "youtube"] as const;
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 
+// A CHECK that the column holds one of an `as const` array's values. The values are our own
+// literals, inlined because CHECK constraints cannot take bound parameters. NULL passes a
+// CHECK, so nullable enum columns still accept NULL.
+const oneOf = (column: AnySQLiteColumn, values: readonly string[]) =>
+  sql`${column} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
+// Epoch ms, so raw inserts that skip the ORM still get a timestamp.
+const nowMs = sql`(cast(unixepoch('subsec') * 1000 as integer))`;
+
 const id = () =>
   text("id")
     .primaryKey()
     .$defaultFn(() => uuidv7());
-const createdAt = () =>
-  integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date());
+const createdAt = () => integer("created_at", { mode: "timestamp_ms" }).notNull().default(nowMs);
 // Soft delete: set together on a user and their auth_accounts; unique indexes skip deleted rows.
 const deletedAt = () => integer("deleted_at", { mode: "timestamp_ms" });
 const notDeleted = sql`deleted_at is null`;
@@ -40,7 +53,10 @@ export const users = sqliteTable(
     deletedAt: deletedAt(),
   },
   // X sign-in often has no email, so it is nullable; SQLite lets NULLs repeat under UNIQUE.
-  (t) => [uniqueIndex("users_email_unique").on(t.email).where(notDeleted)],
+  (t) => [
+    uniqueIndex("users_email_unique").on(t.email).where(notDeleted),
+    check("users_platform_role", oneOf(t.platformRole, PLATFORM_ROLES)),
+  ],
 );
 
 export const authAccounts = sqliteTable(
@@ -62,6 +78,7 @@ export const authAccounts = sqliteTable(
       .on(t.provider, t.providerUserId)
       .where(notDeleted),
     index("auth_accounts_user_id_idx").on(t.userId),
+    check("auth_accounts_provider", oneOf(t.provider, AUTH_PROVIDERS)),
   ],
 );
 
@@ -116,10 +133,20 @@ export const tenants = sqliteTable(
     createdAt: createdAt(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" })
       .notNull()
-      .$defaultFn(() => new Date())
+      .default(nowMs)
       .$onUpdateFn(() => new Date()),
   },
-  (t) => [check("tenants_handle_lowercase", sql`${t.handle} = lower(${t.handle})`)],
+  (t) => [
+    // The handle format from app/lib/handle.ts, in GLOB (D1 has no REGEXP): 3-30 chars of
+    // lowercase letters, digits and hyphens, starting and ending with a letter or digit.
+    // Reserved names stay a code-level rule.
+    check(
+      "tenants_handle_format",
+      sql`length(${t.handle}) between 3 and 30 and ${t.handle} not glob '*[^a-z0-9-]*' and ${t.handle} glob '[a-z0-9]*[a-z0-9]'`,
+    ),
+    check("tenants_status", oneOf(t.status, TENANT_STATUSES)),
+    check("tenants_storage_mode", oneOf(t.storageMode, STORAGE_MODES)),
+  ],
 );
 
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including

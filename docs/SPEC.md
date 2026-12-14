@@ -89,7 +89,7 @@ reports          id, tenant_id, resource_id NULL, reason, details, status 'open'
 admin_audit      id, admin_user_id, action, target_type, target_id, note, created_at
 ```
 
-IDs are UUIDv7 text and timestamps are integer epoch ms. Deleting a user is a soft delete: `deleted_at` is set on the user and their `auth_accounts`, their sessions are deleted, and the rest is kept, so the same person can sign up again. Foreign keys have no cascades. `tenants.handle` is stored lowercase (enforced by a CHECK), and a deleted tenant keeps its handle. `socials` values are bare handles without `@`, every key optional.
+IDs are UUIDv7 text and timestamps are integer epoch ms; `created_at` (and `tenants.updated_at`) default to the current time in SQL, so raw inserts get one. Deleting a user is a soft delete: `deleted_at` is set on the user and their `auth_accounts`, their sessions are deleted, and the rest is kept, so the same person can sign up again. Foreign keys have no cascades. `tenants.handle` is stored lowercase, and a CHECK enforces its format (3-30 chars, lowercase letters, digits, inner hyphens; reserved names are checked in code only). A deleted tenant keeps its handle. Enum columns have CHECKs built from the same `as const` arrays, so raw SQL cannot store other values either. `socials` values are bare handles without `@`, every key optional.
 
 Row types are inferred from the Drizzle schema. Every JSON column (`socials`, `blocks`, `gates`, `preview`) has a Zod schema that the repo layer applies on every write, and enum values are defined once as `as const` arrays (ADR-0003).
 

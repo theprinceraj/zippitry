@@ -8,6 +8,13 @@
       "when": 1797143286083,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797273459479,
+      "tag": "0001_enforce_enums_handles_timestamps",
+      "breakpoints": true
     }
   ]
 }

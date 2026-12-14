@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 import { getDb } from "~/server/db/client";
 import { uuidv7 } from "~/server/db/ids";
 import {
+  AUTH_PROVIDERS,
   authAccounts,
+  PLATFORM_ROLES,
   sessions,
+  STORAGE_MODES,
   TENANT_STATUSES,
   tenantInsertSchema,
   tenants,
@@ -140,6 +143,108 @@ describe("migrated schema", () => {
     expect(await failureReason(db.delete(users).where(eq(users.id, user.id)))).toContain(
       "FOREIGN KEY constraint failed",
     );
+  });
+});
+
+// Raw SQL, as a seed script or data migration would write it: no ORM defaults, no Zod.
+const raw = (query: string, ...values: unknown[]) =>
+  env.DB.prepare(query)
+    .bind(...values)
+    .run();
+async function rawFailure(query: string, ...values: unknown[]): Promise<string> {
+  try {
+    await raw(query, ...values);
+  } catch (error) {
+    return String(error);
+  }
+  return "query succeeded";
+}
+const rawUser = async () => {
+  const id = uuidv7();
+  await raw("INSERT INTO users (id) VALUES (?)", id);
+  return id;
+};
+const insertTenant = async (fields: Record<string, string>) => {
+  const row = { id: uuidv7(), owner_user_id: await rawUser(), display_name: "D", ...fields };
+  const cols = Object.keys(row);
+  return rawFailure(
+    `INSERT INTO tenants (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+    ...Object.values(row),
+  );
+};
+
+describe("database rules for raw SQL", () => {
+  it("accepts every enum value from the shared arrays and rejects others", async () => {
+    for (const role of PLATFORM_ROLES) {
+      await raw("INSERT INTO users (id, platform_role) VALUES (?, ?)", uuidv7(), role);
+    }
+    expect(
+      await rawFailure("INSERT INTO users (id, platform_role) VALUES (?, 'owner')", uuidv7()),
+    ).toContain("CHECK constraint failed: users_platform_role");
+
+    const userId = await rawUser();
+    const account = "INSERT INTO auth_accounts (id, user_id, provider, provider_user_id)";
+    for (const provider of AUTH_PROVIDERS) {
+      await raw(`${account} VALUES (?, ?, ?, ?)`, uuidv7(), userId, provider, uuidv7());
+    }
+    expect(await rawFailure(`${account} VALUES (?, ?, 'github', '1')`, uuidv7(), userId)).toContain(
+      "CHECK constraint failed: auth_accounts_provider",
+    );
+
+    for (const [i, status] of TENANT_STATUSES.entries()) {
+      expect(await insertTenant({ handle: `status-${i}`, status })).toBe("query succeeded");
+    }
+    for (const [i, mode] of STORAGE_MODES.entries()) {
+      expect(await insertTenant({ handle: `mode-${i}`, storage_mode: mode })).toBe(
+        "query succeeded",
+      );
+    }
+    expect(await insertTenant({ handle: "bad-status", status: "banned" })).toContain(
+      "CHECK constraint failed: tenants_status",
+    );
+    expect(await insertTenant({ handle: "bad-mode", storage_mode: "s3" })).toContain(
+      "CHECK constraint failed: tenants_storage_mode",
+    );
+  });
+
+  it("enforces the full handle format but leaves reserved names to the code", async () => {
+    for (const handle of ["abc", "a-b", "x1-2-3", "a".repeat(30), "admin"]) {
+      expect(await insertTenant({ handle })).toBe("query succeeded");
+    }
+    for (const handle of ["ab", "a".repeat(31), "-ab", "ab-", "Upper", "its_shara", "a.b", "a b"]) {
+      expect(await insertTenant({ handle })).toContain("CHECK constraint failed: tenants_handle");
+    }
+  });
+
+  it("stamps created_at and updated_at in epoch ms when a raw insert omits them", async () => {
+    const before = Date.now();
+    const userId = await rawUser();
+    await raw(
+      "INSERT INTO auth_accounts (id, user_id, provider, provider_user_id) VALUES (?, ?, 'x', ?)",
+      uuidv7(),
+      userId,
+      uuidv7(),
+    );
+    await raw("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, 0)", uuidv7(), userId);
+    expect(await insertTenant({ handle: "stamped" })).toBe("query succeeded");
+    const after = Date.now();
+
+    const stamps = await env.DB.prepare(
+      `SELECT created_at AS t FROM users WHERE id = ?1
+       UNION ALL SELECT created_at FROM auth_accounts WHERE user_id = ?1
+       UNION ALL SELECT created_at FROM sessions WHERE user_id = ?1
+       UNION ALL SELECT created_at FROM tenants WHERE handle = 'stamped'
+       UNION ALL SELECT updated_at FROM tenants WHERE handle = 'stamped'`,
+    )
+      .bind(userId)
+      .all<{ t: unknown }>();
+    expect(stamps.results).toHaveLength(5);
+    for (const { t } of stamps.results) {
+      expect(Number.isInteger(t)).toBe(true);
+      // SQLite's clock and Date.now() can differ by a few ms; seconds would be ~1000x smaller.
+      expect(t).toBeGreaterThanOrEqual(before - 1000);
+      expect(t).toBeLessThanOrEqual(after + 1000);
+    }
   });
 });
 
