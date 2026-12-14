@@ -38,7 +38,7 @@ const doc: Block[] = [
     content: [{ type: "link", href: "https://example.com", content: [] }],
     children: [],
   },
-  { id: "c", type: "image", props: { url: "", previewWidth: 512 }, children: [] },
+  { id: "c", type: "image", props: { gated: false, url: "", alt: "" }, children: [] },
   {
     id: "d",
     type: "table",

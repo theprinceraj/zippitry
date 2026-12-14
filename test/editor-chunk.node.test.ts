@@ -66,8 +66,12 @@ describe("editor chunk", () => {
     );
     expect(importers).toEqual(["/app/components/editor/resource-editor.tsx"]);
     expect(staticGraph("/app/routes/resource.tsx")).toContain(importers[0]);
-    // BlockNote itself is imported nowhere else.
+    // BlockNote itself is imported only by the editor and the .client modules it pulls in.
     const blocknote = Object.keys(sources).filter((path) => /["']@blocknote\//.test(sources[path]));
-    expect(blocknote).toEqual([EDITOR]);
+    expect(blocknote).toContain(EDITOR);
+    const editorGraph = staticGraph(EDITOR);
+    expect(
+      blocknote.filter((path) => !path.endsWith(".client.tsx") || !editorGraph.has(path)),
+    ).toEqual([]);
   });
 });

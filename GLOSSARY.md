@@ -95,3 +95,9 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Boundary: a resource's blocks are its whole body; title, summary and cover are metadata, not blocks.
 - Avoid: "section", "widget".
 - Resolved ambiguity: custom blocks (prompt, steps, callout, ...) are still blocks, with their own `type`.
+
+## Gated block
+- Definition: a custom block whose `gated` prop is true (the lock control in the editor); visitors see it only once their unlock cookie covers the resource.
+- Boundary: a per-block flag; which gates unlock the resource is set by its gates, not by the block.
+- Avoid: "locked block", "private block".
+- Resolved ambiguity: a block that is not gated is public on `/r/:slug` even when the resource has gates.

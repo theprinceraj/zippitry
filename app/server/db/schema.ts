@@ -13,6 +13,11 @@ import {
 import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod";
 
+import {
+  CUSTOM_BLOCK_PROP_SCHEMAS,
+  INLINE_CONTENT_BLOCKS,
+  isCustomBlockType,
+} from "../../lib/blocks";
 import { isValidHandle } from "../../lib/handle";
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, SLUG_PATTERN } from "../../lib/slug";
@@ -187,13 +192,30 @@ const blockContent = z.union([
 // Built bottom-up rather than with z.lazy, so the deepest level allows no children.
 let blockSchema: z.ZodType<Block> = z.never();
 for (let depth = BLOCKS_MAX_DEPTH; depth > 0; depth--) {
-  blockSchema = z.strictObject({
-    id: z.string().min(1).max(64),
-    type: typeName,
-    props: z.record(z.string().max(64), z.union([z.string(), z.number(), z.boolean()])),
-    content: blockContent.optional(),
-    children: z.array(blockSchema),
-  });
+  blockSchema = z
+    .strictObject({
+      id: z.string().min(1).max(64),
+      type: typeName,
+      props: z.record(z.string().max(64), z.union([z.string(), z.number(), z.boolean()])),
+      content: blockContent.optional(),
+      children: z.array(blockSchema),
+    })
+    // Our custom blocks (app/lib/blocks.ts) have exact props: visitors see their URLs.
+    .superRefine((block, ctx) => {
+      if (!isCustomBlockType(block.type)) return;
+      const props = CUSTOM_BLOCK_PROP_SCHEMAS[block.type].safeParse(block.props);
+      for (const issue of props.error?.issues ?? []) {
+        ctx.addIssue({ code: "custom", message: issue.message, path: ["props", ...issue.path] });
+      }
+      const inline = INLINE_CONTENT_BLOCKS.includes(block.type);
+      if (inline ? !Array.isArray(block.content) : block.content !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Wrong content for this block.",
+          path: ["content"],
+        });
+      }
+    });
 }
 const utf8Bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 export const blocksSchema = z

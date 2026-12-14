@@ -180,7 +180,7 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 
 **`<root>`**: marketing page and sign-up CTA.
 
-**Custom blocks for the editor:** prompt/code (copy button), file list (+ download all), video, image, steps, callout.
+**Custom blocks for the editor:** prompt/code (copy button), file list (+ download all), video, image, steps, callout. Type names and props live in `app/lib/blocks.ts`, and `blocksSchema` checks them exactly. Every custom block has a `gated` boolean (default false). Prompt and steps keep plain text in a `text` prop (steps: one per line); callout holds rich text and a `tone` (info, tip, warning); image takes an https `url` and `alt`; video takes an https YouTube or Vimeo `url`, embedded by the visitor renderer; an empty URL means none yet. A URL with a port or login is refused. These image and video blocks replace BlockNote's own, and its audio and file blocks are left out until uploads (M12).
 
 ## 8a. Analytics
 

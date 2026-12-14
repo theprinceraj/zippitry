@@ -2,11 +2,12 @@
 // its dependencies form their own chunk (test/editor-chunk.node.test.ts checks the imports).
 import type { PartialBlock } from "@blocknote/core";
 import { BlockNoteView } from "@blocknote/ariakit";
-import { useCreateBlockNote } from "@blocknote/react";
+import { SuggestionMenuController, useCreateBlockNote } from "@blocknote/react";
 import "@blocknote/ariakit/style.css";
 import { useSyncExternalStore } from "react";
 
 import type { Blocks } from "~/server/db/schema";
+import { schema, slashMenuItems } from "./custom-blocks.client";
 import "./editor.css";
 
 // The theme the page shows: <html data-theme> when set, otherwise the system's (app.css).
@@ -37,9 +38,12 @@ export default function BlockEditor({
 }) {
   // BlockNote rejects an empty initial document; undefined starts with one empty paragraph.
   const editor = useCreateBlockNote({
+    schema,
     // The server stored only documents that passed blocksSchema, which mirrors BlockNote's shape.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- validated on write
-    initialContent: initialBlocks.length ? (initialBlocks as PartialBlock[]) : undefined,
+    initialContent: initialBlocks.length
+      ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- validated on write
+        (initialBlocks as PartialBlock<typeof schema.blockSchema>[])
+      : undefined,
   });
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => "light" as const);
   return (
@@ -47,7 +51,13 @@ export default function BlockEditor({
       editor={editor}
       editable={editable}
       theme={theme}
+      slashMenu={false}
       onChange={() => onChange(editor.document)}
-    />
+    >
+      <SuggestionMenuController
+        triggerCharacter="/"
+        getItems={async (query) => slashMenuItems(editor, query)}
+      />
+    </BlockNoteView>
   );
 }
