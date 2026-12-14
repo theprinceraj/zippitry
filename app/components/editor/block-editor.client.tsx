@@ -4,8 +4,9 @@ import type { PartialBlock } from "@blocknote/core";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { SuggestionMenuController, useCreateBlockNote } from "@blocknote/react";
 import "@blocknote/ariakit/style.css";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
+import { normalizeLegacyBlocks } from "~/lib/blocks";
 import type { Blocks } from "~/server/db/schema";
 import { schema, slashMenuItems } from "./custom-blocks.client";
 import "./editor.css";
@@ -36,13 +37,15 @@ export default function BlockEditor({
   editable: boolean;
   onChange: (blocks: Blocks) => void;
 }) {
+  // Read once: BlockNote uses the initial content only when it creates the editor.
+  const [blocks] = useState(() => normalizeLegacyBlocks(initialBlocks));
   // BlockNote rejects an empty initial document; undefined starts with one empty paragraph.
   const editor = useCreateBlockNote({
     schema,
     // The server stored only documents that passed blocksSchema, which mirrors BlockNote's shape.
-    initialContent: initialBlocks.length
+    initialContent: blocks.length
       ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- validated on write
-        (initialBlocks as PartialBlock<typeof schema.blockSchema>[])
+        (blocks as PartialBlock<typeof schema.blockSchema>[])
       : undefined,
   });
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => "light" as const);

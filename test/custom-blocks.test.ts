@@ -5,6 +5,7 @@ import {
   CUSTOM_BLOCK_PROPS,
   imageUrl,
   isCustomBlockType,
+  normalizeLegacyBlocks,
   stepsOf,
   videoUrl,
 } from "~/lib/blocks";
@@ -153,6 +154,99 @@ describe("block URLs", () => {
         "https://youtube.com:444/watch?v=x",
       ]),
     ).toEqual([]);
+  });
+});
+
+// A document as #18 saved it, with BlockNote's own image, video, audio and file blocks.
+const fileProps = {
+  backgroundColor: "default",
+  textAlignment: "left",
+  name: "",
+  caption: "",
+  showPreview: true,
+  previewWidth: 512,
+};
+const legacy: Block[] = [
+  {
+    id: "i1",
+    type: "image",
+    props: { ...fileProps, url: "https://example.com/a.png", caption: "Chart" },
+    children: [],
+  },
+  {
+    id: "i2",
+    type: "image",
+    props: { ...fileProps, url: "data:image/png;base64,AAAA" },
+    children: [],
+  },
+  {
+    id: "v1",
+    type: "video",
+    props: { ...fileProps, url: "https://example.com/clip.mp4" },
+    children: [
+      {
+        id: "a1",
+        type: "audio",
+        props: { ...fileProps, url: "https://example.com/a.mp3" },
+        children: [],
+      },
+    ],
+  },
+  {
+    id: "f1",
+    type: "file",
+    props: {
+      backgroundColor: "default",
+      name: "guide.pdf",
+      url: "http://example.com/g.pdf",
+      caption: "",
+    },
+    children: [
+      {
+        id: "v2",
+        type: "video",
+        props: { ...fileProps, url: "https://youtu.be/dQw4w9WgXcQ" },
+        children: [],
+      },
+    ],
+  },
+  blocks.prompt,
+];
+
+describe("normalizeLegacyBlocks", () => {
+  it("turns a #18 document into one blocksSchema accepts", () => {
+    expect(blocksSchema.safeParse(legacy).success).toBe(false);
+    const normalized = normalizeLegacyBlocks(legacy);
+    expect(blocksSchema.safeParse(normalized).success).toBe(true);
+    expect(normalized).toEqual([
+      {
+        id: "i1",
+        type: "image",
+        props: { gated: false, url: "https://example.com/a.png", alt: "" },
+        children: [],
+      },
+      { id: "i2", type: "image", props: { gated: false, url: "", alt: "" }, children: [] },
+      // The audio child of v1 is dropped; the file block's child takes its place.
+      { id: "v1", type: "video", props: { gated: false, url: "" }, children: [] },
+      {
+        id: "v2",
+        type: "video",
+        props: { gated: false, url: "https://youtu.be/dQw4w9WgXcQ" },
+        children: [],
+      },
+      blocks.prompt,
+    ]);
+  });
+
+  it("leaves current documents as they are", () => {
+    const doc = Object.values(blocks);
+    expect(normalizeLegacyBlocks(doc)).toEqual(doc);
+  });
+
+  it("is needed: blocksSchema refuses audio and file blocks", () => {
+    for (const type of ["audio", "file"]) {
+      expect(valid({ id: "x", type, props: {}, children: [] })).toBe(false);
+    }
   });
 });
 

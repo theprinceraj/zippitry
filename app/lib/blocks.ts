@@ -67,3 +67,25 @@ export const stepsOf = (text: string) =>
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
+
+// BlockNote's own audio and file blocks, left out until uploads (M12); blocksSchema refuses them.
+export const REMOVED_BLOCK_TYPES: readonly string[] = ["audio", "file"];
+
+type DocBlock = { type: string; props: Record<string, string | number | boolean> };
+// Documents saved before our blocks (#18) may hold BlockNote's image, video, audio and file
+// blocks, which the editor cannot load or the server would refuse. Image and video keep a URL
+// that passes our rule and lose their other props; audio and file blocks are dropped, their
+// children taking their place.
+export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(blocks: B[]): B[] {
+  return blocks.flatMap((block): B[] => {
+    const children = normalizeLegacyBlocks(block.children);
+    if (REMOVED_BLOCK_TYPES.includes(block.type)) return children;
+    if (block.type !== "image" && block.type !== "video") return [{ ...block, children }];
+    if (CUSTOM_BLOCK_PROP_SCHEMAS[block.type].safeParse(block.props).success) {
+      return [{ ...block, children }];
+    }
+    const url = (block.type === "image" ? imageUrl : videoUrl).safeParse(block.props.url);
+    const props = { gated: false, url: url.success ? url.data : "" };
+    return [{ ...block, props: block.type === "image" ? { ...props, alt: "" } : props, children }];
+  });
+}

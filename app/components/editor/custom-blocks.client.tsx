@@ -13,7 +13,7 @@ import {
   type DefaultReactSuggestionItem,
   getDefaultReactSlashMenuItems,
 } from "@blocknote/react";
-import { type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { z } from "zod";
 
 import {
@@ -44,6 +44,7 @@ type FrameEditor = Editability & {
 };
 type FrameBlock = { id: string; props: { gated: boolean } };
 
+const COPIED_MS = 2000;
 const field =
   "w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-ring";
 
@@ -88,8 +89,8 @@ function Frame({
           disabled={!editable}
           title={
             gated
-              ? "Gated: visitors see this block only after unlocking"
-              : "Public: visitors see this block before unlocking"
+              ? "Gated: hidden until a visitor unlocks (enforced once gates go live)"
+              : "Public: shown to every visitor"
           }
           onClick={() => editor.updateBlock(block.id, { props: { gated: !gated } })}
           className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-ink hover:bg-subtle aria-pressed:border-ink"
@@ -146,16 +147,25 @@ const promptBlock = createReactBlockSpec(
     render: function Prompt({ block, editor }) {
       const editable = useEditable(editor);
       const [copied, setCopied] = useState(false);
-      const copy = () =>
-        navigator.clipboard.writeText(block.props.text).then(
-          () => setCopied(true),
-          () => setCopied(false),
-        );
+      useEffect(() => {
+        if (!copied) return undefined;
+        const timer = setTimeout(() => setCopied(false), COPIED_MS);
+        return () => clearTimeout(timer);
+      }, [copied]);
+      // The clipboard is missing outside secure contexts and may refuse; then nothing is shown.
+      const copy = async () => {
+        try {
+          if (!navigator.clipboard) return;
+          await navigator.clipboard.writeText(block.props.text);
+          setCopied(true);
+        } catch {
+          setCopied(false);
+        }
+      };
       const tools = (
         <button
           type="button"
           onClick={() => void copy()}
-          onBlur={() => setCopied(false)}
           className="rounded-full border border-border px-2 py-0.5 text-ink hover:bg-subtle"
         >
           {copied ? "Copied" : "Copy"}
@@ -285,7 +295,9 @@ const videoBlock = createReactBlockSpec(
             editable={editable}
             onCommit={(next) => editor.updateBlock(block, { props: { url: next } })}
           />
-          <p className="text-xs text-muted">The video plays on your public page.</p>
+          <p className="text-xs text-muted">
+            The video will play on your public page once embedding arrives.
+          </p>
         </Frame>
       );
     },

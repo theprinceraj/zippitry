@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { normalizeLegacyBlocks } from "~/lib/blocks";
 import { clientAction, SAVE_UNREACHABLE } from "~/routes/resource";
 import { getDb } from "~/server/db/client";
 import {
@@ -79,6 +80,19 @@ describe("blocks JSON", () => {
       [nested(BLOCKS_MAX_DEPTH + 1)],
     ].filter((bad) => blocksSchema.safeParse(bad).success);
     expect(accepted).toEqual([]);
+  });
+
+  it("refuses BlockNote's own image props until the editor normalizes them", () => {
+    const legacy: Block = {
+      id: "c",
+      type: "image",
+      props: { url: "", previewWidth: 512 },
+      children: [],
+    };
+    expect(blocksSchema.safeParse([legacy]).success).toBe(false);
+    expect(blocksSchema.parse(normalizeLegacyBlocks([legacy]))).toEqual([
+      { ...legacy, props: { gated: false, url: "", alt: "" } },
+    ]);
   });
 
   it("rejects documents over 256 KB", () => {

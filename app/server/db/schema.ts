@@ -17,6 +17,7 @@ import {
   CUSTOM_BLOCK_PROP_SCHEMAS,
   INLINE_CONTENT_BLOCKS,
   isCustomBlockType,
+  REMOVED_BLOCK_TYPES,
 } from "../../lib/blocks";
 import { isValidHandle } from "../../lib/handle";
 import { cleanDisplayName } from "../../lib/profile";
@@ -202,6 +203,9 @@ for (let depth = BLOCKS_MAX_DEPTH; depth > 0; depth--) {
     })
     // Our custom blocks (app/lib/blocks.ts) have exact props: visitors see their URLs.
     .superRefine((block, ctx) => {
+      if (REMOVED_BLOCK_TYPES.includes(block.type)) {
+        ctx.addIssue({ code: "custom", message: "This block is not available.", path: ["type"] });
+      }
       if (!isCustomBlockType(block.type)) return;
       const props = CUSTOM_BLOCK_PROP_SCHEMAS[block.type].safeParse(block.props);
       for (const issue of props.error?.issues ?? []) {

@@ -97,7 +97,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Resolved ambiguity: custom blocks (prompt, steps, callout, ...) are still blocks, with their own `type`.
 
 ## Gated block
-- Definition: a custom block whose `gated` prop is true (the lock control in the editor); visitors see it only once their unlock cookie covers the resource.
+- Definition: a custom block whose `gated` prop is true (the lock control in the editor); once gates go live (M9), visitors see it only when their unlock cookie covers the resource. Until then the flag is stored but not enforced.
 - Boundary: a per-block flag; which gates unlock the resource is set by its gates, not by the block.
 - Avoid: "locked block", "private block".
 - Resolved ambiguity: a block that is not gated is public on `/r/:slug` even when the resource has gates.
