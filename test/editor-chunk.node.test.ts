@@ -60,6 +60,19 @@ describe("editor chunk", () => {
     expect(leaks).toEqual([]);
   });
 
+  it("stays out of the visitor renderer, which sets no raw HTML", () => {
+    const renderer = "/app/components/blocks/block-renderer.tsx";
+    const graph = [...staticGraph(renderer)];
+    expect(graph).toContain("/app/components/blocks/copy-button.tsx");
+    expect(
+      graph.filter((path) => path.startsWith("@blocknote/") || path.includes("/editor/")),
+    ).toEqual([]);
+    expect(graph.flatMap((path) => [...(sources[path] ?? "").matchAll(DYNAMIC_IMPORT)])).toEqual(
+      [],
+    );
+    expect(graph.filter((path) => sources[path]?.includes("dangerouslySetInnerHTML"))).toEqual([]);
+  });
+
   it("is imported dynamically by the resource page's editor only", () => {
     const importers = Object.keys(sources).filter((path) =>
       [...sources[path].matchAll(DYNAMIC_IMPORT)].some((m) => resolve(path, m[1]) === EDITOR),

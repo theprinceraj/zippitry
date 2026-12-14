@@ -96,8 +96,13 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "section", "widget".
 - Resolved ambiguity: custom blocks (prompt, steps, callout, ...) are still blocks, with their own `type`.
 
+## Block renderer
+- Definition: the visitors' read-only view of a resource's blocks (`app/components/blocks/block-renderer.tsx`): plain React rendered on the server, never BlockNote.
+- Boundary: it renders only what parses; unknown block types, bad props and disallowed links are dropped, not shown raw.
+- Avoid: "viewer", "read-only editor".
+
 ## Gated block
-- Definition: a custom block whose `gated` prop is true (the lock control in the editor); once gates go live (M9), visitors see it only when their unlock cookie covers the resource. Until then the flag is stored but not enforced.
+- Definition: a custom block whose `gated` prop is true (the lock control in the editor); once gates go live (M9), visitors see it only when their unlock cookie covers the resource. The block renderer already leaves it (and its children) out, showing a gated placeholder that reads "Locked", unless told the visitor unlocked; nothing tells it so before M9.
 - Boundary: a per-block flag; which gates unlock the resource is set by its gates, not by the block.
 - Avoid: "locked block", "private block".
 - Resolved ambiguity: a block that is not gated is public on `/r/:slug` even when the resource has gates.
