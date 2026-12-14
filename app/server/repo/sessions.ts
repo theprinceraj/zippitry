@@ -3,7 +3,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { sessions, users } from "../db/schema";
+import { sessions, tenants, users } from "../db/schema";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SESSION_TTL_MS = 30 * DAY_MS;
@@ -26,6 +26,7 @@ export async function hashSessionToken(token: string): Promise<string> {
 }
 
 export type SessionUser = typeof users.$inferSelect;
+export type SessionTenant = typeof tenants.$inferSelect;
 
 export async function createSession(db: Db, userId: string, now = Date.now()) {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -34,15 +35,18 @@ export async function createSession(db: Db, userId: string, now = Date.now()) {
   return { token, expiresAt };
 }
 
-// The signed-in user for a token, or null. Expired sessions are deleted on sight; a session
-// whose expiry was last pushed back over a day ago gets a new 30-day expiry (`refreshed`).
+// The signed-in user and their workspace (null before onboarding) for a token, or null.
+// One query (SPEC §4): not scoped, because this lookup is what produces the dashboard's scope.
+// Expired sessions are deleted on sight; a session whose expiry was last pushed back over a
+// day ago gets a new 30-day expiry (`refreshed`).
 export async function findSession(db: Db, token: string, now = Date.now()) {
   if (!TOKEN_PATTERN.test(token)) return null;
   const id = await hashSessionToken(token);
   const [row] = await db
-    .select({ user: users, expiresAt: sessions.expiresAt })
+    .select({ user: users, tenant: tenants, expiresAt: sessions.expiresAt })
     .from(sessions)
     .innerJoin(users, and(eq(users.id, sessions.userId), isNull(users.deletedAt)))
+    .leftJoin(tenants, eq(tenants.ownerUserId, users.id))
     .where(eq(sessions.id, id));
   if (!row) return null;
   if (row.expiresAt.getTime() <= now) {
@@ -50,11 +54,11 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
     return null;
   }
   if (row.expiresAt.getTime() - now > SESSION_TTL_MS - REFRESH_AFTER_MS) {
-    return { user: row.user, expiresAt: row.expiresAt, refreshed: false };
+    return { user: row.user, tenant: row.tenant, expiresAt: row.expiresAt, refreshed: false };
   }
   const expiresAt = new Date(now + SESSION_TTL_MS);
   await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
-  return { user: row.user, expiresAt, refreshed: true };
+  return { user: row.user, tenant: row.tenant, expiresAt, refreshed: true };
 }
 
 export async function deleteSession(db: Db, token: string) {

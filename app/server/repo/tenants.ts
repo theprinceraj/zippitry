@@ -60,15 +60,46 @@ export async function findTenantByHandle(ctx: Ctx, handle: string): Promise<Tena
   return ref;
 }
 
+// The id of the workspace `userId` owns, or null. Not scoped: like the handle lookup, this is
+// what produces a scope (onboarding uses it to tell its own double submit from a taken handle).
+export async function findTenantIdByOwner(db: Db, userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(eq(tenants.ownerUserId, userId));
+  return row?.id ?? null;
+}
+
 export const getTenant = (scope: TenantScope, ctx: Ctx) =>
   tenantRows.select(scope, ctx.db).then(([row]) => row);
 
-// Creates a workspace; the new row's id becomes its scope.
+// createTenant lost a race on a UNIQUE index: the handle is taken, or the owner has a workspace.
+export class TenantConflictError extends Error {
+  constructor(readonly column: "handle" | "owner") {
+    super(column === "handle" ? "Handle is taken" : "User already owns a workspace");
+  }
+}
+
+// D1 reports "UNIQUE constraint failed: tenants.<column>"; Drizzle wraps it in `cause`.
+function uniqueConflict(error: unknown): TenantConflictError | null {
+  for (let e = error; e instanceof Error; e = e.cause) {
+    const column = /UNIQUE constraint failed: tenants\.(handle|owner_user_id)/.exec(e.message)?.[1];
+    if (column) return new TenantConflictError(column === "handle" ? "handle" : "owner");
+  }
+  return null;
+}
+
+// Creates a workspace; the new row's id becomes its scope. Throws TenantConflictError when the
+// handle or the owner is already taken: the UNIQUE indexes decide, so racing requests are safe.
 export async function createTenant(
   ctx: Ctx,
   values: Omit<typeof tenants.$inferInsert, "id">,
 ): Promise<typeof tenants.$inferSelect> {
-  const [row] = await tenantRows.insert(tenantScope(uuidv7()), ctx.db, values);
+  const [row] = await tenantRows
+    .insert(tenantScope(uuidv7()), ctx.db, values)
+    .catch((error: unknown) => {
+      throw uniqueConflict(error) ?? error;
+    });
   // Drop a cached "unknown handle" so the new site is reachable at once.
   await forget(ctx, row.handle);
   return row;

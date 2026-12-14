@@ -35,5 +35,12 @@ export function routeHost(hostname: string, rootDomain: string): HostRoute {
   return { kind: "site", site: { kind: "creator", handle: label } };
 }
 
+// A creator's site, `<handle>.<root>/`, on the scheme and port of `requestUrl` (dev uses a port).
+export function creatorSiteUrl(requestUrl: string, rootDomain: string, handle: string): string {
+  const url = new URL("/", requestUrl);
+  url.hostname = `${handle}.${trimDot(rootDomain)}`;
+  return url.toString();
+}
+
 // Set by the Worker on every request React Router handles.
 export const siteContext = createContext<Site>();

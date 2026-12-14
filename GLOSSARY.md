@@ -77,3 +77,9 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Boundary: local dev only: needs the `/_dev/ui` build gate and `ROOT_DOMAIN` `localhost` at runtime, so PR previews, staging and production 404. Dev users have a `<name>@dev.invalid` email and no `auth_accounts`.
 - Avoid: "test login", "backdoor".
 - Resolved ambiguity: it is for local and agent testing only, never a sign-in method creators see.
+
+## Onboarding
+- Definition: `/onboarding` on `app.<root>`, where a signed-in user claims a handle and so creates their workspace.
+- Boundary: happens once per user; a user with a workspace never sees it again, and one without a workspace cannot reach any other dashboard page.
+- Avoid: "sign-up", "registration" (signing in already created the user).
+- Resolved ambiguity: the handle is changed later in `/settings`, not by re-running onboarding.

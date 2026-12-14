@@ -2,7 +2,14 @@
 import { createContext, redirect, type RouterContextProvider } from "react-router";
 
 import type { Db } from "./db/client";
-import { createSession, deleteSession, findSession, type SessionUser } from "./repo/sessions";
+import { tenantScope, type TenantScope } from "./repo/scope";
+import {
+  createSession,
+  deleteSession,
+  findSession,
+  type SessionTenant,
+  type SessionUser,
+} from "./repo/sessions";
 
 // `__Host-`: the browser only accepts it with Secure, Path=/ and no Domain, so it stays on app.<root>.
 // Chrome and Firefox accept Secure cookies on http://*.localhost, so local dev keeps Secure too.
@@ -44,17 +51,20 @@ export async function endSession(db: Db, request: Request): Promise<string> {
 // moved (so the cookie's Max-Age moves too) or when a stale cookie should be cleared.
 export async function loadSession(db: Db, request: Request) {
   const token = readSessionToken(request.headers.get("Cookie"));
-  if (!token) return { user: null, setCookie: null };
+  if (!token) return { user: null, tenant: null, setCookie: null };
   const session = await findSession(db, token);
-  if (!session) return { user: null, setCookie: clearSessionCookie() };
+  if (!session) return { user: null, tenant: null, setCookie: clearSessionCookie() };
   return {
     user: session.user,
+    tenant: session.tenant,
     setCookie: session.refreshed ? sessionCookie(token, session.expiresAt) : null,
   };
 }
 
 // The signed-in user, set by the Worker on app.<root>; null when signed out or on other hosts.
 export const userContext = createContext<SessionUser | null>(null);
+// The signed-in user's workspace, loaded with the session; null before onboarding.
+export const tenantContext = createContext<SessionTenant | null>(null);
 
 // Where to go after sign-in: `value` if it is a path on this origin, else "/". Rejects
 // absolute URLs and protocol-relative `//host` or `/\host`, which browsers treat as other hosts.
@@ -74,8 +84,9 @@ export function safeRedirectPath(value: string | null | undefined): string {
   return path.startsWith("//") || path.startsWith("/\\") ? "/" : path;
 }
 
-// Loader/action helper for routes that need a signed-in creator. Signed-out visitors go to
-// /login, which sends them back to `request`'s path once they sign in.
+// Loader/action helper for routes that need a signed-in user. Signed-out visitors go to
+// /login, which sends them back to `request`'s path once they sign in. Dashboard routes use
+// requireWorkspace instead; only sign-in and onboarding routes need a user without a workspace.
 export function requireUser(
   context: Readonly<RouterContextProvider>,
   request: Request,
@@ -87,6 +98,18 @@ export function requireUser(
     throw redirect(back === "/" ? "/login" : `/login?redirectTo=${encodeURIComponent(back)}`);
   }
   return user;
+}
+
+// For dashboard routes: the signed-in creator, their workspace and its scope. Signed-out
+// visitors go to /login (as requireUser); a user without a workspace goes to /onboarding.
+export function requireWorkspace(
+  context: Readonly<RouterContextProvider>,
+  request: Request,
+): { user: SessionUser; tenant: SessionTenant; scope: TenantScope } {
+  const user = requireUser(context, request);
+  const tenant = context.get(tenantContext);
+  if (!tenant) throw redirect("/onboarding");
+  return { user, tenant, scope: tenantScope(tenant.id) };
 }
 
 // CSRF (SPEC §10): a mutation must come from a page on the same origin. Browsers send Origin on

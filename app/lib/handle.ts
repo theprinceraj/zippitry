@@ -22,6 +22,21 @@ export const RESERVED_HANDLES: ReadonlySet<string> = new Set([
 // 3-30 chars: lowercase letters, digits and inner hyphens. Always a valid DNS label.
 const HANDLE_PATTERN = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
 
+// Why a handle is invalid, for forms; null when it is valid. Same rules as isValidHandle.
+export function handleProblem(handle: string): string | null {
+  if (handle.length < 3 || handle.length > 30) return "Use 3 to 30 characters.";
+  if (!HANDLE_PATTERN.test(handle))
+    return "Use lowercase letters, digits and hyphens, and start and end with a letter or digit.";
+  if (RESERVED_HANDLES.has(handle)) return "That handle is reserved.";
+  return null;
+}
+
 export function isValidHandle(handle: string): boolean {
   return HANDLE_PATTERN.test(handle) && !RESERVED_HANDLES.has(handle);
+}
+
+// Onboarding's suggestion from an X username (SPEC §9): lowercase, underscores become hyphens.
+// Not validated: an X username can still be invalid (e.g. too short), and the form says so.
+export function handleFromXUsername(username: string): string {
+  return username.toLowerCase().replaceAll("_", "-");
 }
