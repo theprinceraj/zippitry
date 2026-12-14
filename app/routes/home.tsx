@@ -31,7 +31,10 @@ async function creatorProfile(request: Request, handle: string) {
     getTenant(scope, ctx),
     listPublishedResources(scope, ctx.db),
   ]);
-  if (!tenant || tenant.status === "deleted") throw notFound();
+  // A stale handle cache can still point at a tenant that renamed away.
+  if (!tenant || tenant.status === "deleted" || tenant.handle !== handle.toLowerCase()) {
+    throw notFound();
+  }
   if (tenant.status === "suspended") throw new Response("Unavailable", { status: 451 });
   // Only public fields leave the server.
   const profile: CreatorProfileData = {

@@ -116,6 +116,7 @@ describe("<handle>.<root>/ profile", () => {
     const { handle } = await creator("suspended");
     const res = await visit(handle);
     expect(res.status).toBe(451);
+    expect(res.headers.get("Cache-Control")).toBeNull();
     expect(await res.text()).toContain("This page is unavailable.");
   });
 
@@ -128,7 +129,9 @@ describe("<handle>.<root>/ profile", () => {
 
   it("returns 404 for an unknown or deleted workspace", async () => {
     const { handle } = await creator("deleted");
-    expect((await visit(handle)).status).toBe(404);
+    const deleted = await visit(handle);
+    expect(deleted.status).toBe(404);
+    expect(deleted.headers.get("Cache-Control")).toBeNull();
     expect((await visit("nobody-here")).status).toBe(404);
   });
 
