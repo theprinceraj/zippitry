@@ -156,6 +156,7 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 
 **`<handle>.<root>`** (public, server-rendered, Shara-like)
 - `/`: profile card, "paste the post link" box, and a grid of published resources with lock badges
+  - Profile card: avatar, display name, `@handle`, bio and social links (`x.com/<h>`, `instagram.com/<h>`, `tiktok.com/@<h>`, `youtube.com/@<h>`, `rel="me noopener"`). The grid lists `published` resources in the dashboard's order (`sort`, then newest), each with title, summary, cover and a lock badge when it has gates, linking to `/r/:slug`. The badge is per resource, not per visitor, so the page is the same for everyone and is sent with `Cache-Control: public, max-age=60`. Meta: title, description (bio, or a default), `og:title`, `og:description`, `og:url`, `og:image` (the avatar, when set) and `twitter:card` `summary`, with absolute URLs from the request origin. Suspended → 451 "unavailable"; unknown or deleted → 404
 - `/r/:slug`: resource page. Title, summary and preview blocks are public; content and files show only once the cookie covers the resource, otherwise the gate modal appears
 - `/d/:fileId`: download redirect
 - `/report`: report form
