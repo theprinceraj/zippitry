@@ -1,19 +1,28 @@
+import { env } from "cloudflare:workers";
 import { Form } from "react-router";
 
 import { Button } from "~/components/ui/button";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
-import { siteContext } from "~/lib/site";
-import { requireUser } from "~/server/session";
+import { creatorSiteUrl, siteContext } from "~/lib/site";
+import { requireWorkspace } from "~/server/session";
 
 import type { Route } from "./+types/home";
 
 // `/` on every host; which page it is depends on the host (SPEC §9).
-// The dashboard needs a signed-in creator; signed-out visitors go to /login.
+// The dashboard needs a signed-in creator with a workspace: signed-out visitors go to /login,
+// creators without a workspace to /onboarding.
 export function loader({ context, request }: Route.LoaderArgs) {
   const site = context.get(siteContext);
-  if (site.kind !== "dashboard") return { site, userName: null };
-  const user = requireUser(context, request);
-  return { site, userName: user.name ?? user.email ?? "" };
+  if (site.kind !== "dashboard") return { site, userName: null, workspace: null };
+  const { user, tenant } = requireWorkspace(context, request);
+  return {
+    site,
+    userName: user.name ?? user.email ?? "",
+    workspace: {
+      handle: tenant.handle,
+      url: creatorSiteUrl(request.url, env.ROOT_DOMAIN, tenant.handle),
+    },
+  };
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -23,7 +32,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return [{ title: "Zippitry" }];
 }
 
-export default function Home({ loaderData: { site, userName } }: Route.ComponentProps) {
+export default function Home({ loaderData: { site, userName, workspace } }: Route.ComponentProps) {
   const [heading, text] =
     site.kind === "creator"
       ? [site.handle, "This creator's page is coming soon."]
@@ -38,6 +47,15 @@ export default function Home({ loaderData: { site, userName } }: Route.Component
         <ThemeToggle />
       </header>
       <p className="mt-2 text-muted">{text}</p>
+      {workspace && (
+        <p className="mt-4">
+          Your page:{" "}
+          <a className="font-medium underline" href={workspace.url}>
+            {new URL(workspace.url).host}
+          </a>{" "}
+          <span className="text-muted">({workspace.handle})</span>
+        </p>
+      )}
       {site.kind === "dashboard" && (
         <Form method="post" action="/sign-out" className="mt-6">
           <Button type="submit" variant="secondary">

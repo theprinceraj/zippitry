@@ -10,6 +10,7 @@ import {
   hashSessionToken,
   SESSION_TTL_MS,
 } from "~/server/repo/sessions";
+import { createTenant } from "~/server/repo/tenants";
 import { isCrossOriginMutation, startSession } from "~/server/session";
 
 const db = getDb(env.DB);
@@ -110,8 +111,12 @@ describe("dashboard sessions", () => {
     expect(res.headers.get("Location")).toBe("/login");
   });
 
-  it("shows the dashboard to a signed-in user", async () => {
+  it("shows the dashboard to a signed-in user with a workspace", async () => {
     const user = await newUser({ name: "Shara" });
+    await createTenant(
+      { db, kv: env.KV },
+      { ownerUserId: user.id, handle: "shara-session", displayName: "Shara" },
+    );
     const token = tokenFrom(await startSession(db, user.id));
     const res = await fetchApp("/", { token });
     expect(res.status).toBe(200);
@@ -122,7 +127,7 @@ describe("dashboard sessions", () => {
   it("refreshes the cookie when the sliding expiry moves", async () => {
     const user = await newUser();
     const { token } = await createSession(db, user.id, Date.now() - 2 * DAY_MS);
-    const res = await fetchApp("/", { token });
+    const res = await fetchApp("/onboarding", { token });
     expect(res.status).toBe(200);
     expect(res.headers.get("Set-Cookie")).toContain(`__Host-session=${token}; Max-Age=2592000;`);
   });

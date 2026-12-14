@@ -55,10 +55,10 @@ describe("/_dev/login", () => {
     expect(first.headers.get("Location")).toBe("/settings");
     const cookie = first.headers.get("Set-Cookie") ?? "";
     expect(cookie).toMatch(/^__Host-session=/);
-    const home = await exports.default.fetch("http://app.localhost/", {
+    const onboarding = await exports.default.fetch("http://app.localhost/onboarding", {
       headers: { Cookie: cookie.split(";")[0] },
     });
-    expect(await home.text()).toContain("Signed in as Dev Shara.");
+    expect(await onboarding.text()).toContain('value="Dev Shara"');
 
     const second = await postDevLogin({ name: "Dev Shara", redirectTo: "//evil.com" });
     expect(second.headers.get("Location")).toBe("/");

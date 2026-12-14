@@ -130,3 +130,18 @@ export async function findOrCreateDevUser(db: Db, name: string): Promise<string>
   const [created] = await db.insert(users).values({ email, name }).returning({ id: users.id });
   return created.id;
 }
+
+// The user's linked X username, if any: onboarding suggests a handle from it.
+export async function findXUsername(db: Db, userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ username: authAccounts.username })
+    .from(authAccounts)
+    .where(
+      and(
+        eq(authAccounts.userId, userId),
+        eq(authAccounts.provider, "x"),
+        isNull(authAccounts.deletedAt),
+      ),
+    );
+  return row?.username ?? null;
+}

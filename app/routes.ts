@@ -11,6 +11,8 @@ export default [
   // app.<root> only (SPEC §10): the sign-in page, and POST to end the session.
   route("login", "routes/login.tsx"),
   route("sign-out", "routes/sign-out.ts"),
+  // app.<root> only: claim a handle and create the workspace, once per user.
+  route("onboarding", "routes/onboarding.tsx"),
   // Sign in with Google: start (redirect to Google) and callback.
   route("auth/google", "routes/auth-google.ts"),
   route("auth/google/callback", "routes/auth-google-callback.ts"),

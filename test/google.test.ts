@@ -307,8 +307,9 @@ describe("/auth/google/callback", () => {
       avatarUrl: "https://lh3.googleusercontent.com/a/shara",
     });
 
-    const home = await fetchApp("/", { token: tokenFrom(cookie) });
-    expect(await home.text()).toContain("Signed in as Shara.");
+    // Signed in, without a workspace yet: onboarding, with the name prefilled.
+    const onboarding = await fetchApp("/onboarding", { token: tokenFrom(cookie) });
+    expect(await onboarding.text()).toContain('value="Shara"');
   });
 
   it("signs a returning user in to the same user, without new rows", async () => {
@@ -332,8 +333,10 @@ describe("/auth/google/callback", () => {
     const [account] = await accountsFor("link-sub");
     expect(account.userId).toBe(me.id);
     // The old session is replaced, not kept alongside the new one.
-    expect((await fetchApp("/", { token })).status).toBe(302);
-    expect((await fetchApp("/", { token: tokenFrom(cookie) })).status).toBe(200);
+    // Old session: signed out. New one: signed in (no workspace yet, so onboarding).
+    expect((await fetchApp("/", { token })).headers.get("Location")).toBe("/login");
+    const signedIn = await fetchApp("/", { token: tokenFrom(cookie) });
+    expect(signedIn.headers.get("Location")).toBe("/onboarding");
   });
 
   it("rejects a callback from a browser that did not start the flow", async () => {
