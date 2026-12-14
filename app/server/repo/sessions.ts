@@ -1,0 +1,63 @@
+// Sessions (SPEC §10). The browser holds a random token; D1 holds only its SHA-256 hash, so a
+// leaked database row cannot be replayed as a cookie. Sessions are always hard-deleted.
+import { and, eq, isNull } from "drizzle-orm";
+
+import type { Db } from "../db/client";
+import { sessions, users } from "../db/schema";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const SESSION_TTL_MS = 30 * DAY_MS;
+// Sliding expiry is refreshed at most once a day, so a busy session is not a D1 write per request.
+const REFRESH_AFTER_MS = DAY_MS;
+
+// 32 random bytes in base64url: 43 characters, no padding.
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+export async function hashSessionToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return base64url(new Uint8Array(digest));
+}
+
+export type SessionUser = typeof users.$inferSelect;
+
+export async function createSession(db: Db, userId: string, now = Date.now()) {
+  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const expiresAt = new Date(now + SESSION_TTL_MS);
+  await db.insert(sessions).values({ id: await hashSessionToken(token), userId, expiresAt });
+  return { token, expiresAt };
+}
+
+// The signed-in user for a token, or null. Expired sessions are deleted on sight; a session
+// whose expiry was last pushed back over a day ago gets a new 30-day expiry (`refreshed`).
+export async function findSession(db: Db, token: string, now = Date.now()) {
+  if (!TOKEN_PATTERN.test(token)) return null;
+  const id = await hashSessionToken(token);
+  const [row] = await db
+    .select({ user: users, expiresAt: sessions.expiresAt })
+    .from(sessions)
+    .innerJoin(users, and(eq(users.id, sessions.userId), isNull(users.deletedAt)))
+    .where(eq(sessions.id, id));
+  if (!row) return null;
+  if (row.expiresAt.getTime() <= now) {
+    await db.delete(sessions).where(eq(sessions.id, id));
+    return null;
+  }
+  if (row.expiresAt.getTime() - now > SESSION_TTL_MS - REFRESH_AFTER_MS) {
+    return { user: row.user, expiresAt: row.expiresAt, refreshed: false };
+  }
+  const expiresAt = new Date(now + SESSION_TTL_MS);
+  await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
+  return { user: row.user, expiresAt, refreshed: true };
+}
+
+export async function deleteSession(db: Db, token: string) {
+  if (!TOKEN_PATTERN.test(token)) return;
+  await db.delete(sessions).where(eq(sessions.id, await hashSessionToken(token)));
+}
