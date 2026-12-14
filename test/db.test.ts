@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { describe, expect, it } from "vitest";
 
 import { getDb } from "~/server/db/client";
@@ -7,6 +8,7 @@ import { uuidv7 } from "~/server/db/ids";
 import {
   AUTH_PROVIDERS,
   authAccounts,
+  oneOf,
   PLATFORM_ROLES,
   sessions,
   STORAGE_MODES,
@@ -159,6 +161,8 @@ async function rawFailure(query: string, ...values: unknown[]): Promise<string> 
   }
   return "query succeeded";
 }
+// Runs a migration's statements in one transaction, as `wrangler d1 migrations apply` does.
+const runMigration = (queries: string[]) => env.DB.batch(queries.map((q) => env.DB.prepare(q)));
 const rawUser = async () => {
   const id = uuidv7();
   await raw("INSERT INTO users (id) VALUES (?)", id);
@@ -214,6 +218,50 @@ describe("database rules for raw SQL", () => {
     for (const handle of ["ab", "a".repeat(31), "-ab", "ab-", "Upper", "its_shara", "a.b", "a b"]) {
       expect(await insertTenant({ handle })).toContain("CHECK constraint failed: tenants_handle");
     }
+  });
+
+  it("rejects an embedded NUL and `--` as the 3rd and 4th characters in a handle", async () => {
+    // GLOB and length() stop at a NUL, so "abc\0${}" passed the older CHECK.
+    for (const handle of ["abc\0${}", "abc\0", "xn--80ak6aa92e", "ab--cd"]) {
+      expect(await insertTenant({ handle })).toContain("CHECK constraint failed: tenants_handle");
+    }
+    for (const handle of ["a--b", "abc--d"]) {
+      expect(await insertTenant({ handle })).toBe("query succeeded");
+    }
+  });
+
+  it("doubles single quotes in enum CHECK values", () => {
+    const { sql } = new SQLiteSyncDialect().sqlToQuery(oneOf(users.platformRole, ["a", "it's"]));
+    expect(sql).toBe(`"users"."platform_role" in ('a', 'it''s')`);
+  });
+
+  // Changing a CHECK recreates the table (SPEC §5). D1 enforces foreign keys and ignores
+  // `PRAGMA foreign_keys=OFF`, so recreating a table that has child rows must defer them instead.
+  it("recreates tenants with child rows only when foreign keys are deferred", async () => {
+    const tenantId = uuidv7();
+    await raw(
+      "INSERT INTO tenants (id, owner_user_id, handle, display_name) VALUES (?, ?, ?, 'P')",
+      tenantId,
+      await rawUser(),
+      `parent-${tenantId.slice(-8)}`,
+    );
+    await raw(
+      "INSERT INTO resources (id, tenant_id, slug, title) VALUES (?, ?, 'child', 'C')",
+      uuidv7(),
+      tenantId,
+    );
+    const recreate = env.TEST_MIGRATIONS.find((m) => m.name.startsWith("0003_"));
+    if (!recreate) throw new Error("migration 0003 not found");
+    const pragmaOff = recreate.queries.map((q) =>
+      q.replace("PRAGMA defer_foreign_keys = on", "PRAGMA foreign_keys=OFF"),
+    );
+    await expect(runMigration(pragmaOff)).rejects.toThrow("FOREIGN KEY constraint failed");
+    await runMigration(recreate.queries);
+    const children = await env.DB.prepare("SELECT count(*) AS n FROM resources WHERE tenant_id = ?")
+      .bind(tenantId)
+      .first("n");
+    expect(children).toBe(1);
+    expect((await env.DB.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
   });
 
   it("stamps created_at and updated_at in epoch ms when a raw insert omits them", async () => {
@@ -286,7 +334,7 @@ describe("write schemas", () => {
 
   it("lowercases handles and rejects reserved or malformed ones", () => {
     expect(tenantInsertSchema.parse({ ...base, handle: " Shara " }).handle).toBe("shara");
-    for (const handle of ["admin", "sh", "its_shara"]) {
+    for (const handle of ["admin", "sh", "its_shara", "xn--80ak6aa92e", "sh\0ara"]) {
       expect(tenantInsertSchema.safeParse({ ...base, handle })).toMatchObject({ success: false });
     }
   });

@@ -29,10 +29,10 @@ export const RESOURCE_STATUSES = ["draft", "published", "suspended"] as const;
 export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
 
 // A CHECK that the column holds one of an `as const` array's values. The values are our own
-// literals, inlined because CHECK constraints cannot take bound parameters. NULL passes a
+// literals, inlined (quotes doubled) because CHECK constraints cannot take bound parameters. NULL passes a
 // CHECK, so nullable enum columns still accept NULL.
-const oneOf = (column: AnySQLiteColumn, values: readonly string[]) =>
-  sql`${column} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
+export const oneOf = (column: AnySQLiteColumn, values: readonly string[]) =>
+  sql`${column} in (${sql.raw(values.map((v) => `'${v.replaceAll("'", "''")}'`).join(", "))})`;
 // Epoch ms, so raw inserts that skip the ORM still get a timestamp.
 const nowMs = sql`(cast(unixepoch('subsec') * 1000 as integer))`;
 
@@ -155,11 +155,12 @@ export const tenants = sqliteTable(
   },
   (t) => [
     // The handle format from app/lib/handle.ts, in GLOB (D1 has no REGEXP): 3-30 chars of
-    // lowercase letters, digits and hyphens, starting and ending with a letter or digit.
+    // lowercase letters, digits and hyphens, starting and ending with a letter or digit, no NUL
+    // (GLOB and length() stop at one) and no `--` as the 3rd and 4th characters (`xn--`).
     // Reserved names stay a code-level rule.
     check(
       "tenants_handle_format",
-      sql`length(${t.handle}) between 3 and 30 and ${t.handle} not glob '*[^a-z0-9-]*' and ${t.handle} glob '[a-z0-9]*[a-z0-9]'`,
+      sql`length(${t.handle}) between 3 and 30 and ${t.handle} not glob '*[^a-z0-9-]*' and ${t.handle} glob '[a-z0-9]*[a-z0-9]' and instr(${t.handle}, char(0)) = 0 and substr(${t.handle}, 3, 2) <> '--'`,
     ),
     check("tenants_status", oneOf(t.status, TENANT_STATUSES)),
     check("tenants_storage_mode", oneOf(t.storageMode, STORAGE_MODES)),

@@ -52,6 +52,13 @@ describe("handle rules", () => {
     expect(handleProblem("admin")).toBe("That handle is reserved.");
     expect(handleProblem("app")).toBe("That handle is reserved.");
     expect(handleProblem("shara-k9")).toBeNull();
+    // Encoded labels (`xn--` punycode) would show as look-alike characters in a browser.
+    for (const bad of ["xn--80ak6aa92e", "ab--cd", "a1--b"]) {
+      expect(handleProblem(bad)).toBe("The 3rd and 4th characters cannot both be hyphens.");
+    }
+    expect(handleProblem("a--b")).toBeNull();
+    expect(handleProblem("abc--d")).toBeNull();
+    expect(handleProblem("abc\0")).toMatch(/^Use lowercase letters/);
   });
 
   it("turns an X username into a handle suggestion", () => {
