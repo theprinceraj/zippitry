@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { Form } from "react-router";
+import { Form, Link } from "react-router";
 
 import { Button } from "~/components/ui/button";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
@@ -54,6 +54,13 @@ export default function Home({ loaderData: { site, userName, workspace } }: Rout
             {new URL(workspace.url).host}
           </a>{" "}
           <span className="text-muted">({workspace.handle})</span>
+        </p>
+      )}
+      {workspace && (
+        <p className="mt-2">
+          <Link className="font-medium underline" to="/settings">
+            Settings
+          </Link>
         </p>
       )}
       {site.kind === "dashboard" && (

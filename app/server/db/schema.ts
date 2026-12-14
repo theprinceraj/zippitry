@@ -106,10 +106,31 @@ const SOCIAL_HANDLE_PATTERNS = {
 } satisfies Record<SocialPlatform, RegExp>;
 
 export const socialsSchema = z.strictObject({
-  x: z.string().regex(SOCIAL_HANDLE_PATTERNS.x).optional(),
-  instagram: z.string().regex(SOCIAL_HANDLE_PATTERNS.instagram).optional(),
-  tiktok: z.string().regex(SOCIAL_HANDLE_PATTERNS.tiktok).optional(),
-  youtube: z.string().regex(SOCIAL_HANDLE_PATTERNS.youtube).optional(),
+  x: z
+    .string()
+    .regex(SOCIAL_HANDLE_PATTERNS.x, "Use 1 to 15 letters, digits or underscores.")
+    .optional(),
+  instagram: z
+    .string()
+    .regex(
+      SOCIAL_HANDLE_PATTERNS.instagram,
+      "Use 1 to 30 letters, digits, periods or underscores, with no period at the start or end and no two in a row.",
+    )
+    .optional(),
+  tiktok: z
+    .string()
+    .regex(
+      SOCIAL_HANDLE_PATTERNS.tiktok,
+      "Use 2 to 24 letters, digits, periods or underscores, with no period at the start or end and no two in a row.",
+    )
+    .optional(),
+  youtube: z
+    .string()
+    .regex(
+      SOCIAL_HANDLE_PATTERNS.youtube,
+      "Use 3 to 30 letters, digits, periods, hyphens or underscores.",
+    )
+    .optional(),
 });
 export type Socials = z.infer<typeof socialsSchema>;
 

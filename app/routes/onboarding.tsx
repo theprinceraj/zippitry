@@ -5,6 +5,7 @@ import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { handleFromXUsername, handleProblem } from "~/lib/handle";
+import { cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { createTenant, findTenantIdByOwner, TenantConflictError } from "~/server/repo/tenants";
@@ -12,12 +13,6 @@ import { findXUsername } from "~/server/repo/users";
 import { requireUser, tenantContext } from "~/server/session";
 
 import type { Route } from "./+types/onboarding";
-
-const DISPLAY_NAME_MAX = 80;
-// Control and format characters (zero-width spaces, bidi overrides): invisible, and able to make
-// one name look like another. The zero-width joiner and non-joiner stay: emoji such as 👩‍💻 and
-// scripts such as Persian need them.
-const INVISIBLE = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/gu;
 
 // app.<root> only, signed in, and only until the user has a workspace (then: the dashboard).
 function assertOnboarding({ context, request }: Route.LoaderArgs | Route.ActionArgs) {
@@ -50,7 +45,7 @@ export async function action(args: Route.ActionArgs) {
     return typeof value === "string" ? value.trim() : "";
   };
   const handle = field("handle").toLowerCase();
-  const displayName = field("displayName").replace(INVISIBLE, "").trim();
+  const displayName = cleanDisplayName(field("displayName"));
 
   const errors: Errors = {};
   const problem = handleProblem(handle);

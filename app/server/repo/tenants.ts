@@ -73,7 +73,7 @@ export async function findTenantIdByOwner(db: Db, userId: string): Promise<strin
 export const getTenant = (scope: TenantScope, ctx: Ctx) =>
   tenantRows.select(scope, ctx.db).then(([row]) => row);
 
-// createTenant lost a race on a UNIQUE index: the handle is taken, or the owner has a workspace.
+// A create or update lost a UNIQUE race: the handle is taken, or the owner has a workspace.
 export class TenantConflictError extends Error {
   constructor(readonly column: "handle" | "owner") {
     super(column === "handle" ? "Handle is taken" : "User already owns a workspace");
@@ -115,7 +115,10 @@ export async function updateTenant(
   // Only a handle or status change affects the cache, so only then read the old handle.
   const affectsCache = "handle" in set || "status" in set;
   const before = affectsCache ? await getTenant(scope, ctx) : undefined;
-  const [row] = await tenantRows.update(scope, ctx.db, set);
+  // A handle another tenant holds throws TenantConflictError("handle"), as in createTenant.
+  const [row] = await tenantRows.update(scope, ctx.db, set).catch((error: unknown) => {
+    throw uniqueConflict(error) ?? error;
+  });
   // Handle or status changes must show on the public site now, not after the TTL.
   if (before && row) await forget(ctx, before.handle, row.handle);
   return row;
