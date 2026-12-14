@@ -137,6 +137,19 @@ describe("migrated schema", () => {
     expect(reused.userId).toBe(second.id);
   });
 
+  it("has no ON DELETE or ON UPDATE actions on any foreign key (SPEC §5 table recreation relies on it)", async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT m.name AS tbl, f."table" AS ref, f.on_delete, f.on_update
+         FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+        WHERE m.type = 'table'`,
+    ).all<{ tbl: string; ref: string; on_delete: string; on_update: string }>();
+    expect(results.length).toBeGreaterThan(0);
+    const actions = results.filter(
+      (r) => r.on_delete !== "NO ACTION" || r.on_update !== "NO ACTION",
+    );
+    expect(actions).toEqual([]);
+  });
+
   it("does not cascade: a user with sessions or a tenant cannot be hard-deleted", async () => {
     const user = await newUser();
     await db
