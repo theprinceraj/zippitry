@@ -162,6 +162,9 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 
 **`app.<root>`** (signed in)
 - `/login` (X, Google) → `/onboarding` (handle, prefilled from X)
+  - `/login?redirectTo=/path`: signed-out visitors to a protected page land here and return to that path after sign-in; only same-origin paths are kept (not `//host` or `/\host`). Callback failures come back as `/login?error=<code>` (`cancelled`, `bad_state`, `provider_failed`, `unavailable`, `linked_elsewhere`, `try_again`).
+  - Sign-in never links accounts by email. A provider identity seen before signs in its user; a new one is linked to the signed-in user, or else gets a new user. OAuth state (state, PKCE verifier, nonce, `redirectTo`) lives in KV for 10 minutes and is deleted when the callback reads it. The start route also sets a `__Host-oauth=<state>` cookie (10 minutes, HttpOnly, SameSite=Lax) and stores who was signed in; the callback needs that cookie to equal `state` and the same signed-in user (or still nobody), else `bad_state`, and every callback response clears the cookie. A successful callback replaces the previous session.
+  - Google: `/auth/google` → `/auth/google/callback`, redirect URI from the request origin. `GOOGLE_CLIENT_ID` is a var, `GOOGLE_CLIENT_SECRET` a secret; without both the Google button is disabled. Only a verified Google email is stored.
 - `/`: resources list, plus a setup checklist (connect Cloudflare, first resource) like Showthrough
 - `/resources/:id`: BlockNote editor, gates panel, linked posts, files, publish
 - `/storage`: connection status, trial usage, connect or reconnect
@@ -211,7 +214,7 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 ## 9. Routing and DNS
 - One Worker with routes `<root>/*` and `*.<root>/*`. A proxied wildcard DNS record `*` is covered by the free Universal SSL certificate (first-level wildcard).
 - The root domain comes from the `ROOT_DOMAIN` var in `wrangler.jsonc`: `localhost` locally, `watching.cv` on staging (borrowed, so swappable through config only), `zippitry.com` in production.
-- Host parsing (`app/lib/site.ts`): apex → marketing; `app` → dashboard; `www` → 301 to the apex, same path; another reserved name, a multi-level subdomain or a label that isn't a valid handle → 404; anything else → handle lookup. Hosts outside the root domain (`workers.dev`, PR previews) serve marketing. `/_theme` answers on every host; `/_dev/ui` (dev and preview builds only) answers on `app.<root>` and on hosts outside the root, so PR previews keep the UI kit.
+- Host parsing (`app/lib/site.ts`): apex → marketing; `app` → dashboard; `www` → 301 to the apex, same path; another reserved name, a multi-level subdomain or a label that isn't a valid handle → 404; anything else → handle lookup. Hosts outside the root domain (`workers.dev`, PR previews) serve marketing. `/_theme` answers on every host; `/_dev/ui` (dev and preview builds only) answers on `app.<root>` and on hosts outside the root, so PR previews keep the UI kit. `/_dev/login` (local dev only: a dev build and `ROOT_DOMAIN` `localhost`; `app.<root>` only) signs in as a named test user without a provider.
 - Handles: 3–30 characters, lowercase letters, digits and inner hyphens (always a valid DNS label). X handles' underscores become hyphens at onboarding.
 - Reserved handles: `www app api admin mail cdn static assets help support blog docs status dev staging`.
 

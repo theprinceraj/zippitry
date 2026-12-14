@@ -9,10 +9,10 @@ import type { Route } from "./+types/home";
 
 // `/` on every host; which page it is depends on the host (SPEC §9).
 // The dashboard needs a signed-in creator; signed-out visitors go to /login.
-export function loader({ context }: Route.LoaderArgs) {
+export function loader({ context, request }: Route.LoaderArgs) {
   const site = context.get(siteContext);
   if (site.kind !== "dashboard") return { site, userName: null };
-  const user = requireUser(context);
+  const user = requireUser(context, request);
   return { site, userName: user.name ?? user.email ?? "" };
 }
 

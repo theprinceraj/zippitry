@@ -3,3 +3,12 @@
 export function isDevUiEnabled(env: { DEV: boolean; VITE_DEV_UI?: string }): boolean {
   return env.DEV || env.VITE_DEV_UI === "1";
 }
+
+// /_dev/login is local dev only: the /_dev/ui build gate, and also ROOT_DOMAIN "localhost" at
+// runtime, so a preview build (staging config) or a misbuilt deploy never offers it.
+export function isDevLoginEnabled(
+  build: { DEV: boolean; VITE_DEV_UI?: string },
+  rootDomain: string,
+): boolean {
+  return isDevUiEnabled(build) && rootDomain === "localhost";
+}

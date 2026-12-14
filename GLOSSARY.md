@@ -71,3 +71,9 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Boundary: we keep only the encrypted bucket-scoped keys (`storage_conns`).
 - Avoid: "link storage", "BYO setup".
 - Resolved ambiguity: a broken connection (keys revoked, bucket gone) is shown as "Reconnect", never as an R2 error to visitors.
+
+## Dev sign-in
+- Definition: `/_dev/login` on `app.<root>`, which signs in as a test user named in the form (default "Test Creator") without any provider.
+- Boundary: local dev only: needs the `/_dev/ui` build gate and `ROOT_DOMAIN` `localhost` at runtime, so PR previews, staging and production 404. Dev users have a `<name>@dev.invalid` email and no `auth_accounts`.
+- Avoid: "test login", "backdoor".
+- Resolved ambiguity: it is for local and agent testing only, never a sign-in method creators see.
