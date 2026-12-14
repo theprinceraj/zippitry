@@ -15,6 +15,8 @@ export default [
   route("onboarding", "routes/onboarding.tsx"),
   // app.<root> only: edit the workspace's profile, handle and socials.
   route("settings", "routes/settings.tsx"),
+  // app.<root> only: edit, publish, cover and delete one of the workspace's resources.
+  route("resources/:id", "routes/resource.tsx"),
   // Sign in with Google: start (redirect to Google) and callback.
   route("auth/google", "routes/auth-google.ts"),
   route("auth/google/callback", "routes/auth-google-callback.ts"),

@@ -111,7 +111,9 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
             <ul className="mt-3 divide-y divide-border">
               {resources.map((r) => (
                 <li key={r.id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="truncate">{r.title}</span>
+                  <Link className="truncate underline" to={`/resources/${r.id}`}>
+                    {r.title}
+                  </Link>
                   <Pill tone={statusTone[r.status]}>{r.status}</Pill>
                 </li>
               ))}

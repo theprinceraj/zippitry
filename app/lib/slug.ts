@@ -1,5 +1,7 @@
 // Resource slugs (SPEC §5): kebab-case of the title, unique within a tenant.
 export const SLUG_MAX = 60;
+// Lowercase letters and digits, joined by single inner hyphens.
+export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FALLBACK = "resource";
 
 // ASCII-folds accents, lowercases, and turns every run of other characters into one hyphen.

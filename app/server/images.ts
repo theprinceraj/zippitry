@@ -3,6 +3,18 @@
 
 export const IMAGE_MAX_BYTES = 1024 * 1024;
 
+// A form carrying one image plus multipart overhead; anything bigger is refused unread.
+const IMAGE_FORM_MAX_BYTES = IMAGE_MAX_BYTES + 64 * 1024;
+
+// True when a POST to a page with an image upload must be refused before its body is read:
+// a body without a length could be any size.
+export function imageFormTooLarge(request: Request): boolean {
+  const length = request.headers.get("Content-Length");
+  return (
+    length === null || !Number.isFinite(Number(length)) || Number(length) > IMAGE_FORM_MAX_BYTES
+  );
+}
+
 export type ImageKind = "avatar" | "cover";
 
 const TYPES = {

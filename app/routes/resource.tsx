@@ -1,0 +1,352 @@
+import { env } from "cloudflare:workers";
+import { data, Form, Link, redirect } from "react-router";
+import { z } from "zod";
+
+import { Button } from "~/components/ui/button";
+import { Card } from "~/components/ui/card";
+import { Input } from "~/components/ui/input";
+import { Pill, type PillProps } from "~/components/ui/pill";
+import { cleanDisplayName } from "~/lib/profile";
+import { siteContext } from "~/lib/site";
+import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
+import { readOnlyMessage } from "~/lib/workspace";
+import { getDb } from "~/server/db/client";
+import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
+import { deleteImage, imageFormTooLarge, storeImage } from "~/server/images";
+import {
+  deleteResource,
+  getResource,
+  setResourceStatus,
+  SlugTakenError,
+  updateResource,
+} from "~/server/repo/resources";
+import type { TenantScope } from "~/server/repo/scope";
+import { requireWorkspace } from "~/server/session";
+
+import type { Route } from "./+types/resource";
+
+const SUMMARY_MAX = 300;
+const SORT_MAX = 9999;
+const SUSPENDED = "This resource is suspended by Zippitry, so it cannot be published.";
+
+// What a creator may change here; status, blocks and gates are never read from this form.
+const metadataSchema = z.object({
+  title: z
+    .string()
+    .min(1, "Enter a title.")
+    .max(RESOURCE_TITLE_MAX, `Use at most ${RESOURCE_TITLE_MAX} characters.`),
+  // An empty summary is stored as NULL.
+  summary: z
+    .string()
+    .max(SUMMARY_MAX, `Use at most ${SUMMARY_MAX} characters.`)
+    .transform((summary) => summary || null),
+  slug: z
+    .string()
+    .min(1, "Enter a slug.")
+    .max(SLUG_MAX, `Use at most ${SLUG_MAX} characters.`)
+    .regex(SLUG_PATTERN, "Use lowercase letters and digits, joined by single hyphens."),
+  featured: z.boolean(),
+  sort: z
+    .string()
+    .regex(/^\d{1,4}$/, `Use a whole number from 0 to ${SORT_MAX}.`)
+    .transform(Number),
+});
+
+type Resource = NonNullable<Awaited<ReturnType<typeof getResource>>>;
+type Values = { title: string; summary: string; slug: string; featured: boolean; sort: string };
+// Keyed by form field name; `form` is for the whole page, `cover` for the image.
+type Errors = Partial<Record<string, string>>;
+
+const valuesOf = (r: Resource): Values => ({
+  title: r.title,
+  summary: r.summary ?? "",
+  slug: r.slug,
+  featured: r.featured,
+  sort: String(r.sort),
+});
+
+const fail = (status: number, errors: Errors, values: Values) =>
+  data({ saved: false, errors, values }, { status });
+const saved = (row: Resource) => {
+  const errors: Errors = {};
+  return data({ saved: true, errors, values: valuesOf(row) });
+};
+
+const notFound = () => new Response("Not Found", { status: 404 });
+
+// app.<root> only, for the signed-in creator's own resources: any other id is a 404.
+async function load({ context, request, params }: Route.LoaderArgs | Route.ActionArgs) {
+  if (context.get(siteContext).kind !== "dashboard") throw notFound();
+  const { tenant, scope } = requireWorkspace(context, request);
+  const resource = await getResource(scope, getDb(env.DB), params.id);
+  if (!resource) throw notFound();
+  return { tenant, scope, resource };
+}
+
+export async function loader(args: Route.LoaderArgs) {
+  const { tenant, resource } = await load(args);
+  return {
+    values: valuesOf(resource),
+    status: resource.status,
+    coverKey: resource.coverKey,
+    readOnly: readOnlyMessage(tenant.status, "its resources"),
+  };
+}
+
+// Sets (a new upload) or clears (null) the cover. The old object is deleted only after the
+// row points away from it, so a failed save never leaves the resource with a missing image.
+async function setCover(scope: TenantScope, resource: Resource, upload: File | null) {
+  const db = getDb(env.DB);
+  let coverKey: string | null = null;
+  if (upload) {
+    const stored = await storeImage(env, resource.tenantId, "cover", upload);
+    if (!stored.ok) return fail(400, { cover: stored.error }, valuesOf(resource));
+    coverKey = stored.key;
+  }
+  const row = await updateResource(scope, db, resource.id, { coverKey }).catch(
+    async (error: unknown) => {
+      if (coverKey) await deleteImage(env, coverKey);
+      throw error;
+    },
+  );
+  if (!row) {
+    if (coverKey) await deleteImage(env, coverKey);
+    throw notFound();
+  }
+  if (resource.coverKey) await deleteImage(env, resource.coverKey);
+  return saved(row);
+}
+
+export async function action(args: Route.ActionArgs) {
+  const { tenant, scope, resource } = await load(args);
+  const db = getDb(env.DB);
+  // A suspended workspace's dashboard is read-only (SPEC §4).
+  const readOnly = readOnlyMessage(tenant.status, "its resources");
+  if (readOnly) return fail(403, { form: readOnly }, valuesOf(resource));
+  // Cover uploads are the only large bodies.
+  if (imageFormTooLarge(args.request)) {
+    return fail(413, { cover: "Use an image of at most 1 MB." }, valuesOf(resource));
+  }
+
+  const form = await args.request.formData();
+  const field = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" ? value : "";
+  };
+  const intent = field("intent");
+  if (intent === "delete") {
+    const row = await deleteResource(scope, db, resource.id);
+    if (!row) throw notFound();
+    if (row.coverKey) await deleteImage(env, row.coverKey);
+    return redirect("/");
+  }
+  if (intent === "publish" || intent === "unpublish") {
+    if (resource.status === "suspended") return fail(409, { form: SUSPENDED }, valuesOf(resource));
+    const row = await setResourceStatus(
+      scope,
+      db,
+      resource.id,
+      intent === "publish" ? "published" : "draft",
+    );
+    // Suspended (or deleted) since it was read.
+    if (!row) return fail(409, { form: SUSPENDED }, valuesOf(resource));
+    return saved(row);
+  }
+  if (intent === "remove-cover") return setCover(scope, resource, null);
+  if (intent === "cover") {
+    const upload = form.get("cover");
+    if (!(upload instanceof File)) {
+      return fail(400, { cover: "Choose an image to upload." }, valuesOf(resource));
+    }
+    return setCover(scope, resource, upload);
+  }
+  // Only the metadata form saves: a missing or misspelled intent changes nothing.
+  if (intent !== "save") return fail(400, { form: "Unknown action." }, valuesOf(resource));
+
+  const values: Values = {
+    title: cleanDisplayName(field("title")),
+    summary: field("summary").trim(),
+    slug: field("slug").trim().toLowerCase(),
+    featured: form.get("featured") === "on",
+    sort: field("sort").trim(),
+  };
+  const parsed = metadataSchema.safeParse(values);
+  if (!parsed.success) {
+    const errors: Errors = {};
+    for (const issue of parsed.error.issues) errors[issue.path.join(".")] ??= issue.message;
+    return fail(400, errors, values);
+  }
+  let row;
+  try {
+    row = await updateResource(scope, db, resource.id, parsed.data);
+  } catch (error) {
+    if (!(error instanceof SlugTakenError)) throw error;
+    return fail(409, { slug: "Another of your resources uses that slug." }, values);
+  }
+  if (!row) throw notFound();
+  return saved(row);
+}
+
+const statusTone: Record<ResourceStatus, PillProps["tone"]> = {
+  draft: "neutral",
+  published: "success",
+  suspended: "danger",
+};
+
+export function meta({ loaderData }: Route.MetaArgs) {
+  return [{ title: `${loaderData?.values.title ?? "Resource"} · Zippitry` }];
+}
+
+export default function ResourcePage({ loaderData, actionData }: Route.ComponentProps) {
+  // After a POST, show what was submitted (or saved): the loader may have read it before.
+  const values = actionData?.values ?? loaderData.values;
+  const errors: Errors = actionData?.errors ?? {};
+  const { status, coverKey, readOnly } = loaderData;
+  return (
+    <main className="mx-auto max-w-xl p-8">
+      <p>
+        <Link to="/" className="text-sm text-muted underline">
+          Back to dashboard
+        </Link>
+      </p>
+      <Card className="mt-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="truncate text-2xl font-semibold">{loaderData.values.title}</h1>
+          <Pill tone={statusTone[status]}>{status}</Pill>
+        </header>
+        {readOnly && <p className="mt-2 text-sm text-danger">{readOnly}</p>}
+        {!readOnly && status === "suspended" && (
+          <p className="mt-2 text-sm text-danger">{SUSPENDED}</p>
+        )}
+        {errors.form && !readOnly && errors.form !== SUSPENDED && (
+          <p className="mt-2 text-sm text-danger">{errors.form}</p>
+        )}
+        {actionData?.saved && (
+          <p role="status" className="mt-2 text-sm text-muted">
+            Saved.
+          </p>
+        )}
+        <fieldset disabled={readOnly !== null} className="mt-6 grid gap-6">
+          {status !== "suspended" && (
+            <Form method="post">
+              <input
+                type="hidden"
+                name="intent"
+                value={status === "published" ? "unpublish" : "publish"}
+              />
+              <Button type="submit" variant={status === "published" ? "secondary" : "primary"}>
+                {status === "published" ? "Unpublish" : "Publish"}
+              </Button>
+            </Form>
+          )}
+          <section className="grid gap-2">
+            {coverKey ? (
+              <img
+                src={`/_img/${coverKey}`}
+                alt="Cover"
+                className="aspect-video w-full rounded-md object-cover"
+              />
+            ) : (
+              <div aria-hidden className="aspect-video w-full rounded-md bg-subtle" />
+            )}
+            <Form method="post" encType="multipart/form-data" className="flex items-end gap-2">
+              <input type="hidden" name="intent" value="cover" />
+              <Input
+                label="Cover image"
+                name="cover"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                error={errors.cover}
+                hint="PNG, JPEG or WebP, up to 1 MB."
+                required
+                className="py-2"
+              />
+              <Button type="submit" variant="secondary">
+                Upload
+              </Button>
+            </Form>
+            {coverKey && (
+              <Form method="post">
+                <input type="hidden" name="intent" value="remove-cover" />
+                <Button type="submit" variant="ghost" size="sm">
+                  Remove cover
+                </Button>
+              </Form>
+            )}
+          </section>
+          <Form method="post" className="grid gap-4">
+            <input type="hidden" name="intent" value="save" />
+            <Input
+              label="Title"
+              name="title"
+              defaultValue={values.title}
+              error={errors.title}
+              maxLength={RESOURCE_TITLE_MAX}
+              required
+            />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="summary" className="text-sm font-medium text-ink">
+                Summary
+              </label>
+              <textarea
+                id="summary"
+                name="summary"
+                rows={3}
+                defaultValue={values.summary}
+                maxLength={SUMMARY_MAX}
+                aria-describedby="summary-hint"
+                aria-invalid={errors.summary ? true : undefined}
+                className="rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              />
+              <p
+                id="summary-hint"
+                className={`text-sm ${errors.summary ? "text-danger" : "text-muted"}`}
+              >
+                {errors.summary ?? `Optional, up to ${SUMMARY_MAX} characters.`}
+              </p>
+            </div>
+            <Input
+              label="Slug"
+              name="slug"
+              defaultValue={values.slug}
+              error={errors.slug}
+              hint="The end of the resource's address. Changing it breaks links to the old one."
+              maxLength={SLUG_MAX}
+              required
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+            <Input
+              label="Order"
+              name="sort"
+              type="number"
+              min={0}
+              max={SORT_MAX}
+              defaultValue={values.sort}
+              error={errors.sort}
+              hint="Lower numbers come first."
+              required
+            />
+            <label className="flex items-center gap-2 text-sm text-ink">
+              <input type="checkbox" name="featured" defaultChecked={values.featured} />
+              Featured
+            </label>
+            <Button type="submit">Save</Button>
+          </Form>
+          <details>
+            <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
+            <Form method="post" className="mt-2 grid justify-items-start gap-2">
+              <input type="hidden" name="intent" value="delete" />
+              <p className="text-sm text-muted">
+                This deletes the resource and its cover for good. It cannot be undone.
+              </p>
+              <Button type="submit" variant="secondary">
+                Yes, delete it
+              </Button>
+            </Form>
+          </details>
+        </fieldset>
+      </Card>
+    </main>
+  );
+}

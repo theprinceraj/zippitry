@@ -1,4 +1,4 @@
-import { asc, desc, like } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
@@ -28,6 +28,12 @@ const ATTEMPTS = 5;
 // slugCandidate cuts the base to fit a `-N` suffix (up to 11 chars, for n < 10^10) and then
 // may trim one hyphen, so every candidate starts with the base's first SLUG_MAX - 12 chars.
 const PREFIX_LENGTH = SLUG_MAX - 12;
+
+export class SlugTakenError extends Error {
+  constructor() {
+    super("Slug is taken");
+  }
+}
 
 const isSlugConflict = (error: unknown) => {
   for (let e = error; e instanceof Error; e = e.cause) {
@@ -66,4 +72,51 @@ export async function createResource(scope: TenantScope, db: Db, values: { title
       if (attempt >= ATTEMPTS || !isSlugConflict(error)) throw error;
     }
   }
+}
+
+// One resource of the scope, or undefined: another tenant's id looks the same as an unknown one.
+export async function getResource(scope: TenantScope, db: Db, id: string) {
+  const [row] = await resourceRows.select(scope, db, { where: eq(resources.id, id), limit: 1 });
+  return row;
+}
+
+type ResourceUpdate = Parameters<typeof resourceRows.update>[2];
+
+// Undefined when the resource is gone; a slug another resource of the tenant holds throws
+// SlugTakenError (the UNIQUE index decides, so racing edits cannot both win).
+export async function updateResource(
+  scope: TenantScope,
+  db: Db,
+  id: string,
+  set: Omit<ResourceUpdate, "status">,
+) {
+  const [row] = await resourceRows
+    .update(scope, db, set, eq(resources.id, id))
+    .catch((error: unknown) => {
+      throw isSlugConflict(error) ? new SlugTakenError() : error;
+    });
+  return row;
+}
+
+// Publish or unpublish. Only draft and published resources change: a suspended one stays
+// suspended until an admin restores it. Undefined when nothing changed.
+export async function setResourceStatus(
+  scope: TenantScope,
+  db: Db,
+  id: string,
+  status: "draft" | "published",
+) {
+  const [row] = await resourceRows.update(
+    scope,
+    db,
+    { status },
+    and(eq(resources.id, id), inArray(resources.status, ["draft", "published"])),
+  );
+  return row;
+}
+
+// A hard delete (resources have no deleted_at); returns the deleted row, or undefined.
+export async function deleteResource(scope: TenantScope, db: Db, id: string) {
+  const [row] = await resourceRows.delete(scope, db, eq(resources.id, id));
+  return row;
 }
