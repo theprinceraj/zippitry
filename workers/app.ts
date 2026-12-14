@@ -3,6 +3,7 @@ import { createRequestHandler, RouterContextProvider } from "react-router";
 import { routeHost, siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { serveImage } from "~/server/images";
+import { deleteStaleSessions } from "~/server/repo/sessions";
 import {
   isCrossOriginMutation,
   loadSession,
@@ -41,7 +42,15 @@ export default {
     if (route.site.kind !== "dashboard") return requestHandler(request, context);
 
     // Sessions live only on app.<root>: resolve the user and workspace once, before any loader runs.
-    const session = await loadSession(getDb(env.DB), request);
+    // If D1 fails, the visitor is treated as signed out (keeping the cookie) instead of every
+    // dashboard URL answering 500.
+    let session: Awaited<ReturnType<typeof loadSession>>;
+    try {
+      session = await loadSession(getDb(env.DB), request);
+    } catch (error) {
+      console.error("session lookup failed", error);
+      session = { user: null, tenant: null, setCookie: null };
+    }
     context.set(userContext, session.user);
     context.set(tenantContext, session.tenant);
     const response = await requestHandler(request, context);
@@ -53,5 +62,11 @@ export default {
     const refreshed = new Response(response.body, response);
     refreshed.headers.append("Set-Cookie", session.setCookie);
     return refreshed;
+  },
+
+  // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
+  // of soft-deleted users (SPEC §10).
+  async scheduled(controller, env) {
+    await deleteStaleSessions(getDb(env.DB), controller.scheduledTime);
   },
 } satisfies ExportedHandler<Env>;

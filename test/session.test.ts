@@ -1,6 +1,9 @@
+import { createScheduledController } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+import worker from "../workers/app";
 
 import { getDb } from "~/server/db/client";
 import { sessions, users } from "~/server/db/schema";
@@ -86,10 +89,11 @@ describe("sessions repo", () => {
     expect((await sessionRow(token)).expiresAt.getTime()).toBe(later + SESSION_TTL_MS);
   });
 
-  it("ignores sessions of soft-deleted users", async () => {
+  it("deletes a presented session of a soft-deleted user", async () => {
     const user = await newUser({ deletedAt: new Date() });
     const { token } = await createSession(db, user.id);
     expect(await findSession(db, token)).toBeNull();
+    expect(await sessionRow(token)).toBeUndefined();
   });
 });
 
@@ -167,6 +171,55 @@ describe("dashboard sessions", () => {
     expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-session=; Max-Age=0;/);
     expect(await sessionRow(token)).toBeUndefined();
     expect((await fetchApp("/", { token })).headers.get("Location")).toBe("/login");
+  });
+
+  it("signs out a session due for a refresh with a single clearing Set-Cookie", async () => {
+    const user = await newUser();
+    const { token } = await createSession(db, user.id, Date.now() - 2 * DAY_MS);
+    const res = await fetchApp("/sign-out", { method: "POST", token, headers: { Origin: APP } });
+    expect(res.status).toBe(302);
+    const cookies = res.headers.getSetCookie();
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).toMatch(/^__Host-session=; Max-Age=0;/);
+    expect(await sessionRow(token)).toBeUndefined();
+  });
+
+  it("logs a D1 failure while loading the session and serves the visitor as signed out", async () => {
+    const user = await newUser();
+    const token = tokenFrom(await startSession(db, user.id));
+    const failure = new Error("D1 is down");
+    const prepare = vi.spyOn(env.DB, "prepare").mockImplementation(() => {
+      throw failure;
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await fetchApp("/", { token });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe("/login");
+      // The cookie is kept: the session may still be valid once D1 answers again.
+      expect(res.headers.get("Set-Cookie")).toBeNull();
+      expect(log).toHaveBeenCalledWith("session lookup failed", failure);
+    } finally {
+      prepare.mockRestore();
+      log.mockRestore();
+    }
+    expect(await sessionRow(token)).toBeDefined();
+  });
+});
+
+describe("scheduled session sweep", () => {
+  it("deletes expired sessions and those of soft-deleted users, keeping live ones", async () => {
+    const now = Date.now();
+    const live = await createSession(db, (await newUser()).id, now);
+    const expired = await createSession(db, (await newUser()).id, now - SESSION_TTL_MS - 1);
+    const deleted = await createSession(db, (await newUser({ deletedAt: new Date() })).id, now);
+    await worker.scheduled(
+      createScheduledController({ scheduledTime: now, cron: "0 3 * * *" }),
+      env,
+    );
+    expect(await sessionRow(live.token)).toBeDefined();
+    expect(await sessionRow(expired.token)).toBeUndefined();
+    expect(await sessionRow(deleted.token)).toBeUndefined();
   });
 });
 
