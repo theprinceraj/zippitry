@@ -14,9 +14,10 @@ import { requireUser, tenantContext } from "~/server/session";
 import type { Route } from "./+types/onboarding";
 
 const DISPLAY_NAME_MAX = 80;
-// Control and format characters (zero-width spaces and joiners, bidi overrides): invisible,
-// and able to make one name look like another.
-const INVISIBLE = /[\p{Cc}\p{Cf}]/gu;
+// Control and format characters (zero-width spaces, bidi overrides): invisible, and able to make
+// one name look like another. The zero-width joiner and non-joiner stay: emoji such as 👩‍💻 and
+// scripts such as Persian need them.
+const INVISIBLE = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/gu;
 
 // app.<root> only, signed in, and only until the user has a workspace (then: the dashboard).
 function assertOnboarding({ context, request }: Route.LoaderArgs | Route.ActionArgs) {

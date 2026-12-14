@@ -214,10 +214,11 @@ describe("onboarding input", () => {
     const { user, cookie } = await signIn();
     const res = await fetchApp("/onboarding", cookie, {
       handle: "clean-name",
-      displayName: "\u200bSha\u200dra\u202e\u0007 ",
+      displayName: "\u200bSha\ufeffra\u202e\u0007 \u{1f469}\u200d\u{1f4bb}",
     });
     expect(res.status).toBe(302);
-    expect((await tenantOf(user.id)).displayName).toBe("Shara");
+    // The joiner inside the emoji is kept.
+    expect((await tenantOf(user.id)).displayName).toBe("Shara \u{1f469}\u200d\u{1f4bb}");
 
     const { cookie: blank } = await signIn();
     const empty = await fetchApp("/onboarding", blank, {
