@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { clientAction, SAVE_UNREACHABLE } from "~/routes/resource";
 import { getDb } from "~/server/db/client";
 import {
   type Block,
@@ -163,5 +164,43 @@ describe("save-blocks", () => {
       );
       expect(await blocksOf(resource.id)).toEqual([]);
     }
+  });
+});
+
+const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+const args = (intent: string, serverAction: () => Promise<unknown>) => {
+  const body = new FormData();
+  body.append("intent", intent);
+  body.append("blocks", "[]");
+  const request = new Request(`${APP}/resources/x`, { method: "POST", body });
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- clientAction reads only these
+  return { request, serverAction } as unknown as Parameters<typeof clientAction>[0];
+};
+
+describe("save-blocks in the browser", () => {
+  const unreachable = {
+    saved: false,
+    errors: { blocks: SAVE_UNREACHABLE },
+    values: null,
+    gateEdit: null,
+  };
+
+  it("answers a resource deleted mid-session with a failed save, not a thrown 404", async () => {
+    const { cookie, resource } = await workspace();
+    await db.delete(resources).where(eq(resources.id, resource.id));
+    // The router throws when the action answers with a thrown 404.
+    const serverAction = async () => {
+      const res = await save(resource.id, cookie, JSON.stringify(doc));
+      expect(res.status).toBe(404);
+      throw res;
+    };
+    expect(await clientAction(args("save-blocks", serverAction))).toEqual(unreachable);
+  });
+
+  it("answers network failures with a failed save and leaves other intents alone", async () => {
+    expect(await clientAction(args("save-blocks", offline))).toEqual(unreachable);
+    await expect(clientAction(args("save", offline))).rejects.toThrow("Failed to fetch");
+    const ok = { saved: true };
+    expect(await clientAction(args("save-blocks", () => Promise.resolve(ok)))).toBe(ok);
   });
 });

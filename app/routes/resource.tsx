@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { data, Form, Link, redirect } from "react-router";
+import { data, Form, Link, redirect, type ShouldRevalidateFunctionArgs } from "react-router";
 import { z } from "zod";
 
 import { ResourceEditor } from "~/components/editor/resource-editor";
@@ -100,6 +100,7 @@ export async function loader(args: Route.LoaderArgs) {
     status: resource.status,
     coverKey: resource.coverKey,
     gates: resource.gates.map(draftOf),
+    id: resource.id,
     blocks: resource.blocks,
     readOnly: readOnlyMessage(tenant.status, "its resources"),
   };
@@ -199,7 +200,8 @@ export async function action(args: Route.ActionArgs) {
       return fail(400, { blocks: "The content is not valid editor content." }, valuesOf(resource));
     }
     const row = await setResourceBlocks(scope, db, resource.id, parsed.data);
-    if (!row) throw notFound();
+    // Answered, not thrown: a thrown response would replace the editor with the error page.
+    if (!row) return fail(404, { blocks: "This resource no longer exists." }, valuesOf(resource));
     return saved(row);
   }
   // Only the metadata form saves: a missing or misspelled intent changes nothing.
@@ -227,6 +229,28 @@ export async function action(args: Route.ActionArgs) {
   }
   if (!row) throw notFound();
   return saved(row);
+}
+
+export const SAVE_UNREACHABLE = "Couldn't reach the server.";
+
+// Autosave failures (network errors, thrown 404s, a signed-out redirect) come back as a failed
+// save, so the editor keeps its content instead of the page switching to the error boundary.
+export async function clientAction({ request, serverAction }: Route.ClientActionArgs) {
+  if ((await request.clone().formData()).get("intent") !== "save-blocks") return serverAction();
+  try {
+    return await serverAction();
+  } catch {
+    const errors: Errors = { blocks: SAVE_UNREACHABLE };
+    return { saved: false, errors, values: null, gateEdit: null };
+  }
+}
+
+// Autosave changes only the blocks, which the editor already holds: reloading is wasted work.
+export function shouldRevalidate({
+  formData,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  return formData?.get("intent") === "save-blocks" ? false : defaultShouldRevalidate;
 }
 
 const statusTone: Record<ResourceStatus, PillProps["tone"]> = {
@@ -376,7 +400,12 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             </label>
             <Button type="submit">Save</Button>
           </Form>
-          <ResourceEditor initialBlocks={loaderData.blocks} readOnly={readOnly !== null} />
+          <ResourceEditor
+            key={loaderData.id}
+            resourceId={loaderData.id}
+            initialBlocks={loaderData.blocks}
+            readOnly={readOnly !== null}
+          />
           <GatesPanel
             drafts={gateEdit?.drafts ?? loaderData.gates}
             errors={gateEdit?.errors ?? {}}

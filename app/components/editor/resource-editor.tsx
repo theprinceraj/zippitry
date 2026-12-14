@@ -1,7 +1,15 @@
 // The resource page's content editor with autosave (SPEC §8). BlockNote needs the DOM and is
 // large, so it is imported lazily and only after hydration: its chunk loads on this route alone
 // and the server renders a placeholder.
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useFetcher } from "react-router";
 
 import { Button } from "~/components/ui/button";
@@ -11,6 +19,9 @@ const BlockEditor = lazy(() => import("./block-editor.client"));
 
 export const AUTOSAVE_DELAY_MS = 800;
 const TOO_LARGE = "The content is larger than 256 KB.";
+// Browsers cap keepalive bodies at 64 KiB; a larger flush is sent as a plain request, which
+// still completes when the user moves to another page of the app.
+const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
 type SaveResult = { saved: boolean; errors: Partial<Record<string, string>> };
 
@@ -23,58 +34,102 @@ const useHydrated = () =>
     () => false,
   );
 
+const byteLength = (json: string) => new TextEncoder().encode(json).length;
+
 export function ResourceEditor({
+  resourceId,
   initialBlocks,
   readOnly,
 }: {
+  resourceId: string;
   initialBlocks: Blocks;
   readOnly: boolean;
 }) {
   const hydrated = useHydrated();
   const fetcher = useFetcher<SaveResult>();
-  // A change is waiting for the debounce; the last document sent is kept for retry.
-  const [pending, setPending] = useState(false);
-  const [tooLarge, setTooLarge] = useState(false);
+  const { submit } = fetcher;
+  const busy = fetcher.state !== "idle";
+  // The newest document, the one last sent, and the one the server last stored.
+  const latest = useRef<string | null>(null);
+  const sent = useRef<string | null>(null);
+  const stored = useRef<string | null>(null);
+  const handled = useRef<SaveResult | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [lastSent, setLastSent] = useState<string | null>(null);
+  // `waiting`: a change is in its debounce. `dirty`: the newest document is not stored yet.
+  const [waiting, setWaiting] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [tooLarge, setTooLarge] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
-  const send = (json: string) => {
-    setLastSent(json);
-    void fetcher.submit({ intent: "save-blocks", blocks: json }, { method: "post" });
-  };
+  const send = useCallback(
+    (json: string) => {
+      sent.current = json;
+      void submit({ intent: "save-blocks", blocks: json }, { method: "post" });
+    },
+    [submit],
+  );
 
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  // Warn before leaving with changes that have not reached the server.
-  const unsaved = pending || fetcher.state !== "idle";
+  // One save in flight at a time. When the fetcher settles, record its result, then send the
+  // newest document if it changed meanwhile and its debounce is over.
   useEffect(() => {
-    if (!unsaved) return undefined;
+    if (busy) return;
+    const result = fetcher.data;
+    if (result && result !== handled.current) {
+      handled.current = result;
+      if (result.saved) stored.current = sent.current;
+      setFailure(
+        result.saved ? null : (Object.values(result.errors)[0] ?? "Something went wrong."),
+      );
+      setDirty(latest.current !== stored.current);
+    }
+    const json = latest.current;
+    if (!waiting && !tooLarge && json !== null && json !== sent.current) send(json);
+  }, [busy, fetcher.data, waiting, tooLarge, send]);
+
+  // Leaving the page (in-app navigation unmounts the editor) flushes what is not stored yet.
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      const json = latest.current;
+      if (json === null || json === stored.current || byteLength(json) > BLOCKS_MAX_BYTES) return;
+      const body = new FormData();
+      body.append("intent", "save-blocks");
+      body.append("blocks", json);
+      const keepalive = byteLength(json) <= KEEPALIVE_MAX_BYTES;
+      fetch(`/resources/${resourceId}`, { method: "POST", body, keepalive }).catch(() => {});
+    },
+    [resourceId],
+  );
+
+  // Warn before closing or reloading the tab with changes the server has not stored.
+  useEffect(() => {
+    if (!dirty) return undefined;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
+  }, [dirty]);
 
   const onChange = (blocks: Blocks) => {
     const json = JSON.stringify(blocks);
-    const large = new TextEncoder().encode(json).length > BLOCKS_MAX_BYTES;
+    const large = byteLength(json) > BLOCKS_MAX_BYTES;
+    latest.current = json;
+    setDirty(true);
+    setFailure(null);
     setTooLarge(large);
-    setPending(!large);
     clearTimeout(timer.current);
-    if (large) return;
-    timer.current = setTimeout(() => {
-      setPending(false);
-      send(json);
-    }, AUTOSAVE_DELAY_MS);
+    setWaiting(!large);
+    if (!large) timer.current = setTimeout(() => setWaiting(false), AUTOSAVE_DELAY_MS);
   };
 
-  const error = tooLarge
-    ? TOO_LARGE
-    : fetcher.state === "idle" && fetcher.data && !fetcher.data.saved
-      ? (Object.values(fetcher.data.errors)[0] ?? "Something went wrong.")
-      : null;
+  const retry = () => {
+    setFailure(null);
+    if (latest.current !== null) send(latest.current);
+  };
+
+  const error = tooLarge ? TOO_LARGE : busy ? null : failure;
   let status = "";
-  if (unsaved) status = "Saving…";
-  else if (error === null && fetcher.data?.saved) status = "Saved";
+  if (dirty) status = "Saving…";
+  else if (fetcher.data?.saved) status = "Saved";
 
   return (
     <section className="grid gap-2">
@@ -86,8 +141,8 @@ export function ResourceEditor({
           ) : (
             <>
               <span className="text-danger">Couldn't save: {error}</span>
-              {!tooLarge && lastSent !== null && (
-                <Button type="button" variant="ghost" size="sm" onClick={() => send(lastSent)}>
+              {!tooLarge && (
+                <Button type="button" variant="ghost" size="sm" onClick={retry}>
                   Retry
                 </Button>
               )}
