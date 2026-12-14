@@ -17,7 +17,7 @@ const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
 const APP = "http://app.localhost";
 
-async function workspace(handle: string, status: "active" | "suspended" = "active") {
+async function workspace(handle: string, status: "active" | "suspended" | "deleted" = "active") {
   const [user] = await db.insert(users).values({ name: handle }).returning();
   const tenant = await createTenant(ctx, {
     ownerUserId: user.id,
@@ -221,6 +221,13 @@ describe("/settings in a suspended workspace", () => {
     expect(res.status).toBe(403);
     expect(await res.text()).toContain("This workspace is suspended");
     expect(await rowOf(tenant.id)).toMatchObject({ handle: "frozen", bio: null });
+  });
+  it("rejects a POST from a deleted workspace, which keeps its handle", async () => {
+    const { tenant, cookie } = await workspace("gone", "deleted");
+    const res = await fetchApp("/settings", cookie, formFor("gone-new", { bio: "nope" }));
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain("This workspace is deleted");
+    expect(await rowOf(tenant.id)).toMatchObject({ handle: "gone", bio: null });
   });
 });
 

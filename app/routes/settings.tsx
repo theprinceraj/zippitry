@@ -24,6 +24,13 @@ const SOCIAL_LABELS: Record<SocialPlatform, string> = {
 };
 
 const SUSPENDED = "This workspace is suspended, so its settings cannot be changed.";
+const DELETED = "This workspace is deleted, so its settings cannot be changed.";
+
+// Only an active workspace can change its settings; a deleted one keeps its handle (SPEC §5).
+function readOnlyMessage(status: string): string | null {
+  if (status === "active") return null;
+  return status === "deleted" ? DELETED : SUSPENDED;
+}
 
 // What a creator may change here; status, owner and storage are never read from the form.
 const settingsSchema = z.object({
@@ -85,15 +92,14 @@ function assertSettings({ context, request }: Route.LoaderArgs | Route.ActionArg
 
 export function loader(args: Route.LoaderArgs) {
   const { tenant } = assertSettings(args);
-  return { values: valuesOf(tenant), suspended: tenant.status === "suspended" };
+  return { values: valuesOf(tenant), readOnly: readOnlyMessage(tenant.status) };
 }
 
 export async function action(args: Route.ActionArgs) {
   const { tenant, scope } = assertSettings(args);
   // A suspended workspace's dashboard is read-only (SPEC §4).
-  if (tenant.status === "suspended") {
-    return fail(403, { form: SUSPENDED }, valuesOf(tenant));
-  }
+  const readOnly = readOnlyMessage(tenant.status);
+  if (readOnly) return fail(403, { form: readOnly }, valuesOf(tenant));
 
   const form = await args.request.formData();
   const field = (name: string) => {
@@ -130,7 +136,7 @@ export async function action(args: Route.ActionArgs) {
       handle === tenant.handle ? profile : { ...profile, handle },
     );
   } catch (error) {
-    if (!(error instanceof TenantConflictError)) throw error;
+    if (!(error instanceof TenantConflictError) || error.column !== "handle") throw error;
     return fail(409, { handle: "That handle is taken." }, values);
   }
   if (!row) throw new Response("Not Found", { status: 404 });
@@ -144,7 +150,7 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
   // After a POST, show what was submitted (or saved): the loader's tenant was read before it.
   const values = actionData?.values ?? loaderData.values;
   const errors: Errors = actionData?.errors ?? {};
-  const readOnly = loaderData.suspended;
+  const readOnly = loaderData.readOnly;
   return (
     <main className="mx-auto max-w-xl p-8">
       <p>
@@ -154,7 +160,7 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
       </p>
       <Card className="mt-4">
         <h1 className="text-2xl font-semibold">Settings</h1>
-        {readOnly && <p className="mt-2 text-sm text-danger">{SUSPENDED}</p>}
+        {readOnly && <p className="mt-2 text-sm text-danger">{readOnly}</p>}
         {errors.form && !readOnly && <p className="mt-2 text-sm text-danger">{errors.form}</p>}
         {actionData?.saved && (
           <p role="status" className="mt-2 text-sm text-muted">
@@ -162,7 +168,7 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
           </p>
         )}
         <Form method="post" className="mt-6">
-          <fieldset disabled={readOnly} className="grid gap-4">
+          <fieldset disabled={readOnly !== null} className="grid gap-4">
             <Input
               label="Display name"
               name="displayName"
