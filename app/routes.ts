@@ -18,6 +18,9 @@ export default [
   // Sign in with Google: start (redirect to Google) and callback.
   route("auth/google", "routes/auth-google.ts"),
   route("auth/google/callback", "routes/auth-google-callback.ts"),
+  // Sign in with X: start (redirect to X) and callback.
+  route("auth/x", "routes/auth-x.ts"),
+  route("auth/x/callback", "routes/auth-x-callback.ts"),
   // Last: unmatched URLs 404 through the root ErrorBoundary with the theme applied.
   route("*", "routes/not-found.tsx"),
 ] satisfies RouteConfig;
