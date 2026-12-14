@@ -1,0 +1,70 @@
+// Signed-in state on app.<root> (SPEC §10): the `__Host-session` cookie and its D1 row.
+import { createContext, redirect, type RouterContextProvider } from "react-router";
+
+import type { Db } from "./db/client";
+import { createSession, deleteSession, findSession, type SessionUser } from "./repo/sessions";
+
+// `__Host-`: the browser only accepts it with Secure, Path=/ and no Domain, so it stays on app.<root>.
+// Chrome and Firefox accept Secure cookies on http://*.localhost, so local dev keeps Secure too.
+export const SESSION_COOKIE = "__Host-session";
+
+function sessionCookie(token: string, expiresAt: Date, now = Date.now()): string {
+  const maxAge = Math.ceil((expiresAt.getTime() - now) / 1000);
+  return `${SESSION_COOKIE}=${token}; Max-Age=${maxAge}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+}
+
+export const clearSessionCookie = () =>
+  `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
+
+export function readSessionToken(cookieHeader: string | null): string | null {
+  for (const part of cookieHeader?.split(";") ?? []) {
+    const eq = part.indexOf("=");
+    if (eq !== -1 && part.slice(0, eq).trim() === SESSION_COOKIE) return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
+// For the OAuth callbacks: signs the user in and returns the Set-Cookie value to send.
+export async function startSession(db: Db, userId: string): Promise<string> {
+  const { token, expiresAt } = await createSession(db, userId);
+  return sessionCookie(token, expiresAt);
+}
+
+// Ends the request's session, if any, and returns the Set-Cookie value that clears the cookie.
+export async function endSession(db: Db, request: Request): Promise<string> {
+  const token = readSessionToken(request.headers.get("Cookie"));
+  if (token) await deleteSession(db, token);
+  return clearSessionCookie();
+}
+
+// Run once per dashboard request by the Worker. `setCookie` is set when the sliding expiry
+// moved (so the cookie's Max-Age moves too) or when a stale cookie should be cleared.
+export async function loadSession(db: Db, request: Request) {
+  const token = readSessionToken(request.headers.get("Cookie"));
+  if (!token) return { user: null, setCookie: null };
+  const session = await findSession(db, token);
+  if (!session) return { user: null, setCookie: clearSessionCookie() };
+  return {
+    user: session.user,
+    setCookie: session.refreshed ? sessionCookie(token, session.expiresAt) : null,
+  };
+}
+
+// The signed-in user, set by the Worker on app.<root>; null when signed out or on other hosts.
+export const userContext = createContext<SessionUser | null>(null);
+
+// Loader/action helper for routes that need a signed-in creator.
+export function requireUser(context: Readonly<RouterContextProvider>): SessionUser {
+  const user = context.get(userContext);
+  if (!user) throw redirect("/login");
+  return user;
+}
+
+// CSRF (SPEC §10): a mutation must come from a page on the same origin. Browsers send Origin on
+// every cross-origin request and on same-origin POSTs, so a missing header is not a browser
+// form from another site; SameSite=Lax covers that case.
+export function isCrossOriginMutation(request: Request): boolean {
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return false;
+  const origin = request.headers.get("Origin");
+  return origin !== null && origin !== new URL(request.url).origin;
+}

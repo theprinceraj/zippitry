@@ -106,10 +106,11 @@ describe("worker host routing", () => {
     expect(await res.text()).toContain("<title>Zippitry</title>");
   });
 
-  it("renders the dashboard on app.localhost", async () => {
+  it("serves the dashboard on app.localhost, behind sign-in", async () => {
     const res = await exports.default.fetch("http://app.localhost/");
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain("<title>Dashboard · Zippitry</title>");
+    expect(res.url).toBe("http://app.localhost/login");
+    expect(await res.text()).toContain("<title>Sign in · Zippitry</title>");
   });
 
   it("renders a creator placeholder with the handle", async () => {

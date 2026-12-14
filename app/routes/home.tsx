@@ -1,11 +1,19 @@
+import { Form } from "react-router";
+
+import { Button } from "~/components/ui/button";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { siteContext } from "~/lib/site";
+import { requireUser } from "~/server/session";
 
 import type { Route } from "./+types/home";
 
 // `/` on every host; which page it is depends on the host (SPEC §9).
+// The dashboard needs a signed-in creator; signed-out visitors go to /login.
 export function loader({ context }: Route.LoaderArgs) {
-  return { site: context.get(siteContext) };
+  const site = context.get(siteContext);
+  if (site.kind !== "dashboard") return { site, userName: null };
+  const user = requireUser(context);
+  return { site, userName: user.name ?? user.email ?? "" };
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -15,12 +23,12 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return [{ title: "Zippitry" }];
 }
 
-export default function Home({ loaderData: { site } }: Route.ComponentProps) {
+export default function Home({ loaderData: { site, userName } }: Route.ComponentProps) {
   const [heading, text] =
     site.kind === "creator"
       ? [site.handle, "This creator's page is coming soon."]
       : site.kind === "dashboard"
-        ? ["Dashboard", "Sign-in is coming soon."]
+        ? ["Dashboard", userName ? `Signed in as ${userName}.` : "You are signed in."]
         : ["Zippitry", "Coming soon."];
 
   return (
@@ -30,6 +38,13 @@ export default function Home({ loaderData: { site } }: Route.ComponentProps) {
         <ThemeToggle />
       </header>
       <p className="mt-2 text-muted">{text}</p>
+      {site.kind === "dashboard" && (
+        <Form method="post" action="/sign-out" className="mt-6">
+          <Button type="submit" variant="secondary">
+            Sign out
+          </Button>
+        </Form>
+      )}
     </main>
   );
 }

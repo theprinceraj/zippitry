@@ -1,0 +1,206 @@
+import { env, exports } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { getDb } from "~/server/db/client";
+import { sessions, users } from "~/server/db/schema";
+import {
+  createSession,
+  findSession,
+  hashSessionToken,
+  SESSION_TTL_MS,
+} from "~/server/repo/sessions";
+import { isCrossOriginMutation, startSession } from "~/server/session";
+
+const db = getDb(env.DB);
+const DAY_MS = 24 * 60 * 60 * 1000;
+const APP = "http://app.localhost";
+
+async function newUser(values: Partial<typeof users.$inferInsert> = {}) {
+  const [user] = await db.insert(users).values(values).returning();
+  return user;
+}
+
+const sessionRow = async (token: string) =>
+  (
+    await db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, await hashSessionToken(token)))
+  )[0];
+
+const tokenFrom = (setCookie: string) => /^__Host-session=([^;]*)/.exec(setCookie)?.[1] ?? "";
+
+function fetchApp(path: string, init: RequestInit & { token?: string } = {}) {
+  const { token, ...rest } = init;
+  const headers = new Headers(rest.headers);
+  if (token) headers.set("Cookie", `__Host-session=${token}`);
+  return exports.default.fetch(`${APP}${path}`, { redirect: "manual", ...rest, headers });
+}
+
+describe("sessions repo", () => {
+  it("stores only the SHA-256 hash of a 32-byte token", async () => {
+    const user = await newUser();
+    const now = Date.now();
+    const { token, expiresAt } = await createSession(db, user.id, now);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(expiresAt.getTime()).toBe(now + SESSION_TTL_MS);
+    const row = await sessionRow(token);
+    expect(row.userId).toBe(user.id);
+    expect(row.id).not.toBe(token);
+    expect(await db.select().from(sessions).where(eq(sessions.id, token))).toEqual([]);
+  });
+
+  it("finds the user for a valid token and nothing for an unknown or malformed one", async () => {
+    const user = await newUser({ name: "Shara" });
+    const { token } = await createSession(db, user.id);
+    expect(await findSession(db, token)).toMatchObject({ user: { id: user.id }, refreshed: false });
+    const other = "A".repeat(43);
+    expect(await findSession(db, other)).toBeNull();
+    expect(await findSession(db, "short")).toBeNull();
+  });
+
+  it("deletes an expired session instead of returning it", async () => {
+    const user = await newUser();
+    const created = Date.now() - SESSION_TTL_MS - 1;
+    const { token } = await createSession(db, user.id, created);
+    expect(await findSession(db, token)).toBeNull();
+    expect(await sessionRow(token)).toBeUndefined();
+  });
+
+  it("slides the expiry at most once a day", async () => {
+    const user = await newUser();
+    const created = Date.now();
+    const { token } = await createSession(db, user.id, created);
+
+    // Within the first day: no write.
+    const early = await findSession(db, token, created + DAY_MS - 1000);
+    expect(early).toMatchObject({ refreshed: false });
+    expect((await sessionRow(token)).expiresAt.getTime()).toBe(created + SESSION_TTL_MS);
+
+    // After a day: pushed back to 30 days from now.
+    const later = created + DAY_MS + 1000;
+    const refreshed = await findSession(db, token, later);
+    expect(refreshed).toMatchObject({ refreshed: true });
+    expect((await sessionRow(token)).expiresAt.getTime()).toBe(later + SESSION_TTL_MS);
+  });
+
+  it("ignores sessions of soft-deleted users", async () => {
+    const user = await newUser({ deletedAt: new Date() });
+    const { token } = await createSession(db, user.id);
+    expect(await findSession(db, token)).toBeNull();
+  });
+});
+
+describe("startSession", () => {
+  it("returns a __Host- cookie that is HttpOnly, Secure, SameSite=Lax and lasts 30 days", async () => {
+    const user = await newUser();
+    const setCookie = await startSession(db, user.id);
+    expect(setCookie).toMatch(
+      /^__Host-session=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/; HttpOnly; Secure; SameSite=Lax$/,
+    );
+    expect((await sessionRow(tokenFrom(setCookie))).userId).toBe(user.id);
+  });
+});
+
+describe("dashboard sessions", () => {
+  it("redirects a signed-out visitor to /login", async () => {
+    const res = await fetchApp("/");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("/login");
+  });
+
+  it("shows the dashboard to a signed-in user", async () => {
+    const user = await newUser({ name: "Shara" });
+    const token = tokenFrom(await startSession(db, user.id));
+    const res = await fetchApp("/", { token });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Signed in as Shara.");
+    expect(res.headers.get("Set-Cookie")).toBeNull();
+  });
+
+  it("refreshes the cookie when the sliding expiry moves", async () => {
+    const user = await newUser();
+    const { token } = await createSession(db, user.id, Date.now() - 2 * DAY_MS);
+    const res = await fetchApp("/", { token });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Set-Cookie")).toContain(`__Host-session=${token}; Max-Age=2592000;`);
+  });
+
+  it("clears a cookie whose session is gone", async () => {
+    const res = await fetchApp("/", { token: "A".repeat(43) });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-session=; Max-Age=0;/);
+  });
+
+  it("serves /login on app.<root> only, and sends signed-in users home", async () => {
+    const page = await fetchApp("/login");
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Continue with Google");
+    expect(html).toContain("Continue with X");
+
+    const user = await newUser();
+    const token = tokenFrom(await startSession(db, user.id));
+    const signedIn = await fetchApp("/login", { token });
+    expect(signedIn.status).toBe(302);
+    expect(signedIn.headers.get("Location")).toBe("/");
+
+    expect((await exports.default.fetch("http://localhost/login")).status).toBe(404);
+  });
+
+  it("signs out: deletes the row, clears the cookie, goes to /login", async () => {
+    const user = await newUser();
+    const token = tokenFrom(await startSession(db, user.id));
+    const res = await fetchApp("/sign-out", {
+      method: "POST",
+      token,
+      headers: { Origin: APP },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("/login");
+    expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-session=; Max-Age=0;/);
+    expect(await sessionRow(token)).toBeUndefined();
+    expect((await fetchApp("/", { token })).headers.get("Location")).toBe("/login");
+  });
+});
+
+const req = (method: string, origin?: string) =>
+  new Request(`${APP}/sign-out`, { method, headers: origin ? { Origin: origin } : {} });
+
+describe("Origin check on mutations", () => {
+  it("rejects mutations from another origin", () => {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      expect(isCrossOriginMutation(req(method, "https://evil.example"))).toBe(true);
+      expect(isCrossOriginMutation(req(method, "null"))).toBe(true);
+      // Same host, other scheme or port, is another origin.
+      expect(isCrossOriginMutation(req(method, "https://app.localhost"))).toBe(true);
+    }
+  });
+
+  it("allows same-origin mutations, reads, and requests without an Origin header", () => {
+    expect(isCrossOriginMutation(req("POST", APP))).toBe(false);
+    expect(isCrossOriginMutation(req("POST"))).toBe(false);
+    for (const method of ["GET", "HEAD", "OPTIONS"]) {
+      expect(isCrossOriginMutation(req(method, "https://evil.example"))).toBe(false);
+    }
+  });
+
+  it("answers a cross-origin POST with 403 before any route runs", async () => {
+    const user = await newUser();
+    const token = tokenFrom(await startSession(db, user.id));
+    const res = await fetchApp("/sign-out", {
+      method: "POST",
+      token,
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(res.status).toBe(403);
+    expect(await sessionRow(token)).toBeDefined();
+    // A creator host is covered too.
+    const creator = await exports.default.fetch("http://shara.localhost/_theme", {
+      method: "POST",
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(creator.status).toBe(403);
+  });
+});
