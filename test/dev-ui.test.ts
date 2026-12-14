@@ -1,8 +1,8 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import css from "~/app.css?raw";
-import { isDevUiEnabled } from "~/lib/dev-ui";
+import { isDevLoginEnabled, isDevUiEnabled } from "~/lib/dev-ui";
 
 describe("/_dev/ui", () => {
   it("renders the UI kit on the dashboard host when enabled (dev/test build)", async () => {
@@ -38,7 +38,8 @@ const postDevLogin = (body: Record<string, string>) =>
     redirect: "manual",
   });
 
-// Gated by the same isDevUiEnabled check as /_dev/ui (tested above for production-like builds).
+// Local dev only: the /_dev/ui build gate (tested above for production-like builds) plus
+// ROOT_DOMAIN "localhost" at runtime.
 describe("/_dev/login", () => {
   it("renders on the dashboard host only", async () => {
     expect((await exports.default.fetch("http://app.localhost/_dev/login")).status).toBe(200);
@@ -61,6 +62,29 @@ describe("/_dev/login", () => {
 
     const second = await postDevLogin({ name: "Dev Shara", redirectTo: "//evil.com" });
     expect(second.headers.get("Location")).toBe("/");
+  });
+
+  it("needs a dev build and ROOT_DOMAIN localhost", () => {
+    expect(isDevLoginEnabled({ DEV: true }, "localhost")).toBe(true);
+    expect(isDevLoginEnabled({ DEV: false, VITE_DEV_UI: "1" }, "localhost")).toBe(true);
+    expect(isDevLoginEnabled({ DEV: true }, "watching.cv")).toBe(false);
+    expect(isDevLoginEnabled({ DEV: false, VITE_DEV_UI: "1" }, "watching.cv")).toBe(false);
+    expect(isDevLoginEnabled({ DEV: false }, "localhost")).toBe(false);
+  });
+
+  it("is a 404 on a dashboard whose ROOT_DOMAIN is not localhost", async () => {
+    const original = env.ROOT_DOMAIN;
+    // Simulates the staging config on a dev build.
+    Object.assign(env, { ROOT_DOMAIN: "watching.cv" });
+    try {
+      // /_dev/ui still answers, so the host is the dashboard and only the runtime guard says no.
+      expect((await exports.default.fetch("http://app.watching.cv/_dev/ui")).status).toBe(200);
+      expect((await exports.default.fetch("http://app.watching.cv/_dev/login")).status).toBe(404);
+      const html = await (await exports.default.fetch("http://app.watching.cv/login")).text();
+      expect(html).not.toContain("/_dev/login");
+    } finally {
+      Object.assign(env, { ROOT_DOMAIN: original });
+    }
   });
 
   it("is linked from /login in dev builds", async () => {

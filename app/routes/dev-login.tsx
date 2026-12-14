@@ -4,7 +4,7 @@ import { Form, redirect } from "react-router";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
-import { isDevUiEnabled } from "~/lib/dev-ui";
+import { isDevLoginEnabled } from "~/lib/dev-ui";
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { findOrCreateDevUser } from "~/server/repo/users";
@@ -14,9 +14,10 @@ import type { Route } from "./+types/dev-login";
 
 const DEFAULT_DEV_NAME = "Test Creator";
 
-// Same build gate as /_dev/ui, but app.<root> only: sessions live there.
+// Local dev only (see isDevLoginEnabled), and app.<root> only: sessions live there.
 function assertEnabled(context: Route.LoaderArgs["context"]) {
-  if (!isDevUiEnabled(import.meta.env) || context.get(siteContext).kind !== "dashboard") {
+  const enabled = isDevLoginEnabled(import.meta.env, env.ROOT_DOMAIN);
+  if (!enabled || context.get(siteContext).kind !== "dashboard") {
     throw new Response("Not Found", { status: 404 });
   }
 }
@@ -48,9 +49,7 @@ export default function DevLogin({ loaderData: { redirectTo } }: Route.Component
       <Card>
         <p className="font-mono text-xs text-muted uppercase">/_dev/login</p>
         <h1 className="mt-2 text-2xl font-semibold">Dev sign-in</h1>
-        <p className="mt-2 text-sm text-muted">
-          Signs in without a provider. Dev and preview builds only.
-        </p>
+        <p className="mt-2 text-sm text-muted">Signs in without a provider. Local dev only.</p>
         <Form method="post" className="mt-6 grid gap-4">
           <input type="hidden" name="redirectTo" value={redirectTo} />
           <Input label="Name" name="name" defaultValue={DEFAULT_DEV_NAME} maxLength={80} />

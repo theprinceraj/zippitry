@@ -16,13 +16,16 @@ function sessionCookie(token: string, expiresAt: Date, now = Date.now()): string
 export const clearSessionCookie = () =>
   `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`;
 
-export function readSessionToken(cookieHeader: string | null): string | null {
+export function readCookie(cookieHeader: string | null, name: string): string | null {
   for (const part of cookieHeader?.split(";") ?? []) {
     const eq = part.indexOf("=");
-    if (eq !== -1 && part.slice(0, eq).trim() === SESSION_COOKIE) return part.slice(eq + 1).trim();
+    if (eq !== -1 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
   }
   return null;
 }
+
+export const readSessionToken = (cookieHeader: string | null) =>
+  readCookie(cookieHeader, SESSION_COOKIE);
 
 // For the OAuth callbacks: signs the user in and returns the Set-Cookie value to send.
 export async function startSession(db: Db, userId: string): Promise<string> {
@@ -60,7 +63,10 @@ export function safeRedirectPath(value: string | null | undefined): string {
   // The URL parser drops tabs and newlines, so "/\t/evil.com" would still become "//evil.com".
   const base = "http://same.invalid";
   const url = new URL(value, base);
-  return url.origin === base ? url.pathname + url.search + url.hash : "/";
+  if (url.origin !== base) return "/";
+  // Dot segments and %2e collapse while parsing: "/.//evil.com" comes out as "//evil.com".
+  const path = url.pathname + url.search + url.hash;
+  return path.startsWith("//") || path.startsWith("/\\") ? "/" : path;
 }
 
 // Loader/action helper for routes that need a signed-in creator. Signed-out visitors go to

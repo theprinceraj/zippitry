@@ -23,12 +23,46 @@ export class AccountLinkedElsewhereError extends Error {
   }
 }
 
+// A concurrent sign-in kept colliding with this one on a unique index.
+export class SignInConflictError extends Error {
+  constructor(cause: unknown) {
+    super("Sign-in collided with a concurrent sign-in", { cause });
+  }
+}
+
+// D1 reports "UNIQUE constraint failed"; Drizzle may wrap it in `cause`.
+function isUniqueViolation(error: unknown): boolean {
+  for (let e = error; e instanceof Error; e = e.cause) {
+    if (e.message.includes("UNIQUE constraint failed")) return true;
+  }
+  return false;
+}
+
 const activeUser = (email: string) => and(eq(users.email, email), isNull(users.deletedAt));
 
 // Returns the id of the user to sign in. A known provider identity signs in its user; an unknown
 // one is linked to `currentUserId` when someone is signed in, otherwise it gets a new user.
 // Never links by email: X has none, and an email match is not proof it is the same person.
+// A unique-index collision (two callbacks at once) is retried once, which then finds the row the
+// other request wrote.
 export async function signInWithProvider(
+  db: Db,
+  profile: ProviderProfile,
+  currentUserId?: string | null,
+): Promise<string> {
+  try {
+    return await findOrLink(db, profile, currentUserId);
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    try {
+      return await findOrLink(db, profile, currentUserId);
+    } catch (retryError) {
+      throw isUniqueViolation(retryError) ? new SignInConflictError(retryError) : retryError;
+    }
+  }
+}
+
+async function findOrLink(
   db: Db,
   profile: ProviderProfile,
   currentUserId?: string | null,

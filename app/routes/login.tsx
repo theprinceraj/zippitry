@@ -3,7 +3,7 @@ import { redirect } from "react-router";
 
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
-import { isDevUiEnabled } from "~/lib/dev-ui";
+import { isDevLoginEnabled } from "~/lib/dev-ui";
 import { siteContext } from "~/lib/site";
 import { googleConfig } from "~/server/google";
 import { safeRedirectPath, userContext } from "~/server/session";
@@ -17,6 +17,7 @@ const ERRORS: Record<string, string> = {
   provider_failed: "We couldn't complete sign-in with the provider. Please try again.",
   unavailable: "That sign-in option isn't available yet.",
   linked_elsewhere: "That account is already linked to another Zippitry account.",
+  try_again: "Sign-in didn't finish. Please try again.",
 };
 
 // `/login?redirectTo=/path` on app.<root> only. X is wired up by its own issue.
@@ -31,9 +32,14 @@ export function loader({ request, context }: Route.LoaderArgs) {
   if (context.get(userContext) && !code) throw redirect(redirectTo);
   return {
     redirectTo,
-    error: code ? (ERRORS[code] ?? "Sign-in failed. Please try again.") : null,
+    // hasOwn: "constructor" or "__proto__" must not read Object.prototype.
+    error: code
+      ? Object.hasOwn(ERRORS, code)
+        ? ERRORS[code]
+        : "Sign-in failed. Please try again."
+      : null,
     google: googleConfig(env) !== null,
-    devLogin: isDevUiEnabled(import.meta.env),
+    devLogin: isDevLoginEnabled(import.meta.env, env.ROOT_DOMAIN),
   };
 }
 
@@ -71,7 +77,7 @@ export default function Login({
             <a className="underline" href={`/_dev/login${back}`}>
               Dev sign-in
             </a>{" "}
-            (dev and preview builds only)
+            (local dev only)
           </p>
         )}
       </Card>

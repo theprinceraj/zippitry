@@ -40,16 +40,24 @@ export function googleConfig(env: {
 export const googleRedirectUri = (requestUrl: string) =>
   new URL("/auth/google/callback", requestUrl).href;
 
-// Starts a flow: stores state, PKCE verifier and nonce, and returns the URL to send the browser to.
+// Starts a flow: stores state, PKCE verifier and nonce, and returns the URL to send the browser
+// to plus the Set-Cookie value that binds the flow to this browser.
 export async function googleAuthorizationUrl(
   kv: KVNamespace,
   config: GoogleConfig,
   requestUrl: string,
   redirectTo: string,
-): Promise<string> {
+  linkUserId: string | null,
+): Promise<{ url: string; setCookie: string }> {
   const codeVerifier = oauth.generateRandomCodeVerifier();
   const nonce = oauth.generateRandomNonce();
-  const state = await saveOAuthState(kv, { provider: "google", codeVerifier, nonce, redirectTo });
+  const { state, setCookie } = await saveOAuthState(kv, {
+    provider: "google",
+    codeVerifier,
+    nonce,
+    redirectTo,
+    linkUserId,
+  });
   const url = new URL(GOOGLE_ISSUER.authorization_endpoint ?? "");
   url.search = new URLSearchParams({
     client_id: config.clientId,
@@ -62,7 +70,7 @@ export async function googleAuthorizationUrl(
     code_challenge_method: "S256",
     prompt: "select_account",
   }).toString();
-  return url.href;
+  return { url: url.href, setCookie };
 }
 
 // Why a callback failed, shown on /login as `?error=<code>`.
@@ -79,17 +87,19 @@ export class GoogleSignInError extends Error {
 
 const text = (value: unknown) => (typeof value === "string" && value ? value : null);
 
-// Finishes a flow from the callback URL: checks state, exchanges the code (with the PKCE
+// Finishes a flow from the callback request: checks state (and that this browser and signed-in
+// user started it), exchanges the code (with the PKCE
 // verifier) and validates the ID token's issuer, audience, expiry and nonce. The ID token comes
 // straight from Google's token endpoint over TLS, so its signature is not checked separately
 // (OIDC Core 3.1.3.7).
 export async function completeGoogleSignIn(
   kv: KVNamespace,
   config: GoogleConfig,
-  requestUrl: string,
-): Promise<{ profile: ProviderProfile; redirectTo: string }> {
-  const url = new URL(requestUrl);
-  const flow = await takeOAuthState(kv, "google", url.searchParams.get("state"));
+  request: Request,
+  currentUserId: string | null,
+): Promise<{ profile: ProviderProfile; redirectTo: string; linkUserId: string | null }> {
+  const url = new URL(request.url);
+  const flow = await takeOAuthState(kv, "google", request, currentUserId);
   if (url.searchParams.get("error") === "access_denied") throw new GoogleSignInError("cancelled");
   if (!flow?.nonce) throw new GoogleSignInError("bad_state");
 
@@ -106,7 +116,7 @@ export async function completeGoogleSignIn(
       client,
       oauth.ClientSecretPost(config.clientSecret),
       params,
-      googleRedirectUri(requestUrl),
+      googleRedirectUri(request.url),
       flow.codeVerifier,
     );
     const tokens = await oauth.processAuthorizationCodeResponse(GOOGLE_ISSUER, client, response, {
@@ -125,6 +135,7 @@ export async function completeGoogleSignIn(
         avatarUrl: text(claims.picture),
       },
       redirectTo: flow.redirectTo,
+      linkUserId: flow.linkUserId,
     };
   } catch (error) {
     throw new GoogleSignInError("provider_failed", error);

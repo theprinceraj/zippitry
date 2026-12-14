@@ -7,7 +7,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "~/server/db/client";
 import { authAccounts, users } from "~/server/db/schema";
 import { googleConfig } from "~/server/google";
-import { OAUTH_STATE_TTL_SECONDS, saveOAuthState, takeOAuthState } from "~/server/oauth-state";
+import {
+  OAUTH_STATE_TTL_SECONDS,
+  type OAuthState,
+  saveOAuthState,
+  takeOAuthState,
+} from "~/server/oauth-state";
 import { AccountLinkedElsewhereError, signInWithProvider } from "~/server/repo/users";
 import { requireUser, safeRedirectPath, startSession, userContext } from "~/server/session";
 
@@ -16,12 +21,18 @@ const APP = "http://app.localhost";
 const CLIENT_ID = "test-client.apps.googleusercontent.com";
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 
-const tokenFrom = (setCookie: string | null) =>
+const tokenFrom = (setCookie: string | null | undefined) =>
   /^__Host-session=([^;]*)/.exec(setCookie ?? "")?.[1] ?? "";
 
-function fetchApp(path: string, token?: string) {
+// `token`: the session cookie; `oauth`: the __Host-oauth cookie the start route set.
+type Cookies = { token?: string; oauth?: string | null };
+
+function fetchApp(path: string, { token, oauth: oauthCookie }: Cookies = {}) {
+  const cookies = [];
+  if (token) cookies.push(`__Host-session=${token}`);
+  if (oauthCookie) cookies.push(`__Host-oauth=${oauthCookie}`);
   const headers = new Headers();
-  if (token) headers.set("Cookie", `__Host-session=${token}`);
+  if (cookies.length) headers.set("Cookie", cookies.join("; "));
   return exports.default.fetch(`${APP}${path}`, { redirect: "manual", headers });
 }
 
@@ -60,11 +71,15 @@ let lastNonce: string | null = null;
 // Starts a flow through /auth/google and returns the state and nonce Google would echo back.
 async function startFlow(redirectTo?: string, token?: string) {
   const query = redirectTo ? `?redirectTo=${encodeURIComponent(redirectTo)}` : "";
-  const res = await fetchApp(`/auth/google${query}`, token);
+  const res = await fetchApp(`/auth/google${query}`, { token });
   expect(res.status).toBe(302);
   const url = new URL(res.headers.get("Location") ?? "");
   lastNonce = url.searchParams.get("nonce");
-  return { url, state: url.searchParams.get("state") ?? "", nonce: lastNonce };
+  const state = url.searchParams.get("state") ?? "";
+  expect(res.headers.get("Set-Cookie")).toBe(
+    `__Host-oauth=${state}; Max-Age=600; Path=/; HttpOnly; Secure; SameSite=Lax`,
+  );
+  return { url, state, nonce: lastNonce };
 }
 
 // Mocks Google's token endpoint with an ID token built from `claims` (on top of valid defaults).
@@ -95,10 +110,23 @@ function mockTokenEndpoint(claims: Record<string, unknown> = {}, status = 200) {
   return { spy, requests };
 }
 
-async function callback(query: string, token?: string) {
-  const res = await fetchApp(`/auth/google/callback?${query}`, token);
-  return { res, location: res.headers.get("Location"), cookie: res.headers.get("Set-Cookie") };
+// Sends the browser's __Host-oauth cookie (by default the one for the query's state).
+async function callback(query: string, cookies: Cookies = {}) {
+  const oauthCookie =
+    cookies.oauth === undefined ? new URLSearchParams(query).get("state") : cookies.oauth;
+  const res = await fetchApp(`/auth/google/callback?${query}`, { ...cookies, oauth: oauthCookie });
+  const setCookies = res.headers.getSetCookie();
+  // Every callback response clears the flow cookie.
+  expect(setCookies).toContain("__Host-oauth=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax");
+  const cookie = setCookies.find((c) => c.startsWith("__Host-session=")) ?? null;
+  return { res, location: res.headers.get("Location"), cookie };
 }
+
+// A callback request as the store sees it.
+const callbackRequest = (state: string, cookieState: string | null = state) =>
+  new Request(`${APP}/auth/google/callback?state=${encodeURIComponent(state)}`, {
+    headers: cookieState ? { Cookie: `__Host-oauth=${cookieState}` } : {},
+  });
 
 const accountsFor = (sub: string) =>
   db.select().from(authAccounts).where(eq(authAccounts.providerUserId, sub));
@@ -119,8 +147,29 @@ describe("safeRedirectPath", () => {
       "/\\evil.com",
       "/\t/evil.com",
       "javascript:alert(1)",
+      // Dot segments and encoded dots that collapse to "//evil.com" while parsing.
+      "/.//evil.com",
+      "/..//evil.com",
+      "/a/..//evil.com",
+      "/%2e//evil.com",
+      "/%2E%2E//evil.com",
+      "/./\\evil.com",
+      "/a/../\\evil.com",
     ]) {
       expect(safeRedirectPath(bad)).toBe("/");
+    }
+  });
+
+  it("is idempotent and never returns a protocol-relative path", () => {
+    const inputs = ["/settings", "/a/./b", "/a/%2e%2e/b?x=//y", "/.//evil.com", "/%2e/\\x"];
+    for (const prefix of ["/", "/.", "/..", "/a/..", "/%2e", "/%2E%2E", "/./", "/\t"]) {
+      for (const rest of ["/evil.com", "\\evil.com", "//evil.com", "x"]) inputs.push(prefix + rest);
+    }
+    for (const input of inputs) {
+      const out = safeRedirectPath(input);
+      expect(out.startsWith("/")).toBe(true);
+      expect(out.startsWith("//") || out.startsWith("/\\")).toBe(false);
+      expect(safeRedirectPath(out)).toBe(out);
     }
   });
 });
@@ -139,28 +188,62 @@ describe("requireUser", () => {
   });
 });
 
+const take = (req: Request) => takeOAuthState(env.KV, "google", req, null);
+
 describe("OAuth state store", () => {
   it("stores the flow for 10 minutes and returns it only once", async () => {
     const put = vi.spyOn(env.KV, "put");
-    const flow = { provider: "google" as const, codeVerifier: "v", nonce: "n", redirectTo: "/" };
-    const state = await saveOAuthState(env.KV, flow);
+    const flow: OAuthState = {
+      provider: "google",
+      codeVerifier: "v",
+      nonce: "n",
+      redirectTo: "/",
+      linkUserId: null,
+    };
+    const { state, setCookie } = await saveOAuthState(env.KV, flow);
     expect(put).toHaveBeenCalledWith(expect.stringContaining(state), JSON.stringify(flow), {
       expirationTtl: OAUTH_STATE_TTL_SECONDS,
     });
     expect(OAUTH_STATE_TTL_SECONDS).toBe(600);
-    expect(await takeOAuthState(env.KV, "google", state)).toEqual(flow);
-    expect(await takeOAuthState(env.KV, "google", state)).toBeNull();
+    expect(setCookie).toBe(
+      `__Host-oauth=${state}; Max-Age=600; Path=/; HttpOnly; Secure; SameSite=Lax`,
+    );
+    expect(await takeOAuthState(env.KV, "google", callbackRequest(state), null)).toEqual(flow);
+    expect(await takeOAuthState(env.KV, "google", callbackRequest(state), null)).toBeNull();
   });
 
-  it("rejects an unknown state, a missing one, and another provider's", async () => {
-    expect(await takeOAuthState(env.KV, "google", "nope")).toBeNull();
-    expect(await takeOAuthState(env.KV, "google", null)).toBeNull();
-    const state = await saveOAuthState(env.KV, {
+  it("rejects an unknown, missing or over-long state, and another provider's", async () => {
+    expect(await take(callbackRequest("nope"))).toBeNull();
+    expect(await take(new Request(`${APP}/auth/google/callback`))).toBeNull();
+    const get = vi.spyOn(env.KV, "get");
+    expect(await take(callbackRequest("a".repeat(129)))).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    const { state } = await saveOAuthState(env.KV, {
       provider: "x",
       codeVerifier: "v",
       redirectTo: "/",
+      linkUserId: null,
     });
-    expect(await takeOAuthState(env.KV, "google", state)).toBeNull();
+    expect(await take(callbackRequest(state))).toBeNull();
+  });
+
+  it("binds the flow to the browser's cookie and to the user signed in at the start", async () => {
+    const flow: OAuthState = {
+      provider: "google",
+      codeVerifier: "v",
+      redirectTo: "/",
+      linkUserId: "user-a",
+    };
+    const { state } = await saveOAuthState(env.KV, flow);
+    expect(
+      await takeOAuthState(env.KV, "google", callbackRequest(state, null), "user-a"),
+    ).toBeNull();
+    expect(
+      await takeOAuthState(env.KV, "google", callbackRequest(state, "other"), "user-a"),
+    ).toBeNull();
+    // A cookie mismatch leaves the flow alone; a user mismatch consumes it.
+    expect(await takeOAuthState(env.KV, "google", callbackRequest(state), "user-b")).toBeNull();
+    expect(await takeOAuthState(env.KV, "google", callbackRequest(state), "user-a")).toBeNull();
   });
 });
 
@@ -175,8 +258,13 @@ describe("/auth/google", () => {
     expect(params.get("scope")).toBe("openid email profile");
     expect(params.get("code_challenge_method")).toBe("S256");
 
-    const flow = await takeOAuthState(env.KV, "google", state);
-    expect(flow).toMatchObject({ provider: "google", nonce, redirectTo: "/settings" });
+    const flow = await takeOAuthState(env.KV, "google", callbackRequest(state), null);
+    expect(flow).toMatchObject({
+      provider: "google",
+      nonce,
+      redirectTo: "/settings",
+      linkUserId: null,
+    });
     expect(params.get("code_challenge")).toBe(
       await oauth.calculatePKCECodeChallenge(flow?.codeVerifier ?? ""),
     );
@@ -184,7 +272,9 @@ describe("/auth/google", () => {
 
   it("drops an unsafe redirectTo", async () => {
     const { state } = await startFlow("//evil.com");
-    expect(await takeOAuthState(env.KV, "google", state)).toMatchObject({ redirectTo: "/" });
+    expect(await takeOAuthState(env.KV, "google", callbackRequest(state), null)).toMatchObject({
+      redirectTo: "/",
+    });
   });
 
   it("is a 404 off app.<root>", async () => {
@@ -214,7 +304,7 @@ describe("/auth/google/callback", () => {
       avatarUrl: "https://lh3.googleusercontent.com/a/shara",
     });
 
-    const home = await fetchApp("/", tokenFrom(cookie));
+    const home = await fetchApp("/", { token: tokenFrom(cookie) });
     expect(await home.text()).toContain("Signed in as Shara.");
   });
 
@@ -234,10 +324,59 @@ describe("/auth/google/callback", () => {
     const token = tokenFrom(await startSession(db, me.id));
     const { state } = await startFlow(undefined, token);
     mockTokenEndpoint({ sub: "link-sub", email: "link@example.com" });
-    const { location } = await callback(`code=a&state=${state}`, token);
+    const { location, cookie } = await callback(`code=a&state=${state}`, { token });
     expect(location).toBe("/");
     const [account] = await accountsFor("link-sub");
     expect(account.userId).toBe(me.id);
+    // The old session is replaced, not kept alongside the new one.
+    expect((await fetchApp("/", { token })).status).toBe(302);
+    expect((await fetchApp("/", { token: tokenFrom(cookie) })).status).toBe(200);
+  });
+
+  it("rejects a callback from a browser that did not start the flow", async () => {
+    const { state } = await startFlow();
+    mockTokenEndpoint({ sub: "csrf-sub" });
+    for (const oauthCookie of [null, "someone-elses-state"]) {
+      const { location, cookie } = await callback(`code=a&state=${state}`, { oauth: oauthCookie });
+      expect(location).toBe("/login?error=bad_state");
+      expect(cookie).toBeNull();
+    }
+    expect(await accountsFor("csrf-sub")).toEqual([]);
+  });
+
+  it("rejects a callback when the signed-in user changed since the start", async () => {
+    // An attacker's flow, started signed out, opened by a signed-in victim, and vice versa.
+    const [victim] = await db.insert(users).values({ name: "Victim" }).returning();
+    const token = tokenFrom(await startSession(db, victim.id));
+    mockTokenEndpoint({ sub: "switch-sub" });
+    const signedOut = await startFlow();
+    expect((await callback(`code=a&state=${signedOut.state}`, { token })).location).toBe(
+      "/login?error=bad_state",
+    );
+    const signedIn = await startFlow(undefined, token);
+    expect((await callback(`code=a&state=${signedIn.state}`)).location).toBe(
+      "/login?error=bad_state",
+    );
+    expect(await accountsFor("switch-sub")).toEqual([]);
+  });
+
+  it("rejects an over-long state", async () => {
+    const state = "a".repeat(200);
+    expect((await callback(`code=a&state=${state}`)).location).toBe("/login?error=bad_state");
+  });
+
+  it("logs only the error's kind, never ID-token claims", async () => {
+    const { state } = await startFlow();
+    mockTokenEndpoint({ sub: "log-sub", nonce: "wrong", email: "secret@example.com" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await callback(`code=a&state=${state}`);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret@example.com");
+    const [[, logged]] = log.mock.calls as unknown[][];
+    expect(typeof logged === "object" && logged ? Object.keys(logged) : []).toEqual([
+      "name",
+      "code",
+      "message",
+    ]);
   });
 
   it("does not store an unverified email", async () => {
@@ -303,6 +442,16 @@ describe("signInWithProvider", () => {
     );
   });
 
+  it("survives two sign-ins of the same new identity at once", async () => {
+    const profile = { provider: "google" as const, providerUserId: "race-sub" };
+    const [a, b] = await Promise.all([
+      signInWithProvider(db, profile),
+      signInWithProvider(db, profile),
+    ]);
+    expect(a).toBe(b);
+    expect(await accountsFor("race-sub")).toHaveLength(1);
+  });
+
   it("never links by email and leaves a taken email off the new user", async () => {
     await db.insert(users).values({ email: "dup@example.com" });
     const id = await signInWithProvider(db, {
@@ -333,6 +482,14 @@ describe("/login", () => {
     expect(await res.text()).toContain("Sign-in was cancelled.");
   });
 
+  it("does not read Object.prototype for unknown error codes", async () => {
+    for (const code of ["constructor", "__proto__", "toString"]) {
+      const res = await fetchApp(`/login?error=${code}`);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("Sign-in failed. Please try again.");
+    }
+  });
+
   it("enables Google when configured and keeps redirectTo for the start route", async () => {
     const html = await (await fetchApp("/login?redirectTo=%2Fsettings")).text();
     expect(html).toContain('action="/auth/google"');
@@ -352,7 +509,7 @@ describe("/login", () => {
   it("sends a signed-in user to redirectTo", async () => {
     const [me] = await db.insert(users).values({}).returning();
     const token = tokenFrom(await startSession(db, me.id));
-    const res = await fetchApp("/login?redirectTo=%2Fsettings", token);
+    const res = await fetchApp("/login?redirectTo=%2Fsettings", { token });
     expect(res.headers.get("Location")).toBe("/settings");
   });
 });
