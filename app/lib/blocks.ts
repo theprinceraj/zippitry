@@ -85,7 +85,7 @@ export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(bl
       return [{ ...block, children }];
     }
     const url = (block.type === "image" ? imageUrl : videoUrl).safeParse(block.props.url);
-    const props = { gated: false, url: url.success ? url.data : "" };
+    const props = { gated: block.props.gated === true, url: url.success ? url.data : "" };
     return [{ ...block, props: block.type === "image" ? { ...props, alt: "" } : props, children }];
   });
 }

@@ -51,12 +51,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 ## Lock badge
 - Definition: the "Locked" marker on a resource card on a creator's profile, shown when the resource has at least one gate.
 - Boundary: says the resource has gates, not whether this visitor has unlocked it; the profile is the same for every visitor.
+- Avoid: "paywall", "premium".
+- Resolved ambiguity: a resource without gates gets no badge (decided 2026-12-15, #21).
 
 ## Owner preview
 - Definition: `app.<root>/resources/:id/preview`, a creator's own resource shown as its public page shows it, in any status (drafts included), marked "Preview — not public".
 - Boundary: shows what a visitor sees before unlocking, so gated blocks are Locked there too; it is never public, cached or indexed.
-- Avoid: "paywall", "premium".
-- Resolved ambiguity: a resource without gates gets no badge (decided 2026-12-15, #21).
 
 ## Unlock
 - Definition: the moment all gates on a resource are completed; recorded in the signed `zp_u` cookie on the creator's subdomain.

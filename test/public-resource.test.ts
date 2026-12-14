@@ -77,6 +77,8 @@ describe("<handle>.<root>/r/:slug", () => {
     expect(html).toContain('href="/"');
     // Not in the markup and not in the serialized loader data either.
     expect(html).not.toContain(SECRET);
+    // Nor in the single-fetch data endpoint.
+    expect(await (await visit(handle, "/r/my-guide.data")).text()).not.toContain(SECRET);
   });
 
   it("404s on a draft, an unknown slug and another tenant's slug", async () => {
@@ -84,7 +86,11 @@ describe("<handle>.<root>/r/:slug", () => {
     const other = await creator();
     await resource(mine.scope, "Draft Guide", { publish: false });
     await resource(other.scope, "Their Guide");
-    for (const path of ["/r/draft-guide", "/r/nothing", "/r/their-guide"]) {
+    const held = await resource(mine.scope, "Held Guide");
+    await env.DB.prepare("UPDATE resources SET status = 'suspended' WHERE id = ?")
+      .bind(held.id)
+      .run();
+    for (const path of ["/r/draft-guide", "/r/held-guide", "/r/nothing", "/r/their-guide"]) {
       const res = await visit(mine.handle, path);
       expect(res.status).toBe(404);
       expect(res.headers.get("Cache-Control")).toBeNull();

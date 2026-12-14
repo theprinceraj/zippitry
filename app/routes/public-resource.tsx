@@ -29,7 +29,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     title: resource.title,
     summary: resource.summary,
     coverKey: resource.coverKey,
-    blocks: visibleBlocks(normalizeLegacyBlocks(resource.blocks), false),
+    blocks: normalizeLegacyBlocks(visibleBlocks(resource.blocks, false)),
   };
   // Absolute URLs for link previews, from the request origin (the root domain is config).
   const origin = new URL(request.url).origin;
