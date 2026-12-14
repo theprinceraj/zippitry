@@ -106,7 +106,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "viewer", "read-only editor".
 
 ## Gated block
-- Definition: a custom block whose `gated` prop is true (the lock control in the editor); once gates go live (M9), visitors see it only when their unlock cookie covers the resource. The block renderer already leaves it (and its children) out, showing a gated placeholder that reads "Locked", unless told the visitor unlocked; nothing tells it so before M9.
+- Definition: a custom block whose `gated` prop is true (the lock control in the editor); visitors see it only when their unlock cookie covers the resource. The block renderer leaves it (and its children) out, showing a gated placeholder that reads "Locked", unless the server tells it the visitor unlocked; `/r/:slug` does so only from a valid `zp_u` cookie.
 - Boundary: a per-block flag; which gates unlock the resource is set by its gates, not by the block.
 - Avoid: "locked block", "private block".
 - Resolved ambiguity: a block that is not gated is public on `/r/:slug` even when the resource has gates.

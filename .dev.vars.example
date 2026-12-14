@@ -3,7 +3,7 @@
 
 # AES-GCM master key that encrypts creators' R2 secrets (storage_conns.secret_ct)
 STORAGE_KEK=
-# HMAC key that signs the zp_u unlock cookie
+# HMAC key that signs the zp_u unlock cookie (32+ bytes; without it nothing unlocks)
 COOKIE_HMAC_KEY=
 
 # OAuth client secrets

@@ -53,6 +53,8 @@ export default defineConfig({
                 GOOGLE_CLIENT_SECRET: "test-client-secret",
                 X_CLIENT_ID: "test-x-client",
                 X_CLIENT_SECRET: "test-x-secret",
+                // Signs zp_u in tests (32+ bytes, a test-only value).
+                COOKIE_HMAC_KEY: "test-unlock-cookie-hmac-key-0123456789",
               },
             },
           })),

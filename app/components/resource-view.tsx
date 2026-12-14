@@ -11,11 +11,13 @@ export type ResourceViewData = {
   summary: string | null;
   coverKey: string | null;
   blocks: unknown;
+  // True only when the server let gated blocks into `blocks` (the zp_u cookie covers it).
+  unlocked: boolean;
 };
 
 // `<handle>.<root>/r/:slug` (SPEC §8), and the owner's preview of it on the dashboard.
 export function ResourceView({ view, preview }: { view: ResourceViewData; preview?: boolean }) {
-  const { creator, profileHref, title, summary, coverKey, blocks } = view;
+  const { creator, profileHref, title, summary, coverKey, blocks, unlocked } = view;
   return (
     <main className="mx-auto max-w-2xl px-4 py-8 sm:px-8">
       {preview && (
@@ -60,7 +62,7 @@ export function ResourceView({ view, preview }: { view: ResourceViewData; previe
           />
         )}
         <div className="mt-6">
-          <BlockRenderer blocks={blocks} showGated={false} />
+          <BlockRenderer blocks={blocks} showGated={unlocked} />
         </div>
       </article>
     </main>
