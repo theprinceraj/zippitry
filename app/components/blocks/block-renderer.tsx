@@ -1,0 +1,399 @@
+// Visitors' read-only view of a resource's blocks (SPEC §3, §8): BlockNote's document JSON as
+// plain React, rendered on the server, with no BlockNote code. Every block, prop and piece of
+// inline content is parsed here, and whatever does not parse (unknown types included) is skipped.
+import { type CSSProperties, Fragment, type ReactNode } from "react";
+import { z } from "zod";
+
+import {
+  CUSTOM_BLOCK_PROP_SCHEMAS,
+  type CustomBlockType,
+  imageUrl,
+  isCustomBlockType,
+  stepsOf,
+  videoUrl,
+} from "~/lib/blocks";
+
+import { CopyButton } from "./copy-button";
+
+// BlockNote's colour names, as [text, background] in the light and then the dark theme.
+const COLORS: Record<string, [string, string, string, string]> = {
+  gray: ["#676767", "#e8e8e8", "#a3a3a3", "#383838"],
+  brown: ["#7b5540", "#f1e5df", "#c79d86", "#473328"],
+  red: ["#994a37", "#ffdfd6", "#e69783", "#5a2619"],
+  orange: ["#8f5509", "#fbe3cd", "#daa168", "#532d00"],
+  yellow: ["#796300", "#f0e8cb", "#c2ad61", "#453700"],
+  green: ["#48722d", "#ddeed4", "#92bc7c", "#254112"],
+  blue: ["#006d9a", "#cfedff", "#6ab8e4", "#003d5b"],
+  purple: ["#6f549a", "#ece2ff", "#b7a0e4", "#3f2d5b"],
+  pink: ["#904873", "#fddeee", "#dc94bc", "#542541"],
+};
+const palette = (name: unknown) =>
+  typeof name === "string" && Object.hasOwn(COLORS, name) ? COLORS[name] : undefined;
+function colorStyle(text: unknown, background: unknown): CSSProperties | undefined {
+  const [t, b] = [palette(text), palette(background)];
+  if (!t && !b) return undefined;
+  return {
+    ...(t && { color: `light-dark(${t[0]}, ${t[2]})` }),
+    ...(b && { backgroundColor: `light-dark(${b[1]}, ${b[3]})` }),
+  };
+}
+
+const LINK_PROTOCOLS = ["https:", "http:", "mailto:"];
+// A link's href, normalised, or undefined when it is not an absolute https, http or mailto URL.
+export function safeHref(href: string): string | undefined {
+  const url = URL.parse(href);
+  return url && LINK_PROTOCOLS.includes(url.protocol) ? url.href : undefined;
+}
+
+const YOUTUBE_ID = /^[\w-]{11}$/;
+const VIMEO_ID = /^\d{1,12}$/;
+// A stored video URL as a link rebuilt from its video id alone, or null when no id parses.
+export function videoLink(stored: string): { href: string; site: string } | null {
+  const url = videoUrl.safeParse(stored).success ? URL.parse(stored) : null;
+  if (!url) return null;
+  const host = url.hostname;
+  const [first = "", second = ""] = url.pathname.split("/").filter(Boolean);
+  const on = (domain: string) => host === domain || host.endsWith(`.${domain}`);
+  let id: string | null = null;
+  if (on("youtu.be")) id = first;
+  else if (on("youtube.com")) {
+    id = first === "watch" ? url.searchParams.get("v") : null;
+    if (["embed", "shorts", "live", "v"].includes(first)) id = second;
+  }
+  if (id !== null && YOUTUBE_ID.test(id)) {
+    return { href: `https://www.youtube.com/watch?v=${id}`, site: "YouTube" };
+  }
+  if (on("vimeo.com")) {
+    id = first === "video" ? second : first;
+    if (VIMEO_ID.test(id)) return { href: `https://vimeo.com/${id}`, site: "Vimeo" };
+  }
+  return null;
+}
+
+const styles = z
+  .object({
+    bold: z.boolean(),
+    italic: z.boolean(),
+    underline: z.boolean(),
+    strike: z.boolean(),
+    code: z.boolean(),
+    textColor: z.string(),
+    backgroundColor: z.string(),
+  })
+  .partial()
+  .catch({});
+const styledText = z.object({ type: z.literal("text"), text: z.string(), styles: styles });
+const link = z.object({ type: z.literal("link"), href: z.string(), content: z.array(z.unknown()) });
+const inlineItems = z.array(z.unknown()).catch([]);
+
+function renderText({ text, styles: s }: z.infer<typeof styledText>, key: number) {
+  let node: ReactNode = text;
+  if (s.code) node = <code className="rounded-sm bg-subtle px-1 font-mono text-sm">{node}</code>;
+  if (s.bold) node = <strong>{node}</strong>;
+  if (s.italic) node = <em>{node}</em>;
+  if (s.underline) node = <u>{node}</u>;
+  if (s.strike) node = <s>{node}</s>;
+  const style = colorStyle(s.textColor, s.backgroundColor);
+  return style ? (
+    <span key={key} style={style}>
+      {node}
+    </span>
+  ) : (
+    <span key={key}>{node}</span>
+  );
+}
+
+const texts = (items: unknown[]) =>
+  items.flatMap((item) => {
+    const text = styledText.safeParse(item);
+    return text.success ? [text.data] : [];
+  });
+
+// Rich text: styled text and links. A link whose href is not allowed renders as its text.
+function Inline({ content }: { content: unknown }) {
+  return inlineItems.parse(content).map((item, i) => {
+    const text = styledText.safeParse(item);
+    if (text.success) return renderText(text.data, i);
+    const a = link.safeParse(item);
+    if (!a.success) return null;
+    const inner = texts(a.data.content).map(renderText);
+    const href = safeHref(a.data.href);
+    if (!href) return <span key={i}>{inner}</span>;
+    return (
+      <a
+        key={i}
+        href={href}
+        rel="nofollow noopener noreferrer"
+        target="_blank"
+        className="underline underline-offset-2"
+      >
+        {inner}
+      </a>
+    );
+  });
+}
+const plainText = (content: unknown) =>
+  texts(inlineItems.parse(content))
+    .map((t) => t.text)
+    .join("");
+
+const blockShape = z.object({
+  type: z.string(),
+  props: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).catch({}),
+  content: z.unknown().optional(),
+  children: z.array(z.unknown()).catch([]),
+});
+type Node = z.infer<typeof blockShape>;
+const defaultProps = z.object({
+  textColor: z.string().catch("default"),
+  backgroundColor: z.string().catch("default"),
+  textAlignment: z.enum(["left", "center", "right", "justify"]).catch("left"),
+  level: z.number().int().min(1).max(6).catch(1),
+  start: z.number().int().min(0).max(1_000_000).optional().catch(undefined),
+  checked: z.boolean().catch(false),
+});
+const tableContent = z.object({
+  type: z.literal("tableContent"),
+  headerRows: z.number().int().min(0).optional().catch(undefined),
+  rows: z.array(z.object({ cells: z.array(z.unknown()) })),
+});
+const cellContent = z
+  .union([
+    z.array(z.unknown()),
+    z.object({ content: z.array(z.unknown()) }).transform((c) => c.content),
+  ])
+  .catch([]);
+
+// Page titles are h1, so a level-1 heading is an h2.
+const HEADINGS = ["h2", "h3", "h4", "h5", "h6", "h6"] as const;
+const LISTS = { bulletListItem: "ul", numberedListItem: "ol", checkListItem: "ul" } as const;
+type ListType = keyof typeof LISTS;
+const isList = (type: string): type is ListType => Object.hasOwn(LISTS, type);
+const TONES = {
+  info: "border-border bg-subtle",
+  tip: "border-success bg-success-soft",
+  warning: "border-danger bg-danger-soft",
+};
+// blocksSchema caps nesting at BLOCKS_MAX_DEPTH (32); deeper stored data is cut here.
+const MAX_DEPTH = 32;
+
+// Where a gated block was, until a visitor unlocks it (M9). It shows none of the block.
+export function GatedPlaceholder() {
+  return (
+    <p data-locked className="rounded-md border border-border px-3 py-2 text-sm text-muted">
+      Locked
+    </p>
+  );
+}
+
+// A custom block whose props already passed its schema and gate.
+function customBlock(type: CustomBlockType, p: Record<string, unknown>, content: unknown) {
+  const text = typeof p.text === "string" ? p.text : "";
+  const url = typeof p.url === "string" ? p.url : "";
+  switch (type) {
+    case "prompt":
+      return (
+        <figure className="grid gap-2 rounded-md border border-border bg-surface p-3">
+          <div className="flex justify-end">
+            <CopyButton text={text} />
+          </div>
+          <pre className="font-mono text-sm whitespace-pre-wrap">{text}</pre>
+        </figure>
+      );
+    case "steps": {
+      const steps = stepsOf(text);
+      if (steps.length === 0) return null;
+      return (
+        <ol className="list-decimal pl-6">
+          {steps.map((step, i) => (
+            <li key={i}>{step}</li>
+          ))}
+        </ol>
+      );
+    }
+    case "callout": {
+      const tone = TONES[p.tone === "tip" || p.tone === "warning" ? p.tone : "info"];
+      return (
+        <aside role="note" className={`rounded-md border px-4 py-3 ${tone}`}>
+          <Inline content={content} />
+        </aside>
+      );
+    }
+    case "image": {
+      if (!imageUrl.safeParse(url).success || !url) return null;
+      const alt = typeof p.alt === "string" ? p.alt : "";
+      return (
+        <img
+          src={new URL(url).href}
+          alt={alt}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="max-w-full rounded-md"
+        />
+      );
+    }
+    case "video": {
+      const video = videoLink(url);
+      if (!video) return null;
+      return (
+        <a
+          href={video.href}
+          rel="nofollow noopener noreferrer"
+          target="_blank"
+          className="block rounded-md border border-border bg-surface px-4 py-3 font-medium underline-offset-2 hover:underline"
+        >
+          Watch on {video.site}
+        </a>
+      );
+    }
+    default: // fileList: files arrive with uploads (M12).
+      return <p className="text-sm text-muted">Files coming soon</p>;
+  }
+}
+
+function defaultBlock(block: Node, children: ReactNode): ReactNode {
+  const p = defaultProps.parse(block.props);
+  const style = colorStyle(p.textColor, p.backgroundColor);
+  const align = p.textAlignment === "left" ? undefined : { textAlign: p.textAlignment };
+  const look = style || align ? { ...style, ...align } : undefined;
+  switch (block.type) {
+    case "paragraph":
+      return (
+        <p style={look}>
+          <Inline content={block.content} />
+        </p>
+      );
+    case "heading": {
+      const Tag = HEADINGS[p.level - 1];
+      return (
+        <Tag style={look} className="font-display text-2xl">
+          <Inline content={block.content} />
+        </Tag>
+      );
+    }
+    case "quote":
+      return (
+        <blockquote style={look} className="border-l-2 border-border-strong pl-4 text-muted">
+          <Inline content={block.content} />
+        </blockquote>
+      );
+    case "codeBlock":
+      return (
+        <pre className="overflow-x-auto rounded-md bg-subtle p-3 font-mono text-sm">
+          <code>{plainText(block.content)}</code>
+        </pre>
+      );
+    case "divider":
+      return <hr className="border-border" />;
+    case "toggleListItem":
+      return (
+        <details style={look}>
+          <summary>
+            <Inline content={block.content} />
+          </summary>
+          {children}
+        </details>
+      );
+    case "table": {
+      const table = tableContent.safeParse(block.content);
+      if (!table.success) return null;
+      return (
+        <table className="border-collapse text-sm">
+          <tbody>
+            {table.data.rows.map((row, r) => (
+              <tr key={r}>
+                {row.cells.map((cell, c) => {
+                  const Cell = r < (table.data.headerRows ?? 0) ? "th" : "td";
+                  return (
+                    <Cell key={c} className="border border-border px-2 py-1 text-left">
+                      <Inline content={cellContent.parse(cell)} />
+                    </Cell>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    }
+    default:
+      if (!isList(block.type)) return null;
+      return (
+        <li style={look}>
+          {block.type === "checkListItem" && (
+            <input type="checkbox" checked={p.checked} disabled readOnly className="mr-2" />
+          )}
+          <Inline content={block.content} />
+          {children}
+        </li>
+      );
+  }
+}
+
+// Consecutive list items of one type share a list; any other block stands alone.
+type Entry = { list?: ListType; start?: number; nodes: ReactNode[] };
+const keyed = (nodes: ReactNode[]) => nodes.map((node, i) => <Fragment key={i}>{node}</Fragment>);
+
+function renderBlocks(blocks: unknown[], showGated: boolean, depth: number): ReactNode[] {
+  if (depth > MAX_DEPTH) return [];
+  const entries: Entry[] = [];
+  for (const raw of blocks) {
+    const parsed = blockShape.safeParse(raw);
+    if (!parsed.success) continue;
+    const block = parsed.data;
+    let props: Record<string, unknown> | undefined;
+    if (isCustomBlockType(block.type)) {
+      const custom = CUSTOM_BLOCK_PROP_SCHEMAS[block.type].safeParse(block.props);
+      if (!custom.success) continue;
+      props = custom.data;
+    }
+    // Any block marked gated, built-in ones included; its children are part of what it hides.
+    if (block.props.gated === true && !showGated) {
+      entries.push({ nodes: [<GatedPlaceholder key="locked" />] });
+      continue;
+    }
+    const nested = renderBlocks(block.children, showGated, depth + 1);
+    const children = nested.length > 0 ? <div className="pl-6">{keyed(nested)}</div> : null;
+    const holds = isList(block.type) || block.type === "toggleListItem";
+    const node =
+      props && isCustomBlockType(block.type)
+        ? customBlock(block.type, props, block.content)
+        : defaultBlock(block, holds ? children : null);
+    if (!node) continue;
+    const last = entries.at(-1);
+    if (isList(block.type) && last?.list === block.type) last.nodes.push(node);
+    else if (isList(block.type)) {
+      entries.push({
+        list: block.type,
+        start: defaultProps.parse(block.props).start,
+        nodes: [node],
+      });
+    } else entries.push({ nodes: holds ? [node] : [node, children] });
+  }
+  return entries.map((entry, i) => {
+    if (!entry.list) return <Fragment key={i}>{keyed(entry.nodes)}</Fragment>;
+    const Tag = LISTS[entry.list];
+    const marker = { bulletListItem: "list-disc pl-6", numberedListItem: "list-decimal pl-6" };
+    return (
+      <Tag
+        key={i}
+        start={entry.list === "numberedListItem" ? entry.start : undefined}
+        className={entry.list === "checkListItem" ? "list-none" : marker[entry.list]}
+      >
+        {keyed(entry.nodes)}
+      </Tag>
+    );
+  });
+}
+
+// Gated blocks show only as <GatedPlaceholder /> unless `showGated` (set once the visitor unlocked).
+export function BlockRenderer({
+  blocks,
+  showGated = false,
+}: {
+  blocks: unknown;
+  showGated?: boolean;
+}) {
+  const list = z.array(z.unknown()).catch([]).parse(blocks);
+  return <div className="grid gap-3 text-ink">{renderBlocks(list, showGated, 1)}</div>;
+}
