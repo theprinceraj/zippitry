@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { data, Form, Link, redirect } from "react-router";
 import { z } from "zod";
 
+import { ResourceEditor } from "~/components/editor/resource-editor";
 import { draftOf, editGates } from "~/components/gates/edit";
 import { GatesPanel } from "~/components/gates/gates-panel";
 import { Button } from "~/components/ui/button";
@@ -13,11 +14,17 @@ import { siteContext } from "~/lib/site";
 import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
 import { readOnlyMessage } from "~/lib/workspace";
 import { getDb } from "~/server/db/client";
-import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
+import {
+  BLOCKS_MAX_BYTES,
+  blocksSchema,
+  RESOURCE_TITLE_MAX,
+  type ResourceStatus,
+} from "~/server/db/schema";
 import { deleteImage, imageFormTooLarge, storeImage } from "~/server/images";
 import {
   deleteResource,
   getResource,
+  setResourceBlocks,
   setResourceStatus,
   SlugTakenError,
   updateResource,
@@ -93,6 +100,7 @@ export async function loader(args: Route.LoaderArgs) {
     status: resource.status,
     coverKey: resource.coverKey,
     gates: resource.gates.map(draftOf),
+    blocks: resource.blocks,
     readOnly: readOnlyMessage(tenant.status, "its resources"),
   };
 }
@@ -173,6 +181,26 @@ export async function action(args: Route.ActionArgs) {
       return fail(400, { cover: "Choose an image to upload." }, valuesOf(resource));
     }
     return setCover(scope, resource, upload);
+  }
+  // The editor's autosave posts the whole document as JSON.
+  if (intent === "save-blocks") {
+    const raw = field("blocks");
+    if (new TextEncoder().encode(raw).length > BLOCKS_MAX_BYTES) {
+      return fail(413, { blocks: "The content is larger than 256 KB." }, valuesOf(resource));
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      json = null;
+    }
+    const parsed = blocksSchema.safeParse(json);
+    if (!parsed.success) {
+      return fail(400, { blocks: "The content is not valid editor content." }, valuesOf(resource));
+    }
+    const row = await setResourceBlocks(scope, db, resource.id, parsed.data);
+    if (!row) throw notFound();
+    return saved(row);
   }
   // Only the metadata form saves: a missing or misspelled intent changes nothing.
   if (intent !== "save") return fail(400, { form: "Unknown action." }, valuesOf(resource));
@@ -348,6 +376,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             </label>
             <Button type="submit">Save</Button>
           </Form>
+          <ResourceEditor initialBlocks={loaderData.blocks} readOnly={readOnly !== null} />
           <GatesPanel
             drafts={gateEdit?.drafts ?? loaderData.gates}
             errors={gateEdit?.errors ?? {}}

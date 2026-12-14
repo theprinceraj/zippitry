@@ -211,7 +211,9 @@ describe("resources table rules", () => {
     }
     expect(resourceInsertSchema.safeParse({ ...base, gates: emails(10) }).success).toBe(true);
     expect(resourceInsertSchema.safeParse({ ...base, gates: emails(11) }).success).toBe(false);
-    expect(resourceUpdateSchema.safeParse({ blocks: [{ type: "paragraph" }] }).success).toBe(true);
+    const paragraph = { id: "b1", type: "paragraph", props: {}, content: [], children: [] };
+    expect(resourceUpdateSchema.safeParse({ blocks: [paragraph] }).success).toBe(true);
+    expect(resourceUpdateSchema.safeParse({ blocks: [{ type: "paragraph" }] }).success).toBe(false);
     expect(resourceUpdateSchema.safeParse({ blocks: ["text"] }).success).toBe(false);
     expect(resourceUpdateSchema.safeParse({ status: "archived" }).success).toBe(false);
   });

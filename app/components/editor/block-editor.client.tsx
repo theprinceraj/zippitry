@@ -1,0 +1,53 @@
+// BlockNote itself. Imported only through React.lazy in resource-editor.tsx, so this module and
+// its dependencies form their own chunk (test/editor-chunk.node.test.ts checks the imports).
+import type { PartialBlock } from "@blocknote/core";
+import { BlockNoteView } from "@blocknote/ariakit";
+import { useCreateBlockNote } from "@blocknote/react";
+import "@blocknote/ariakit/style.css";
+import { useSyncExternalStore } from "react";
+
+import type { Blocks } from "~/server/db/schema";
+import "./editor.css";
+
+// The theme the page shows: <html data-theme> when set, otherwise the system's (app.css).
+const darkQuery = () => window.matchMedia("(prefers-color-scheme: dark)");
+function subscribeTheme(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  const query = darkQuery();
+  query.addEventListener("change", onChange);
+  return () => {
+    observer.disconnect();
+    query.removeEventListener("change", onChange);
+  };
+}
+const currentTheme = () =>
+  (document.documentElement.dataset.theme ?? (darkQuery().matches ? "dark" : "light")) === "dark"
+    ? "dark"
+    : "light";
+
+export default function BlockEditor({
+  initialBlocks,
+  editable,
+  onChange,
+}: {
+  initialBlocks: Blocks;
+  editable: boolean;
+  onChange: (blocks: Blocks) => void;
+}) {
+  // BlockNote rejects an empty initial document; undefined starts with one empty paragraph.
+  const editor = useCreateBlockNote({
+    // The server stored only documents that passed blocksSchema, which mirrors BlockNote's shape.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- validated on write
+    initialContent: initialBlocks.length ? (initialBlocks as PartialBlock[]) : undefined,
+  });
+  const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => "light" as const);
+  return (
+    <BlockNoteView
+      editor={editor}
+      editable={editable}
+      theme={theme}
+      onChange={() => onChange(editor.document)}
+    />
+  );
+}

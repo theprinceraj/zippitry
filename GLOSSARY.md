@@ -89,3 +89,9 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Boundary: happens once per user; a user with a workspace never sees it again, and one without a workspace cannot reach any other dashboard page.
 - Avoid: "sign-up", "registration" (signing in already created the user).
 - Resolved ambiguity: the handle is changed later in `/settings`, not by re-running onboarding.
+
+## Block
+- Definition: one unit of a resource's content in the BlockNote editor (paragraph, heading, list item, image, ...), stored in `resources.blocks` as BlockNote's document JSON.
+- Boundary: a resource's blocks are its whole body; title, summary and cover are metadata, not blocks.
+- Avoid: "section", "widget".
+- Resolved ambiguity: custom blocks (prompt, steps, callout, ...) are still blocks, with their own `type`.
