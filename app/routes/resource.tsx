@@ -160,6 +160,8 @@ export async function action(args: Route.ActionArgs) {
     }
     return setCover(scope, resource, upload);
   }
+  // Only the metadata form saves: a missing or misspelled intent changes nothing.
+  if (intent !== "save") return fail(400, { form: "Unknown action." }, valuesOf(resource));
 
   const values: Values = {
     title: cleanDisplayName(field("title")),

@@ -152,6 +152,15 @@ describe("/resources/:id edit", () => {
     expect(await rowOf(resource.id)).toMatchObject({ title: "My Guide", slug: "my-guide" });
   });
 
+  it("saves nothing for a missing or unknown intent", async () => {
+    const { cookie, resource } = await workspace();
+    for (const intent of ["", "sav", "SAVE"]) {
+      const res = await post(resource.id, cookie, edit({ intent, title: "Changed" }));
+      expect(res.status).toBe(400);
+    }
+    expect((await rowOf(resource.id)).title).not.toBe("Changed");
+  });
+
   it("refuses a slug another of the tenant's resources uses, inline", async () => {
     const { cookie, scope, resource } = await workspace();
     await createResource(scope, db, { title: "Taken" });
