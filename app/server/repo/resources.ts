@@ -22,6 +22,28 @@ export const listResources = (scope: TenantScope, db: Db) =>
     { orderBy: [asc(resources.sort), desc(resources.createdAt)] },
   );
 
+// The public profile grid (SPEC §8): published resources only, in the dashboard's order.
+// `locked` says whether the resource has gates; the gates themselves stay on the server.
+export async function listPublishedResources(scope: TenantScope, db: Db) {
+  const rows = await resourceRows.selectFields(
+    scope,
+    db,
+    {
+      id: resources.id,
+      slug: resources.slug,
+      title: resources.title,
+      summary: resources.summary,
+      coverKey: resources.coverKey,
+      gates: resources.gates,
+    },
+    {
+      where: eq(resources.status, "published"),
+      orderBy: [asc(resources.sort), desc(resources.createdAt)],
+    },
+  );
+  return rows.map(({ gates, ...row }) => ({ ...row, locked: gates.length > 0 }));
+}
+
 // Racing creates can pick the same free slug; the UNIQUE index rejects all but one, and the
 // others pick again.
 const ATTEMPTS = 5;

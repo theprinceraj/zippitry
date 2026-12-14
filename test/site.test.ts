@@ -113,10 +113,10 @@ describe("worker host routing", () => {
     expect(await res.text()).toContain("<title>Sign in · Zippitry</title>");
   });
 
-  it("renders a creator placeholder with the handle", async () => {
+  // The profile itself is covered in creator-profile.test.ts.
+  it("looks up the handle on a creator host: no workspace is a 404", async () => {
     const res = await exports.default.fetch("http://shara.localhost/");
-    expect(res.status).toBe(200);
-    expect(await res.text()).toMatch(/<h1[^>]*>shara<\/h1>/);
+    expect(res.status).toBe(404);
   });
 
   it("redirects www to the apex, keeping port, path and query", async () => {

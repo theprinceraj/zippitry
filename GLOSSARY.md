@@ -48,6 +48,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "verified", "checked" in UI copy for these gates.
 - Resolved ambiguity: YouTube subscribe is also an honor gate (decided 2026-12-12).
 
+## Lock badge
+- Definition: the "Locked" marker on a resource card on a creator's profile, shown when the resource has at least one gate.
+- Boundary: says the resource has gates, not whether this visitor has unlocked it; the profile is the same for every visitor.
+- Avoid: "paywall", "premium".
+- Resolved ambiguity: a resource without gates gets no badge (decided 2026-12-15, #21).
+
 ## Unlock
 - Definition: the moment all gates on a resource are completed; recorded in the signed `zp_u` cookie on the creator's subdomain.
 - Boundary: per resource, per browser; not an account entitlement.
