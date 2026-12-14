@@ -86,6 +86,9 @@ const basicAuth =
     headers.set("authorization", `Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`);
   };
 
+const X_ID = /^\d{1,20}$/;
+const X_USERNAME = /^\w{1,15}$/;
+
 const REFUSED_STATUSES = new Set([401, 403, 429]);
 
 // The HTTP status behind an oauth4webapi token-endpoint error, if it carries one.
@@ -163,14 +166,18 @@ export async function completeXSignIn(
   const data = isRecord(body) && isRecord(body.data) ? body.data : {};
   const id = text(data.id);
   const username = text(data.username);
-  if (status !== 200 || !id || !username) throw new XSignInError("provider_failed", meError);
+  // X ids are numeric strings and usernames 1-15 word characters; anything else is not X's.
+  if (status !== 200 || !id || !X_ID.test(id) || !username || !X_USERNAME.test(username)) {
+    throw new XSignInError("provider_failed", meError);
+  }
+  const avatarUrl = text(data.profile_image_url);
   return {
     profile: {
       provider: "x",
       providerUserId: id,
       username,
       name: text(data.name),
-      avatarUrl: text(data.profile_image_url),
+      avatarUrl: avatarUrl?.startsWith("https://") ? avatarUrl : null,
     },
     redirectTo: flow.redirectTo,
     linkUserId: flow.linkUserId,

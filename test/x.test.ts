@@ -65,7 +65,7 @@ function mockX({
     if (url === USERS_ME) {
       meRequests.push(headers);
       const data = {
-        id: "x-1",
+        id: "1011",
         username: "shara_dev",
         name: "Shara",
         profile_image_url: "https://pbs.twimg.com/profile_images/1/shara_normal.jpg",
@@ -137,7 +137,7 @@ describe("/auth/x", () => {
 describe("/auth/x/callback", () => {
   it("creates an email-less user with the X username, starts a session and returns to redirectTo", async () => {
     const { state } = await startFlow("/settings");
-    const { tokenRequests, meRequests } = mockX({ user: { id: "new-x" } });
+    const { tokenRequests, meRequests } = mockX({ user: { id: "1005" } });
     const { location, cookie } = await callback(`code=abc&state=${state}`);
     expect(location).toBe("/settings");
 
@@ -150,7 +150,7 @@ describe("/auth/x/callback", () => {
     expect(headers.get("Authorization")).toBe(`Basic ${btoa("test-x-client:test-x-secret")}`);
     expect(meRequests[0].get("Authorization")).toBe("Bearer x-at");
 
-    const [account] = await accountsFor("new-x");
+    const [account] = await accountsFor("1005");
     expect(account).toMatchObject({ provider: "x", username: "shara_dev" });
     const [user] = await db.select().from(users).where(eq(users.id, account.userId));
     expect(user).toMatchObject({
@@ -159,35 +159,38 @@ describe("/auth/x/callback", () => {
       avatarUrl: "https://pbs.twimg.com/profile_images/1/shara_normal.jpg",
     });
 
+    // Signed in, without a workspace yet: onboarding, with the handle prefilled from X.
     const home = await fetchApp("/", { token: tokenFrom(cookie) });
-    expect(await home.text()).toContain("Signed in as Shara.");
+    expect(home.headers.get("Location")).toBe("/onboarding");
+    const onboarding = await fetchApp("/onboarding", { token: tokenFrom(cookie) });
+    expect(await onboarding.text()).toContain('value="shara-dev"');
   });
 
   it("signs a returning user in to the same user and updates a changed username", async () => {
     const first = await startFlow();
-    mockX({ user: { id: "returning-x", username: "old_name" } });
+    mockX({ user: { id: "1007", username: "old_name" } });
     await callback(`code=a&state=${first.state}`);
     vi.restoreAllMocks();
 
     const second = await startFlow();
-    mockX({ user: { id: "returning-x", username: "new_name" } });
+    mockX({ user: { id: "1007", username: "new_name" } });
     const { location, cookie } = await callback(`code=b&state=${second.state}`);
     expect(location).toBe("/");
     expect(tokenFrom(cookie)).not.toBe("");
-    const accounts = await accountsFor("returning-x");
+    const accounts = await accountsFor("1007");
     expect(accounts).toHaveLength(1);
     expect(accounts[0].username).toBe("new_name");
   });
 
   it("supports several email-less X users side by side", async () => {
-    for (const id of ["multi-x-1", "multi-x-2"]) {
+    for (const id of ["1003", "1004"]) {
       const { state } = await startFlow();
       mockX({ user: { id } });
       await callback(`code=a&state=${state}`);
       vi.restoreAllMocks();
     }
-    const [a] = await accountsFor("multi-x-1");
-    const [b] = await accountsFor("multi-x-2");
+    const [a] = await accountsFor("1003");
+    const [b] = await accountsFor("1004");
     expect(a.userId).not.toBe(b.userId);
   });
 
@@ -195,31 +198,33 @@ describe("/auth/x/callback", () => {
     const [me] = await db.insert(users).values({ name: "Me", email: "me@example.com" }).returning();
     const token = tokenFrom(await startSession(db, me.id));
     const { state } = await startFlow(undefined, token);
-    mockX({ user: { id: "link-x" } });
+    mockX({ user: { id: "1002" } });
     const { location, cookie } = await callback(`code=a&state=${state}`, { token });
     expect(location).toBe("/");
-    const [account] = await accountsFor("link-x");
+    const [account] = await accountsFor("1002");
     expect(account.userId).toBe(me.id);
     // The old session is replaced, not kept alongside the new one.
-    expect((await fetchApp("/", { token })).status).toBe(302);
-    expect((await fetchApp("/", { token: tokenFrom(cookie) })).status).toBe(200);
+    // Old session: signed out. New one: signed in (no workspace yet, so onboarding).
+    expect((await fetchApp("/", { token })).headers.get("Location")).toBe("/login");
+    const signedIn = await fetchApp("/", { token: tokenFrom(cookie) });
+    expect(signedIn.headers.get("Location")).toBe("/onboarding");
   });
 
   it("rejects a callback from a browser that did not start the flow", async () => {
     const { state } = await startFlow();
-    mockX({ user: { id: "csrf-x" } });
+    mockX({ user: { id: "1001" } });
     for (const oauthCookie of [null, "someone-elses-state"]) {
       const { location, cookie } = await callback(`code=a&state=${state}`, { oauth: oauthCookie });
       expect(location).toBe("/login?error=bad_state");
       expect(cookie).toBeNull();
     }
-    expect(await accountsFor("csrf-x")).toEqual([]);
+    expect(await accountsFor("1001")).toEqual([]);
   });
 
   it("rejects a callback when the signed-in user changed since the start", async () => {
     const [victim] = await db.insert(users).values({ name: "Victim" }).returning();
     const token = tokenFrom(await startSession(db, victim.id));
-    mockX({ user: { id: "switch-x" } });
+    mockX({ user: { id: "1009" } });
     const signedOut = await startFlow();
     expect((await callback(`code=a&state=${signedOut.state}`, { token })).location).toBe(
       "/login?error=bad_state",
@@ -228,7 +233,7 @@ describe("/auth/x/callback", () => {
     expect((await callback(`code=a&state=${signedIn.state}`)).location).toBe(
       "/login?error=bad_state",
     );
-    expect(await accountsFor("switch-x")).toEqual([]);
+    expect(await accountsFor("1009")).toEqual([]);
   });
 
   it("logs the failure's kind and status, never X profile data", async () => {
@@ -242,7 +247,7 @@ describe("/auth/x/callback", () => {
 
   it("refuses to link an X account that belongs to another user", async () => {
     const first = await startFlow();
-    mockX({ user: { id: "taken-x" } });
+    mockX({ user: { id: "1010" } });
     await callback(`code=a&state=${first.state}`);
     const [other] = await db.insert(users).values({}).returning();
     const token = tokenFrom(await startSession(db, other.id));
@@ -266,17 +271,22 @@ describe("/auth/x/callback", () => {
     ["the token endpoint answers 429", { token: { status: 429, body: {} } }],
   ])("shows x_api_refused when %s", async (_, mocks) => {
     const { state } = await startFlow();
-    mockX({ user: { id: "refused-x" }, ...mocks });
+    mockX({ user: { id: "1006" }, ...mocks });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { location, cookie } = await callback(`code=a&state=${state}`);
     expect(location).toBe("/login?error=x_api_refused");
     expect(cookie).toBeNull();
-    expect(await accountsFor("refused-x")).toEqual([]);
+    expect(await accountsFor("1006")).toEqual([]);
   });
 
   it.each<[string, Parameters<typeof mockX>[0]]>([
     ["a failed code exchange", { token: { status: 400, body: { error: "invalid_grant" } } }],
-    ["a profile without a username", { user: { id: "bad-x", username: undefined } }],
+    ["a profile without a username", { user: { id: "1000", username: undefined } }],
+    ["a profile without an id", { user: { id: undefined } }],
+    ["a non-numeric id", { user: { id: "12ab" } }],
+    ["an over-long id", { user: { id: "1".repeat(21) } }],
+    ["a username with other characters", { user: { username: "shara.dev" } }],
+    ["an over-long username", { user: { username: "a".repeat(16) } }],
     ["a server error from /2/users/me", { me: { status: 500, body: {} } }],
   ])("reports %s as provider_failed", async (_, mocks) => {
     const { state } = await startFlow();
@@ -293,9 +303,18 @@ describe("/auth/x/callback", () => {
     expect((await callback(`code=a&state=unknown`)).location).toBe("/login?error=bad_state");
 
     const used = await startFlow();
-    mockX({ user: { id: "reuse-x" } });
+    mockX({ user: { id: "1008" } });
     await callback(`code=a&state=${used.state}`);
     expect((await callback(`code=a&state=${used.state}`)).location).toBe("/login?error=bad_state");
+  });
+
+  it("stores only an https avatar URL", async () => {
+    const { state } = await startFlow();
+    mockX({ user: { id: "2001", profile_image_url: "http://pbs.twimg.com/a_normal.jpg" } });
+    await callback(`code=a&state=${state}`);
+    const [account] = await accountsFor("2001");
+    const [user] = await db.select().from(users).where(eq(users.id, account.userId));
+    expect(user.avatarUrl).toBeNull();
   });
 
   it("does not accept a Google flow's state", async () => {
