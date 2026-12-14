@@ -218,7 +218,8 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
 ## 10. Security
 - Session cookie: `__Host-` prefix, HttpOnly, Secure, SameSite=Lax, on `app.<root>`. The session token is stored hashed.
 - Cookies on `<handle>.<root>`: only the signed unlock cookie (`zp_u`, §7) and the functional `theme` preference (§2), both first-party and HttpOnly. "Cookieless" creator pages means no tracking or analytics cookies; adding any other cookie there needs an ADR.
-- CSRF: SameSite plus Origin header check on mutations.
+- Sessions last 30 days, sliding: a request refreshes the expiry (and the cookie) at most once a day. Sign-out deletes the row; expired rows are deleted when next presented.
+- CSRF: SameSite plus Origin header check on mutations. The Worker answers 403 to any request other than GET/HEAD/OPTIONS whose Origin header is present and is not the request's own origin, on every host.
 - Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys.
 - Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.
 - Uploads: per-file size limit (default 2 GB), executable files blocked by default, and the content type stored for reference only.
