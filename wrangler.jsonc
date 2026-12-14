@@ -11,9 +11,10 @@
   "upload_source_maps": true,
   // Root domain for host routing (SPEC §9): <root> marketing, app.<root> dashboard, <handle>.<root> creator.
   // Hosts outside it (workers.dev, PR previews) serve marketing. Vars are not inherited: set it in each env.
-  // GOOGLE_CLIENT_ID is public (it goes in the sign-in URL); empty turns Google sign-in off.
-  // Its secret, GOOGLE_CLIENT_SECRET, is a Workers secret (.dev.vars locally).
-  "vars": { "ROOT_DOMAIN": "localhost", "GOOGLE_CLIENT_ID": "" },
+  // GOOGLE_CLIENT_ID and X_CLIENT_ID are public (they go in the sign-in URL); empty turns that
+  // sign-in off. Their secrets, GOOGLE_CLIENT_SECRET and X_CLIENT_SECRET, are Workers secrets
+  // (.dev.vars locally).
+  "vars": { "ROOT_DOMAIN": "localhost", "GOOGLE_CLIENT_ID": "", "X_CLIENT_ID": "" },
   "d1_databases": [
     {
       "binding": "DB",
@@ -29,7 +30,7 @@
       "workers_dev": true,
       "preview_urls": true,
       // watching.cv is borrowed for staging and may be taken back: swap it here (and in the zone/DNS).
-      "vars": { "ROOT_DOMAIN": "watching.cv", "GOOGLE_CLIENT_ID": "" },
+      "vars": { "ROOT_DOMAIN": "watching.cv", "GOOGLE_CLIENT_ID": "", "X_CLIENT_ID": "" },
       // Needs the watching.cv zone on this account, with proxied `@` and `*` DNS records.
       "routes": [
         { "pattern": "watching.cv/*", "zone_name": "watching.cv" },
@@ -49,7 +50,7 @@
     "production": {
       "workers_dev": true,
       "preview_urls": false,
-      "vars": { "ROOT_DOMAIN": "zippitry.com", "GOOGLE_CLIENT_ID": "" },
+      "vars": { "ROOT_DOMAIN": "zippitry.com", "GOOGLE_CLIENT_ID": "", "X_CLIENT_ID": "" },
       "d1_databases": [
         {
           "binding": "DB",
