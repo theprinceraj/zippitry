@@ -109,14 +109,16 @@ export function editGates(form: FormData, socials: Socials): GateEdit {
 
   const [op, at] = text("op").split(":");
   const i = Number(at);
+  // Buttons only post existing steps' indexes; anything else is a crafted post.
+  const valid = at !== "" && Number.isInteger(i) && i >= 0 && i < drafts.length;
   if (op === "add") {
     const kind = text("new-kind");
     if (!isGateKind(kind)) return fail(drafts, { form: "Choose a gate to add." });
     if (drafts.length >= GATES_MAX) return fail(drafts, { form: TOO_MANY });
     drafts.push({ kind, value: prefill(kind, socials) });
-  } else if (op === "remove" && i in drafts) {
+  } else if (op === "remove" && valid) {
     drafts.splice(i, 1);
-  } else if ((op === "up" && i > 0 && i in drafts) || (op === "down" && i + 1 in drafts)) {
+  } else if (valid && ((op === "up" && i > 0) || (op === "down" && i + 1 < drafts.length))) {
     const j = op === "up" ? i - 1 : i + 1;
     [drafts[i], drafts[j]] = [drafts[j], drafts[i]];
   } else if (op !== "save") {

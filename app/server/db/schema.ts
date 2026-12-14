@@ -185,9 +185,12 @@ export const LIKE_HOSTS = {
   youtube: ["youtube.com", "youtu.be"],
 } satisfies Record<SocialPlatform, string[]>;
 const onHost = (url: string, hosts: readonly string[]) => {
+  const u = URL.parse(url);
   // An unparsable URL already failed z.url, so it gets no second message.
-  const hostname = URL.parse(url)?.hostname;
-  return !hostname || hosts.some((host) => hostname === host || hostname.endsWith(`.${host}`));
+  if (!u) return true;
+  // A port or userinfo has no place in a post link and can disguise the real host.
+  if (u.port || u.username || u.password) return false;
+  return hosts.some((host) => u.hostname === host || u.hostname.endsWith(`.${host}`));
 };
 const likeOn = <P extends SocialPlatform>(platform: P) =>
   z.strictObject({

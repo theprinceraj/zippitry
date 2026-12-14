@@ -109,6 +109,12 @@ describe("/resources/:id gates editor", () => {
     expect(await gatesOf(resource.id)).toEqual([saved[0], saved[1], saved[3], saved[2]]);
     // Moving past either end is refused.
     expect((await post(resource.id, cookie, steps, { op: "up:0" })).status).toBe(400);
+    // Crafted indexes are refused and change nothing.
+    const before = await gatesOf(resource.id);
+    for (const op of ["down:-1", "remove:99", "down:3", "remove:", "up:1.5"]) {
+      expect((await post(resource.id, cookie, steps, { op })).status).toBe(400);
+    }
+    expect(await gatesOf(resource.id)).toEqual(before);
     await post(resource.id, cookie, steps, { op: "remove:1" });
     expect(await gatesOf(resource.id)).toEqual([saved[0], saved[2], saved[3]]);
   });
@@ -121,6 +127,7 @@ describe("/resources/:id gates editor", () => {
       [["follow:youtube", "shara"], "Use the channel ID"],
       [["like:instagram", "https://x.com/shara/status/1"], "Use a link on instagram.com."],
       [["like:x", "https://evilx.com/status/1"], "Use a link on x.com or twitter.com."],
+      [["like:x", "https://x.com:8443/a/status/1"], "Use a link on x.com or twitter.com."],
       [["like:youtube", "http://youtube.com/watch?v=1"], "Enter the post&#x27;s https:// link."],
       [["like:tiktok", "tiktok.com/@a/video/1"], "Enter the post&#x27;s https:// link."],
     ] as [[string, string], string][]) {

@@ -201,6 +201,9 @@ describe("resources table rules", () => {
       [{ type: "like", platform: "x", url: "javascript:alert(1)" }],
       [{ type: "like", platform: "x", url: "https://instagram.com/p/abc" }],
       [{ type: "like", platform: "youtube", url: "https://youtube.com.evil.example/watch" }],
+      [{ type: "like", platform: "x", url: "https://x.com:8443/a/status/1" }],
+      [{ type: "like", platform: "x", url: "https://user:pw@x.com/a/status/1" }],
+      [{ type: "like", platform: "x", url: "https://user@x.com/a/status/1" }],
       [{ type: "email", extra: true }],
       [{ type: "verify" }],
     ]) {
