@@ -2,6 +2,8 @@ import { env } from "cloudflare:workers";
 import { data, Form, Link, redirect } from "react-router";
 import { z } from "zod";
 
+import { draftOf, editGates } from "~/components/gates/edit";
+import { GatesPanel } from "~/components/gates/gates-panel";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
@@ -65,11 +67,12 @@ const valuesOf = (r: Resource): Values => ({
   sort: String(r.sort),
 });
 
+// `gateEdit` is set only by the gates panel's posts.
 const fail = (status: number, errors: Errors, values: Values) =>
-  data({ saved: false, errors, values }, { status });
+  data({ saved: false, errors, values, gateEdit: null }, { status });
 const saved = (row: Resource) => {
   const errors: Errors = {};
-  return data({ saved: true, errors, values: valuesOf(row) });
+  return data({ saved: true, errors, values: valuesOf(row), gateEdit: null });
 };
 
 const notFound = () => new Response("Not Found", { status: 404 });
@@ -89,6 +92,7 @@ export async function loader(args: Route.LoaderArgs) {
     values: valuesOf(resource),
     status: resource.status,
     coverKey: resource.coverKey,
+    gates: resource.gates.map(draftOf),
     readOnly: readOnlyMessage(tenant.status, "its resources"),
   };
 }
@@ -152,6 +156,16 @@ export async function action(args: Route.ActionArgs) {
     if (!row) return fail(409, { form: SUSPENDED }, valuesOf(resource));
     return saved(row);
   }
+  if (intent === "save-gates") {
+    const gateEdit = editGates(form, tenant.socials);
+    if (gateEdit.gates) {
+      const row = await updateResource(scope, db, resource.id, { gates: gateEdit.gates });
+      if (!row) throw notFound();
+    }
+    const errors: Errors = {};
+    const body = { saved: Boolean(gateEdit.gates), errors, values: valuesOf(resource), gateEdit };
+    return data(body, { status: gateEdit.status });
+  }
   if (intent === "remove-cover") return setCover(scope, resource, null);
   if (intent === "cover") {
     const upload = form.get("cover");
@@ -202,6 +216,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
   const values = actionData?.values ?? loaderData.values;
   const errors: Errors = actionData?.errors ?? {};
   const { status, coverKey, readOnly } = loaderData;
+  const gateEdit = actionData?.gateEdit;
   return (
     <main className="mx-auto max-w-xl p-8">
       <p>
@@ -333,6 +348,11 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             </label>
             <Button type="submit">Save</Button>
           </Form>
+          <GatesPanel
+            drafts={gateEdit?.drafts ?? loaderData.gates}
+            errors={gateEdit?.errors ?? {}}
+            notice={gateEdit?.notice}
+          />
           <details>
             <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
             <Form method="post" className="mt-2 grid justify-items-start gap-2">

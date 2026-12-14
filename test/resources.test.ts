@@ -199,6 +199,8 @@ describe("resources table rules", () => {
       [{ type: "follow", platform: "x", handle: "@shara" }],
       [{ type: "follow", platform: "youtube", handle: "shara" }],
       [{ type: "like", platform: "x", url: "javascript:alert(1)" }],
+      [{ type: "like", platform: "x", url: "https://instagram.com/p/abc" }],
+      [{ type: "like", platform: "youtube", url: "https://youtube.com.evil.example/watch" }],
       [{ type: "email", extra: true }],
       [{ type: "verify" }],
     ]) {

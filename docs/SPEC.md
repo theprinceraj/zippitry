@@ -107,6 +107,7 @@ stats_daily      tenant_id, resource_id, day, source, views, gate_clicks, unlock
  { "type": "email" },
  { "type": "follow", "platform": "youtube", "channelId": "UC..." }]
 ```
+A like gate's `url` is https and on its platform's host or a subdomain of it: `x.com` or `twitter.com`, `instagram.com`, `tiktok.com`, `youtube.com` or `youtu.be`. Creators edit gates on the resource page in the dashboard; a new follow step on X, Instagram or TikTok starts with the workspace's handle from `socials`.
 
 ## 6. Storage
 
