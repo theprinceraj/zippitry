@@ -102,6 +102,16 @@ export async function getResource(scope: TenantScope, db: Db, id: string) {
   return row;
 }
 
+// A published resource of the scope by slug, for its public page (SPEC §8); undefined for a
+// draft, a suspended or an unknown one.
+export async function getPublishedResourceBySlug(scope: TenantScope, db: Db, slug: string) {
+  const [row] = await resourceRows.select(scope, db, {
+    where: and(eq(resources.slug, slug), eq(resources.status, "published")),
+    limit: 1,
+  });
+  return row;
+}
+
 type ResourceUpdate = Parameters<typeof resourceRows.update>[2];
 
 // Undefined when the resource is gone; a slug another resource of the tenant holds throws

@@ -85,7 +85,20 @@ export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(bl
       return [{ ...block, children }];
     }
     const url = (block.type === "image" ? imageUrl : videoUrl).safeParse(block.props.url);
-    const props = { gated: false, url: url.success ? url.data : "" };
+    const props = { gated: block.props.gated === true, url: url.success ? url.data : "" };
     return [{ ...block, props: block.type === "image" ? { ...props, alt: "" } : props, children }];
   });
+}
+
+// What a visitor's page may hold of a document. Loader data is serialized into the page for
+// hydration, so gated blocks (and their children) are cut here, on the server, not only in the
+// renderer: each becomes a content-free block the renderer shows as its "Locked" placeholder.
+type BlockTree = DocBlock & { children: BlockTree[] };
+export function visibleBlocks(blocks: BlockTree[], showGated: boolean): BlockTree[] {
+  if (showGated) return blocks;
+  return blocks.map((block) =>
+    block.props.gated === true
+      ? { type: "locked", props: { gated: true }, children: [] }
+      : { ...block, children: visibleBlocks(block.children, false) },
+  );
 }

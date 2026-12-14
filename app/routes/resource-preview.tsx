@@ -1,0 +1,59 @@
+import { env } from "cloudflare:workers";
+import { data, Link } from "react-router";
+
+import { ResourceView, type ResourceViewData } from "~/components/resource-view";
+import { normalizeLegacyBlocks, visibleBlocks } from "~/lib/blocks";
+import { creatorSiteUrl, siteContext } from "~/lib/site";
+import { loaderCacheControl } from "~/server/creator";
+import { getDb } from "~/server/db/client";
+import { getResource } from "~/server/repo/resources";
+import { requireWorkspace } from "~/server/session";
+
+import type { Route } from "./+types/resource-preview";
+
+const notFound = () => new Response("Not Found", { status: 404 });
+
+// app.<root> only: the creator's own resource as its public page would show it, in any status.
+// Another tenant's id is a 404. Gated blocks stay cut, as for a visitor who has not unlocked.
+export async function loader({ context, request, params }: Route.LoaderArgs) {
+  if (context.get(siteContext).kind !== "dashboard") throw notFound();
+  const { tenant, scope } = requireWorkspace(context, request);
+  const resource = await getResource(scope, getDb(env.DB), params.id);
+  if (!resource) throw notFound();
+  const view: ResourceViewData = {
+    creator: {
+      handle: tenant.handle,
+      displayName: tenant.displayName,
+      avatarKey: tenant.avatarKey,
+    },
+    profileHref: creatorSiteUrl(request.url, env.ROOT_DOMAIN, tenant.handle),
+    title: resource.title,
+    summary: resource.summary,
+    coverKey: resource.coverKey,
+    blocks: normalizeLegacyBlocks(visibleBlocks(resource.blocks, false)),
+  };
+  // Drafts are private: never stored by a browser or a shared cache.
+  return data({ view, id: resource.id }, { headers: { "Cache-Control": "private, no-store" } });
+}
+
+export const headers = loaderCacheControl;
+
+export function meta({ loaderData }: Route.MetaArgs) {
+  return [
+    { title: `Preview: ${loaderData?.view.title ?? "Resource"} · Zippitry` },
+    { name: "robots", content: "noindex" },
+  ];
+}
+
+export default function ResourcePreview({ loaderData }: Route.ComponentProps) {
+  return (
+    <>
+      <p className="mx-auto max-w-2xl px-4 pt-6 sm:px-8">
+        <Link to={`/resources/${loaderData.id}`} className="text-sm text-muted underline">
+          Back to editor
+        </Link>
+      </p>
+      <ResourceView view={loaderData.view} preview />
+    </>
+  );
+}

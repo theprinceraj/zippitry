@@ -1,0 +1,68 @@
+import { BlockRenderer } from "~/components/blocks/block-renderer";
+import { ThemeToggle } from "~/components/ui/theme-toggle";
+
+// Only public fields: `blocks` must already be cut to what the visitor may see (visibleBlocks),
+// because loader data is serialized into the page.
+export type ResourceViewData = {
+  creator: { handle: string; displayName: string; avatarKey: string | null };
+  // The creator profile: "/" on the creator host, its absolute URL from the dashboard.
+  profileHref: string;
+  title: string;
+  summary: string | null;
+  coverKey: string | null;
+  blocks: unknown;
+};
+
+// `<handle>.<root>/r/:slug` (SPEC §8), and the owner's preview of it on the dashboard.
+export function ResourceView({ view, preview }: { view: ResourceViewData; preview?: boolean }) {
+  const { creator, profileHref, title, summary, coverKey, blocks } = view;
+  return (
+    <main className="mx-auto max-w-2xl px-4 py-8 sm:px-8">
+      {preview && (
+        <p role="note" className="mb-4 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
+          Preview — not public. Gated blocks show as Locked, as visitors see them before unlocking.
+        </p>
+      )}
+      <header className="flex items-center justify-between gap-3">
+        <a
+          href={profileHref}
+          className="flex min-w-0 items-center gap-2 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          {creator.avatarKey ? (
+            <img
+              src={`/_img/${creator.avatarKey}`}
+              alt=""
+              width={32}
+              height={32}
+              className="size-8 rounded-full border border-border object-cover"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className="flex size-8 items-center justify-center rounded-full bg-subtle text-sm text-muted"
+            >
+              {creator.displayName.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span className="truncate text-sm font-medium text-ink">{creator.displayName}</span>
+          <span className="text-sm text-muted">@{creator.handle}</span>
+        </a>
+        <ThemeToggle />
+      </header>
+      <article className="mt-6">
+        <h1 className="font-display text-4xl text-ink">{title}</h1>
+        {summary && <p className="mt-2 text-lg text-muted">{summary}</p>}
+        {coverKey && (
+          <img
+            src={`/_img/${coverKey}`}
+            alt=""
+            className="mt-6 aspect-video w-full rounded-xl border border-border object-cover"
+          />
+        )}
+        <div className="mt-6">
+          <BlockRenderer blocks={blocks} showGated={false} />
+        </div>
+      </article>
+    </main>
+  );
+}
