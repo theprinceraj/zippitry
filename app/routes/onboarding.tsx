@@ -7,13 +7,16 @@ import { Input } from "~/components/ui/input";
 import { handleFromXUsername, handleProblem } from "~/lib/handle";
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
-import { createTenant, TenantConflictError } from "~/server/repo/tenants";
+import { createTenant, findTenantIdByOwner, TenantConflictError } from "~/server/repo/tenants";
 import { findXUsername } from "~/server/repo/users";
 import { requireUser, tenantContext } from "~/server/session";
 
 import type { Route } from "./+types/onboarding";
 
 const DISPLAY_NAME_MAX = 80;
+// Control and format characters (zero-width spaces and joiners, bidi overrides): invisible,
+// and able to make one name look like another.
+const INVISIBLE = /[\p{Cc}\p{Cf}]/gu;
 
 // app.<root> only, signed in, and only until the user has a workspace (then: the dashboard).
 function assertOnboarding({ context, request }: Route.LoaderArgs | Route.ActionArgs) {
@@ -46,7 +49,7 @@ export async function action(args: Route.ActionArgs) {
     return typeof value === "string" ? value.trim() : "";
   };
   const handle = field("handle").toLowerCase();
-  const displayName = field("displayName");
+  const displayName = field("displayName").replace(INVISIBLE, "").trim();
 
   const errors: Errors = {};
   const problem = handleProblem(handle);
@@ -57,15 +60,17 @@ export async function action(args: Route.ActionArgs) {
   const values = { handle, displayName };
   if (errors.handle || errors.displayName) return data({ errors, values }, { status: 400 });
 
+  const db = getDb(env.DB);
   try {
     await createTenant(
-      { db: getDb(env.DB), kv: env.KV },
+      { db, kv: env.KV },
       { ownerUserId: user.id, handle, displayName, status: "active", storageMode: "trial" },
     );
   } catch (error) {
     if (!(error instanceof TenantConflictError)) throw error;
-    // Another request (e.g. a second tab) created this user's workspace first.
-    if (error.column === "owner") throw redirect("/");
+    // Another request (a double submit, a second tab) created this user's workspace first.
+    // Checked on every conflict: SQLite reports the handle index first when both clash.
+    if (await findTenantIdByOwner(db, user.id)) throw redirect("/");
     return data(
       { errors: { handle: "That handle is taken." } satisfies Errors, values },
       { status: 409 },

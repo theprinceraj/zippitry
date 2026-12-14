@@ -1,6 +1,6 @@
 // Sign-in accounts (SPEC §5): a `users` row per person, one `auth_accounts` row per provider
 // identity. Shared by every provider's callback. Not tenant data: users exist before a workspace.
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { uuidv7 } from "../db/ids";
@@ -142,6 +142,9 @@ export async function findXUsername(db: Db, userId: string): Promise<string | nu
         eq(authAccounts.provider, "x"),
         isNull(authAccounts.deletedAt),
       ),
-    );
+    )
+    // One live X account per user is the norm; if there are more, the newest wins.
+    .orderBy(desc(authAccounts.createdAt))
+    .limit(1);
   return row?.username ?? null;
 }

@@ -60,6 +60,16 @@ export async function findTenantByHandle(ctx: Ctx, handle: string): Promise<Tena
   return ref;
 }
 
+// The id of the workspace `userId` owns, or null. Not scoped: like the handle lookup, this is
+// what produces a scope (onboarding uses it to tell its own double submit from a taken handle).
+export async function findTenantIdByOwner(db: Db, userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(eq(tenants.ownerUserId, userId));
+  return row?.id ?? null;
+}
+
 export const getTenant = (scope: TenantScope, ctx: Ctx) =>
   tenantRows.select(scope, ctx.db).then(([row]) => row);
 

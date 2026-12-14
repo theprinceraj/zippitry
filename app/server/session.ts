@@ -84,8 +84,9 @@ export function safeRedirectPath(value: string | null | undefined): string {
   return path.startsWith("//") || path.startsWith("/\\") ? "/" : path;
 }
 
-// Loader/action helper for routes that need a signed-in creator. Signed-out visitors go to
-// /login, which sends them back to `request`'s path once they sign in.
+// Loader/action helper for routes that need a signed-in user. Signed-out visitors go to
+// /login, which sends them back to `request`'s path once they sign in. Dashboard routes use
+// requireWorkspace instead; only sign-in and onboarding routes need a user without a workspace.
 export function requireUser(
   context: Readonly<RouterContextProvider>,
   request: Request,

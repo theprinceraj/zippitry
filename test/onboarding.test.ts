@@ -1,13 +1,16 @@
 import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
+import { RouterContextProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { handleFromXUsername, handleProblem } from "~/lib/handle";
-import { creatorSiteUrl } from "~/lib/site";
+import { creatorSiteUrl, siteContext } from "~/lib/site";
+import { action } from "~/routes/onboarding";
 import { getDb } from "~/server/db/client";
 import { authAccounts, tenants, users } from "~/server/db/schema";
 import { createTenant, findTenantByHandle, TenantConflictError } from "~/server/repo/tenants";
-import { startSession } from "~/server/session";
+import { findXUsername } from "~/server/repo/users";
+import { startSession, tenantContext, userContext } from "~/server/session";
 
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
@@ -162,6 +165,83 @@ describe("/onboarding", () => {
       expect(again.headers.get("Location")).toBe("/");
     }
     expect((await tenantOf(user.id)).handle).toBe("new-creator");
+  });
+});
+
+// The Worker loaded the session before the other request's insert committed: the context
+// still says "no workspace", so only the database knows.
+function staleContext(user: typeof users.$inferSelect) {
+  const context = new RouterContextProvider();
+  context.set(siteContext, { kind: "dashboard" });
+  context.set(userContext, user);
+  context.set(tenantContext, null);
+  return context;
+}
+const submit = (user: typeof users.$inferSelect, form: Record<string, string>) => {
+  const url = new URL(`${APP}/onboarding`);
+  const request = new Request(url, { method: "POST", body: new URLSearchParams(form) });
+  return action({ request, url, pattern: "/onboarding", params: {}, context: staleContext(user) });
+};
+
+describe("onboarding action races", () => {
+  it("sends a double submit of the user's own handle to the dashboard", async () => {
+    const { user } = await signIn({ name: "Double" });
+    await createTenant(ctx, { ownerUserId: user.id, handle: "double-click", displayName: "D" });
+    const thrown = await submit(user, { handle: "double-click", displayName: "Double" }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(thrown).toBeInstanceOf(Response);
+    if (!(thrown instanceof Response)) return;
+    expect(thrown.status).toBe(302);
+    expect(thrown.headers.get("Location")).toBe("/");
+  });
+
+  it("still reports a handle taken by someone else when racing", async () => {
+    const other = await signIn();
+    await createTenant(ctx, { ownerUserId: other.user.id, handle: "race-taken", displayName: "O" });
+    const { user } = await signIn({ name: "Late" });
+    const result = await submit(user, { handle: "race-taken", displayName: "Late" });
+    expect(result).toMatchObject({
+      init: { status: 409 },
+      data: { errors: { handle: "That handle is taken." } },
+    });
+  });
+});
+
+describe("onboarding input", () => {
+  it("strips control and zero-width characters from the display name", async () => {
+    const { user, cookie } = await signIn();
+    const res = await fetchApp("/onboarding", cookie, {
+      handle: "clean-name",
+      displayName: "\u200bSha\u200dra\u202e\u0007 ",
+    });
+    expect(res.status).toBe(302);
+    expect((await tenantOf(user.id)).displayName).toBe("Shara");
+
+    const { cookie: blank } = await signIn();
+    const empty = await fetchApp("/onboarding", blank, {
+      handle: "blank-name",
+      displayName: "\u200b\u200b",
+    });
+    expect(empty.status).toBe(400);
+  });
+
+  it("reads the newest live X username", async () => {
+    const { user } = await signIn();
+    const add = (username: string, createdAt: number, deletedAt?: number) =>
+      db.insert(authAccounts).values({
+        userId: user.id,
+        provider: "x",
+        providerUserId: `${username}-${user.id}`,
+        username,
+        createdAt: new Date(createdAt),
+        deletedAt: deletedAt ? new Date(deletedAt) : null,
+      });
+    await add("older", 1000);
+    await add("newer", 2000);
+    await add("deleted", 3000, 3001);
+    expect(await findXUsername(db, user.id)).toBe("newer");
   });
 });
 
