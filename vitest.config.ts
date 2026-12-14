@@ -1,15 +1,46 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { reactRouter } from "@react-router/dev/vite";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
+// reactRouter() starts its typegen and route-config watchers when its config is resolved and
+// closes them in buildEnd, which never runs for a project that `--project` filtered out; the open
+// watchers then held `vitest run --project node` for the 10 s close timeout. Close them with Vitest.
+// Vitest loads this config more than once; the set lives on globalThis so every copy shares it.
+declare global {
+  var reactRouterClosers: Set<() => Promise<void>> | undefined;
+}
+declare module "vite" {
+  interface UserConfig {
+    // Private: set by reactRouter()'s config hook, not in its public types. Recheck this plugin
+    // when upgrading @react-router/dev.
+    __reactRouterBuildContext?: { close: () => Promise<void> };
+  }
+}
+const reactRouterClosers = (globalThis.reactRouterClosers ??= new Set());
+const closeReactRouter: Plugin = {
+  name: "close-react-router",
+  configResolved(config) {
+    const { __reactRouterBuildContext: build } = config;
+    if (build) reactRouterClosers.add(build.close);
+  },
+  configureVitest({ vitest }) {
+    vitest.onClose(async () => {
+      for (const close of reactRouterClosers) await close();
+      reactRouterClosers.clear();
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [reactRouter()],
+  plugins: [closeReactRouter],
   resolve: { tsconfigPaths: true },
   test: {
     projects: [
       {
         extends: true,
         plugins: [
+          reactRouter(),
           cloudflareTest(async () => ({
             wrangler: { configPath: "./wrangler.jsonc" },
             // test/setup.ts applies these to the test D1 before each test file.
