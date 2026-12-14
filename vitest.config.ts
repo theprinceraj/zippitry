@@ -13,12 +13,15 @@ export default defineConfig({
           cloudflareTest(async () => ({
             wrangler: { configPath: "./wrangler.jsonc" },
             // test/setup.ts applies these to the test D1 before each test file.
-            // Google sign-in is on in tests; its endpoints are mocked in test/google.test.ts.
+            // Google and X sign-in are on in tests; their endpoints are mocked in
+            // test/google.test.ts and test/x.test.ts.
             miniflare: {
               bindings: {
                 TEST_MIGRATIONS: await readD1Migrations("./migrations"),
                 GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
                 GOOGLE_CLIENT_SECRET: "test-client-secret",
+                X_CLIENT_ID: "test-x-client",
+                X_CLIENT_SECRET: "test-x-secret",
               },
             },
           })),

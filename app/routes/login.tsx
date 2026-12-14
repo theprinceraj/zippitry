@@ -7,6 +7,7 @@ import { isDevLoginEnabled } from "~/lib/dev-ui";
 import { siteContext } from "~/lib/site";
 import { googleConfig } from "~/server/google";
 import { safeRedirectPath, userContext } from "~/server/session";
+import { xConfig } from "~/server/x";
 
 import type { Route } from "./+types/login";
 
@@ -18,9 +19,11 @@ const ERRORS: Record<string, string> = {
   unavailable: "That sign-in option isn't available yet.",
   linked_elsewhere: "That account is already linked to another Zippitry account.",
   try_again: "Sign-in didn't finish. Please try again.",
+  x_api_refused:
+    "X turned down our request for your profile, so we couldn't sign you in with X. This is a limit on our X app, not a problem with your account. Please try again later or continue with Google.",
 };
 
-// `/login?redirectTo=/path` on app.<root> only. X is wired up by its own issue.
+// `/login?redirectTo=/path` on app.<root> only.
 export function loader({ request, context }: Route.LoaderArgs) {
   if (context.get(siteContext).kind !== "dashboard") {
     throw new Response("Not Found", { status: 404 });
@@ -39,6 +42,7 @@ export function loader({ request, context }: Route.LoaderArgs) {
         : "Sign-in failed. Please try again."
       : null,
     google: googleConfig(env) !== null,
+    x: xConfig(env) !== null,
     devLogin: isDevLoginEnabled(import.meta.env, env.ROOT_DOMAIN),
   };
 }
@@ -46,7 +50,7 @@ export function loader({ request, context }: Route.LoaderArgs) {
 export const meta: Route.MetaFunction = () => [{ title: "Sign in · Zippitry" }];
 
 export default function Login({
-  loaderData: { redirectTo, error, google, devLogin },
+  loaderData: { redirectTo, error, google, x, devLogin },
 }: Route.ComponentProps) {
   const back = redirectTo === "/" ? "" : `?redirectTo=${encodeURIComponent(redirectTo)}`;
   return (
@@ -67,10 +71,13 @@ export default function Login({
             </Button>
           </form>
           {!google && <p className="text-sm text-muted">Google sign-in isn't set up yet.</p>}
-          <Button variant="secondary" disabled>
-            Continue with X
-          </Button>
-          <p className="text-sm text-muted">Sign-in with X opens soon.</p>
+          <form method="get" action="/auth/x" className="grid">
+            <input type="hidden" name="redirectTo" value={redirectTo} />
+            <Button type="submit" variant="secondary" disabled={!x}>
+              Continue with X
+            </Button>
+          </form>
+          {!x && <p className="text-sm text-muted">X sign-in isn't set up yet.</p>}
         </div>
         {devLogin && (
           <p className="mt-6 text-sm text-muted">
