@@ -166,6 +166,7 @@ describe("/_img/:key", () => {
       expect(res.headers.get("Content-Type")).toBe("image/png");
       expect(res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
       expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Content-Security-Policy")).toBe("default-src 'none'; sandbox");
       expect(res.headers.get("ETag")).toMatch(/^".+"$/);
       expect(res.headers.get("Set-Cookie")).toBeNull();
       expect((await res.arrayBuffer()).byteLength).toBe(300);
@@ -177,6 +178,13 @@ describe("/_img/:key", () => {
     });
     expect(cached.status).toBe(304);
     expect(cached.headers.get("ETag")).toBe(etag);
+
+    // Other preconditions are ignored rather than turned into a 304.
+    const ifMatch = await exports.default.fetch(`${APP}/_img/${key}`, {
+      headers: { "If-Match": '"not-this-one"' },
+    });
+    expect(ifMatch.status).toBe(200);
+    expect((await ifMatch.arrayBuffer()).byteLength).toBe(300);
   });
 
   it("is GET only and 404s on missing keys", async () => {

@@ -136,7 +136,7 @@ export async function action(args: Route.ActionArgs) {
 
   // Avatar uploads are the only large bodies; one without a length could be any size.
   const length = args.request.headers.get("Content-Length");
-  if (length === null || Number(length) > MAX_BODY_BYTES) {
+  if (length === null || !Number.isFinite(Number(length)) || Number(length) > MAX_BODY_BYTES) {
     return fail(413, { avatar: "Use an image of at most 1 MB." }, valuesOf(tenant));
   }
 

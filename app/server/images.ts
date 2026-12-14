@@ -75,12 +75,19 @@ export async function serveImage(request: Request, env: Pick<Env, "IMAGES_BUCKET
   const ext = KEY_PATTERN.exec(key)?.[1];
   if (!isExt(ext)) return new Response("Not Found", { status: 404 });
 
-  const object = await env.IMAGES_BUCKET.get(key, { onlyIf: request.headers });
+  // Only If-None-Match: an If-Match or If-Unmodified-Since that failed would otherwise come back
+  // bodiless and be answered as a 304 instead of a 412.
+  const conditions = new Headers();
+  const ifNoneMatch = request.headers.get("If-None-Match");
+  if (ifNoneMatch) conditions.set("If-None-Match", ifNoneMatch);
+  const object = await env.IMAGES_BUCKET.get(key, { onlyIf: conditions });
   if (!object) return new Response("Not Found", { status: 404 });
   const headers = new Headers({
     "Content-Type": TYPES[ext],
     "Cache-Control": "public, max-age=31536000, immutable",
     "X-Content-Type-Options": "nosniff",
+    // An image opened directly can run nothing, even if a browser ignored nosniff.
+    "Content-Security-Policy": "default-src 'none'; sandbox",
     ETag: object.httpEtag,
   });
   // A failed precondition (If-None-Match matched) returns the object without a body.
