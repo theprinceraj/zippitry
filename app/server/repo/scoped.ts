@@ -21,8 +21,10 @@ export type ScopedTableConfig<T extends SQLiteTable, K extends ColumnKey<T>> = {
   // `tenantId` on tenant-owned tables; `id` on `tenants`, whose own row is the tenant.
   scopeKey: K;
   // ADR-0003 write schemas, required: every insert/update is parsed (and stripped) by them.
-  insertSchema: z.ZodType;
-  updateSchema: z.ZodType;
+  // Typed against the table, so another table's schema does not compile. The update type is
+  // Partial<> spelled out: oxlint reads Partial of a generic row as `{}`.
+  insertSchema: z.ZodType<T["$inferInsert"]>;
+  updateSchema: z.ZodType<{ [C in keyof T["$inferInsert"]]?: T["$inferInsert"][C] }>;
 };
 
 export type SelectOptions = {

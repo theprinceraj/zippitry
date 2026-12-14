@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { getDb } from "~/server/db/client";
 import { uuidv7 } from "~/server/db/ids";
-import { users } from "~/server/db/schema";
+import { userInsertSchema, users, userUpdateSchema } from "~/server/db/schema";
 import { PLATFORM_SCOPE, tenantScope, type TenantScope } from "~/server/repo/scope";
 import { scopedTable } from "~/server/repo/scoped";
 import { createTenant, findTenantByHandle, getTenant, updateTenant } from "~/server/repo/tenants";
@@ -154,6 +154,22 @@ describe("scoped repository helper", () => {
     expectTypeOf(noteRows.insert).parameter(0).toEqualTypeOf<TenantScope>();
     expectTypeOf(noteRows.insert).parameter(2).not.toHaveProperty("tenantId");
     expectTypeOf(noteRows.update).parameter(2).not.toHaveProperty("tenantId");
+  });
+
+  it("only accepts write schemas built for its table", () => {
+    scopedTable(notes, {
+      scopeKey: "tenantId",
+      // @ts-expect-error users' insert schema does not produce a test_notes row
+      insertSchema: userInsertSchema,
+      updateSchema: noteUpdateSchema,
+    });
+    expect(
+      scopedTable(users, {
+        scopeKey: "id",
+        insertSchema: userInsertSchema,
+        updateSchema: userUpdateSchema,
+      }),
+    ).toHaveProperty("insert");
   });
 
   it("rejects scopes it did not issue at runtime, failing closed", async () => {

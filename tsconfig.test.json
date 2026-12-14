@@ -1,0 +1,15 @@
+{
+  // test/** only: the app and worker compile against tsconfig.cloudflare.json, which does not
+  // load test-only types (`cloudflare:test`, `Env.TEST_MIGRATIONS` from test/setup.ts).
+  "extends": "./tsconfig.cloudflare.json",
+  "include": [
+    ".react-router/types/**/*",
+    "app/**/*",
+    "workers/**/*",
+    "test/**/*",
+    "worker-configuration.d.ts"
+  ],
+  "compilerOptions": {
+    "types": ["vite/client", "@cloudflare/vitest-plugin/types"]
+  }
+}
