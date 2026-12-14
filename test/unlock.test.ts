@@ -142,6 +142,9 @@ describe("gated blocks on <handle>.<root>/r/:slug", () => {
       expect(html).toContain("Open words");
       expect(html).toContain("data-locked");
       expect(html).not.toContain(SECRET);
+      // Nor in the single-fetch data endpoint.
+      const data = await visit(handle, "/r/my-guide.data", cookie);
+      expect(await data.text()).not.toContain(SECRET);
     }
   });
 
@@ -156,6 +159,9 @@ describe("gated blocks on <handle>.<root>/r/:slug", () => {
     const html = await res.text();
     expect(html).toContain(`${SECRET} prompt`);
     expect(html).not.toContain("data-locked");
+    const data = await visit(handle, "/r/my-guide.data", cookie);
+    expect(data.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await data.text()).toContain(`${SECRET} prompt`);
   });
 
   it("stay locked for another subdomain's or a tampered cookie", async () => {
