@@ -15,7 +15,7 @@ import { z } from "zod";
 
 import { isValidHandle } from "../../lib/handle";
 import { cleanDisplayName } from "../../lib/profile";
-import { SLUG_MAX } from "../../lib/slug";
+import { SLUG_MAX, SLUG_PATTERN } from "../../lib/slug";
 import { uuidv7 } from "./ids";
 
 // Enum values, defined once: columns, Zod schemas and UI all import these arrays.
@@ -263,10 +263,7 @@ const resourceTitle = z
   .string()
   .transform(cleanDisplayName)
   .pipe(z.string().min(1).max(RESOURCE_TITLE_MAX));
-const slug = z
-  .string()
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-  .max(SLUG_MAX);
+const slug = z.string().regex(SLUG_PATTERN).max(SLUG_MAX);
 const resourceOverrides = { blocks: blocksSchema.optional(), gates: gatesSchema.optional() };
 export const resourceInsertSchema = createInsertSchema(resources, {
   ...resourceOverrides,

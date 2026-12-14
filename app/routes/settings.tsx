@@ -8,8 +8,9 @@ import { Input } from "~/components/ui/input";
 import { handleProblem } from "~/lib/handle";
 import { BIO_MAX, cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
+import { readOnlyMessage } from "~/lib/workspace";
 import { getDb } from "~/server/db/client";
-import { deleteImage, IMAGE_MAX_BYTES, storeImage } from "~/server/images";
+import { deleteImage, imageFormTooLarge, storeImage } from "~/server/images";
 import { SOCIAL_PLATFORMS, type SocialPlatform, socialsSchema } from "~/server/db/schema";
 import { TenantConflictError, updateTenant } from "~/server/repo/tenants";
 import type { TenantScope } from "~/server/repo/scope";
@@ -24,15 +25,6 @@ const SOCIAL_LABELS: Record<SocialPlatform, string> = {
   tiktok: "TikTok",
   youtube: "YouTube",
 };
-
-const SUSPENDED = "This workspace is suspended, so its settings cannot be changed.";
-const DELETED = "This workspace is deleted, so its settings cannot be changed.";
-
-// Only an active workspace can change its settings; a deleted one keeps its handle (SPEC §5).
-function readOnlyMessage(status: string): string | null {
-  if (status === "active") return null;
-  return status === "deleted" ? DELETED : SUSPENDED;
-}
 
 // What a creator may change here; status, owner and storage are never read from the form.
 const settingsSchema = z.object({
@@ -81,9 +73,6 @@ const valuesOf = (tenant: SessionTenant): Values => ({
   socials: socialsFrom((p) => tenant.socials[p] ?? ""),
 });
 
-// The image plus multipart overhead; anything bigger is refused before the body is read.
-const MAX_BODY_BYTES = IMAGE_MAX_BYTES + 64 * 1024;
-
 const fail = (status: number, errors: Errors, values: Values) =>
   data({ saved: false, errors, values }, { status });
 
@@ -100,7 +89,7 @@ export function loader(args: Route.LoaderArgs) {
   return {
     values: valuesOf(tenant),
     avatarKey: tenant.avatarKey,
-    readOnly: readOnlyMessage(tenant.status),
+    readOnly: readOnlyMessage(tenant.status, "its settings"),
   };
 }
 
@@ -131,12 +120,11 @@ async function setAvatar(tenant: SessionTenant, scope: TenantScope, upload: File
 export async function action(args: Route.ActionArgs) {
   const { tenant, scope } = assertSettings(args);
   // A suspended workspace's dashboard is read-only (SPEC §4).
-  const readOnly = readOnlyMessage(tenant.status);
+  const readOnly = readOnlyMessage(tenant.status, "its settings");
   if (readOnly) return fail(403, { form: readOnly }, valuesOf(tenant));
 
   // Avatar uploads are the only large bodies; one without a length could be any size.
-  const length = args.request.headers.get("Content-Length");
-  if (length === null || !Number.isFinite(Number(length)) || Number(length) > MAX_BODY_BYTES) {
+  if (imageFormTooLarge(args.request)) {
     return fail(413, { avatar: "Use an image of at most 1 MB." }, valuesOf(tenant));
   }
 
