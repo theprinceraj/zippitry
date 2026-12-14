@@ -38,6 +38,7 @@ const check = (code: string) => findTenantAccess("app/routes/x.ts", code, tenant
 describe("tenant table access", () => {
   it("finds the tenant-owned tables in the schema", () => {
     expect(tenantTables).toContain("tenants");
+    expect(tenantTables).toContain("resources");
     expect(tenantTables).not.toContain("users");
   });
 

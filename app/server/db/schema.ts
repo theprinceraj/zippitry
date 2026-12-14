@@ -14,6 +14,8 @@ import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod";
 
 import { isValidHandle } from "../../lib/handle";
+import { cleanDisplayName } from "../../lib/profile";
+import { SLUG_MAX } from "../../lib/slug";
 import { uuidv7 } from "./ids";
 
 // Enum values, defined once: columns, Zod schemas and UI all import these arrays.
@@ -23,6 +25,8 @@ export const TENANT_STATUSES = ["active", "suspended", "deleted"] as const;
 export const STORAGE_MODES = ["trial", "byo"] as const;
 export const SOCIAL_PLATFORMS = ["x", "instagram", "tiktok", "youtube"] as const;
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
+export const RESOURCE_STATUSES = ["draft", "published", "suspended"] as const;
+export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
 
 // A CHECK that the column holds one of an `as const` array's values. The values are our own
 // literals, inlined because CHECK constraints cannot take bound parameters. NULL passes a
@@ -170,6 +174,69 @@ export const tenants = sqliteTable(
   ],
 );
 
+// Block content is defined by the editor issue; until then a block is any JSON object.
+export const blocksSchema = z.array(z.record(z.string(), z.unknown()));
+export type Blocks = z.infer<typeof blocksSchema>;
+
+// SPEC §5 `gates`: all must pass, in order. Social gates are honor gates (SPEC §7).
+const followByHandle = <P extends "x" | "instagram" | "tiktok">(platform: P) =>
+  z.strictObject({
+    type: z.literal("follow"),
+    platform: z.literal(platform),
+    handle: z.string().regex(SOCIAL_HANDLE_PATTERNS[platform]),
+  });
+export const gateSchema = z.union([
+  followByHandle("x"),
+  followByHandle("instagram"),
+  followByHandle("tiktok"),
+  z.strictObject({
+    type: z.literal("follow"),
+    platform: z.literal("youtube"),
+    channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/),
+  }),
+  z.strictObject({
+    type: z.literal("like"),
+    platform: z.enum(SOCIAL_PLATFORMS),
+    url: z.url({ protocol: /^https$/ }),
+  }),
+  z.strictObject({ type: z.literal("email") }),
+]);
+export const GATES_MAX = 10;
+export const gatesSchema = z.array(gateSchema).max(GATES_MAX);
+export type Gate = z.infer<typeof gateSchema>;
+
+export const RESOURCE_TITLE_MAX = 120;
+
+export const resources = sqliteTable(
+  "resources",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    // Unique within the tenant; the public URL is `<handle>.<root>/r/<slug>`.
+    slug: text("slug").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary"),
+    coverKey: text("cover_key"),
+    status: text("status", { enum: RESOURCE_STATUSES }).notNull().default("draft"),
+    blocks: text("blocks", { mode: "json" }).$type<Blocks>().notNull().default([]),
+    gates: text("gates", { mode: "json" }).$type<Gate[]>().notNull().default([]),
+    featured: integer("featured", { mode: "boolean" }).notNull().default(false),
+    sort: integer("sort").notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .default(nowMs)
+      .$onUpdateFn(() => new Date()),
+  },
+  // The unique index leads with tenant_id, so it is also the tenant_id index.
+  (t) => [
+    uniqueIndex("resources_tenant_slug_unique").on(t.tenantId, t.slug),
+    check("resources_status", oneOf(t.status, RESOURCE_STATUSES)),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.
@@ -190,4 +257,24 @@ export const tenantInsertSchema = createInsertSchema(tenants, tenantOverrides);
 export const tenantUpdateSchema = createUpdateSchema(tenants, {
   ...tenantOverrides,
   handle: handle.optional(),
+});
+// Titles are cleaned like display names: invisible characters removed, then trimmed.
+const resourceTitle = z
+  .string()
+  .transform(cleanDisplayName)
+  .pipe(z.string().min(1).max(RESOURCE_TITLE_MAX));
+const slug = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .max(SLUG_MAX);
+const resourceOverrides = { blocks: blocksSchema.optional(), gates: gatesSchema.optional() };
+export const resourceInsertSchema = createInsertSchema(resources, {
+  ...resourceOverrides,
+  title: resourceTitle,
+  slug,
+});
+export const resourceUpdateSchema = createUpdateSchema(resources, {
+  ...resourceOverrides,
+  title: resourceTitle.optional(),
+  slug: slug.optional(),
 });
