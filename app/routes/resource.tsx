@@ -271,9 +271,12 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
   const gateEdit = actionData?.gateEdit;
   return (
     <main className="mx-auto max-w-xl p-8">
-      <p>
-        <Link to="/" className="text-sm text-muted underline">
+      <p className="flex justify-between gap-3 text-sm">
+        <Link to="/" className="text-muted underline">
           Back to dashboard
+        </Link>
+        <Link to={`/resources/${loaderData.id}/preview`} className="font-medium underline">
+          Preview
         </Link>
       </p>
       <Card className="mt-4">

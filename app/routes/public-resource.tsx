@@ -1,0 +1,71 @@
+import { data } from "react-router";
+
+import { ResourceView, type ResourceViewData } from "~/components/resource-view";
+import { normalizeLegacyBlocks, visibleBlocks } from "~/lib/blocks";
+import { siteContext } from "~/lib/site";
+import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
+import { getPublishedResourceBySlug } from "~/server/repo/resources";
+
+import type { Route } from "./+types/public-resource";
+
+const notFound = () => new Response("Not Found", { status: 404 });
+
+// `<handle>.<root>/r/:slug` (SPEC §8): a published resource, anonymous like the profile (no
+// session, no cookie). Drafts, suspended and unknown slugs are 404; other hosts have no /r/.
+export async function loader({ context, request, params }: Route.LoaderArgs) {
+  const site = context.get(siteContext);
+  if (site.kind !== "creator") throw notFound();
+  const { tenant, scope, db } = await creatorTenant(site.handle);
+  const resource = await getPublishedResourceBySlug(scope, db, params.slug);
+  if (!resource) throw notFound();
+  // Only public fields leave the server, and no gated block (gates and unlock are M9).
+  const view: ResourceViewData = {
+    creator: {
+      handle: tenant.handle,
+      displayName: tenant.displayName,
+      avatarKey: tenant.avatarKey,
+    },
+    profileHref: "/",
+    title: resource.title,
+    summary: resource.summary,
+    coverKey: resource.coverKey,
+    blocks: visibleBlocks(normalizeLegacyBlocks(resource.blocks), false),
+  };
+  // Absolute URLs for link previews, from the request origin (the root domain is config).
+  const origin = new URL(request.url).origin;
+  const imageKey = resource.coverKey ?? tenant.avatarKey;
+  return data(
+    {
+      view,
+      url: `${origin}/r/${resource.slug}`,
+      image: imageKey ? `${origin}/_img/${imageKey}` : null,
+    },
+    { headers: { "Cache-Control": CREATOR_CACHE_CONTROL } },
+  );
+}
+
+// Keeps the root's Vary: Cookie and adds the loader's Cache-Control (200 only: errors skip it).
+export const headers = loaderCacheControl;
+
+export function meta({ loaderData }: Route.MetaArgs) {
+  if (!loaderData) return [{ title: "Zippitry" }];
+  const { view, url, image } = loaderData;
+  const name = view.creator.displayName;
+  const title = `${view.title} · ${name}`;
+  const description = view.summary ?? `A resource from ${name} on Zippitry.`;
+  return [
+    { title },
+    { name: "description", content: description },
+    { property: "og:type", content: "article" },
+    { property: "og:title", content: title },
+    { property: "og:description", content: description },
+    { property: "og:url", content: url },
+    ...(image ? [{ property: "og:image", content: image }] : []),
+    // The large card only has a picture worth it when there is a cover.
+    { name: "twitter:card", content: view.coverKey ? "summary_large_image" : "summary" },
+  ];
+}
+
+export default function PublicResource({ loaderData }: Route.ComponentProps) {
+  return <ResourceView view={loaderData.view} />;
+}

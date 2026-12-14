@@ -8,34 +8,18 @@ import { Pill, type PillProps } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { cleanDisplayName } from "~/lib/profile";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
+import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
 import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
 import { createResource, listPublishedResources, listResources } from "~/server/repo/resources";
-import { tenantScope } from "~/server/repo/scope";
-import { findTenantByHandle, getTenant } from "~/server/repo/tenants";
 import { requireWorkspace } from "~/server/session";
 
 import type { Route } from "./+types/home";
 
-const notFound = () => new Response("Not Found", { status: 404 });
-
-// `<handle>.<root>/` (SPEC §4, §8): anonymous, so no session lookup. The handle lookup (KV-cached)
-// gives the scope; the row read through it has the current status, which wins over the cache.
+// `<handle>.<root>/` (SPEC §8): the profile and its published resources.
 async function creatorProfile(request: Request, handle: string) {
-  const ctx = { db: getDb(env.DB), kv: env.KV };
-  const ref = await findTenantByHandle(ctx, handle);
-  if (!ref || ref.status === "deleted") throw notFound();
-  if (ref.status === "suspended") throw new Response("Unavailable", { status: 451 });
-  const scope = tenantScope(ref.id);
-  const [tenant, resources] = await Promise.all([
-    getTenant(scope, ctx),
-    listPublishedResources(scope, ctx.db),
-  ]);
-  // A stale handle cache can still point at a tenant that renamed away.
-  if (!tenant || tenant.status === "deleted" || tenant.handle !== handle.toLowerCase()) {
-    throw notFound();
-  }
-  if (tenant.status === "suspended") throw new Response("Unavailable", { status: 451 });
+  const { tenant, scope, db } = await creatorTenant(handle);
+  const resources = await listPublishedResources(scope, db);
   // Only public fields leave the server.
   const profile: CreatorProfileData = {
     handle: tenant.handle,
@@ -53,11 +37,6 @@ async function creatorProfile(request: Request, handle: string) {
     image: tenant.avatarKey ? `${origin}/_img/${tenant.avatarKey}` : null,
   };
 }
-
-// The creator profile is the same for every visitor (no session, no unlock state), so browsers
-// may keep it for a minute; Vary: Cookie from the root still separates the theme cookie's
-// variants. 60 s matches the handle cache, so edits show within the lag SPEC §4 already allows.
-const CREATOR_CACHE_CONTROL = "public, max-age=60";
 
 // `/` on every host; which page it is depends on the host (SPEC §9).
 // The dashboard needs a signed-in creator with a workspace: signed-out visitors go to /login,
@@ -88,12 +67,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 }
 
 // Keeps the root's Vary: Cookie and adds the loader's Cache-Control (creator profile only).
-export const headers: Route.HeadersFunction = ({ parentHeaders, loaderHeaders }) => {
-  const merged = new Headers(parentHeaders);
-  const cacheControl = loaderHeaders.get("Cache-Control");
-  if (cacheControl) merged.set("Cache-Control", cacheControl);
-  return merged;
-};
+export const headers = loaderCacheControl;
 
 // Dashboard only: create a draft resource from its title, then show it in the list.
 export async function action({ context, request }: Route.ActionArgs) {

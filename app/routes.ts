@@ -17,6 +17,10 @@ export default [
   route("settings", "routes/settings.tsx"),
   // app.<root> only: edit, publish, cover and delete one of the workspace's resources.
   route("resources/:id", "routes/resource.tsx"),
+  // app.<root> only: the creator's own resource as its public page shows it, in any status.
+  route("resources/:id/preview", "routes/resource-preview.tsx"),
+  // <handle>.<root> only: a published resource's public page.
+  route("r/:slug", "routes/public-resource.tsx"),
   // Sign in with Google: start (redirect to Google) and callback.
   route("auth/google", "routes/auth-google.ts"),
   route("auth/google/callback", "routes/auth-google-callback.ts"),
