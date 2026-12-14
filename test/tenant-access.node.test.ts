@@ -69,6 +69,12 @@ describe("tenant table access", () => {
       "app/routes/fixture.ts:24 queries tenant table `resources` via db.query",
       "app/routes/fixture.ts:26 reads the schema via `._.fullSchema`",
       "app/routes/fixture.ts:27 reads the schema via `._.schema`",
+      "app/routes/fixture.ts:29 runs raw SQL on tenant table `tenants`",
+      "app/routes/fixture.ts:30 runs raw SQL on tenant table `resources`",
+      "app/routes/fixture.ts:31 runs raw SQL on tenant table `tenants`",
+      "app/routes/fixture.ts:32 runs raw SQL on tenant table `tenants`",
+      "app/routes/fixture.ts:33 runs raw SQL on tenant table `resources`",
+      "app/routes/fixture.ts:36 queries tenant table `resources` via db.query",
     ]);
   });
 
@@ -91,7 +97,29 @@ describe("tenant table access", () => {
     ]);
   });
 
+  it("follows aliases of drizzle-orm's sql tag", () => {
+    expect(
+      check(
+        'import { sql as s } from "drizzle-orm";\ns`DELETE FROM tenants`;\ns.raw("DELETE FROM tenants");',
+      ),
+    ).toEqual([
+      "app/routes/x.ts:2 runs raw SQL on tenant table `tenants`",
+      "app/routes/x.ts:3 runs raw SQL on tenant table `tenants`",
+    ]);
+    expect(check('import * as d from "drizzle-orm";\nd.sql`DELETE FROM resources`;')).toEqual([
+      "app/routes/x.ts:2 runs raw SQL on tenant table `resources`",
+    ]);
+  });
+
+  it("reports raw SQL once when one call wraps another", () => {
+    expect(check('Promise.all([d1.prepare("SELECT * FROM tenants")]);')).toEqual([
+      "app/routes/x.ts:1 runs raw SQL on tenant table `tenants`",
+    ]);
+  });
+
   it("ignores raw SQL that names no tenant table", () => {
+    expect(check('const Q = "SELECT * FROM users"; d1.prepare(Q);')).toEqual([]);
+    expect(check('form.get("resources"); map.values();')).toEqual([]);
     expect(check('d1.prepare("SELECT * FROM users WHERE id = ?");')).toEqual([]);
     expect(check('d1.prepare("SELECT * FROM tenants_archive");')).toEqual([]);
     expect(check('/resources/.exec("tenants and resources");')).toEqual([]);
@@ -103,6 +131,10 @@ describe("tenant table access", () => {
       "app/routes/x.ts:1 queries tenant table `tenants` via db.query",
     ]);
     expect(check('const { "resources": r } = db.query;')).toEqual([
+      "app/routes/x.ts:1 queries tenant table `resources` via db.query",
+    ]);
+    expect(check("(db as Db).query!.tenants; (db.query as Q)['resources'];")).toEqual([
+      "app/routes/x.ts:1 queries tenant table `tenants` via db.query",
       "app/routes/x.ts:1 queries tenant table `resources` via db.query",
     ]);
   });

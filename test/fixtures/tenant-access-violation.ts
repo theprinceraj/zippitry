@@ -25,3 +25,15 @@ export const aliased = (db: Db) => {
 };
 export const fullSchema = (db: Db) => db._.fullSchema;
 export const internalSchema = (db: Db) => db._.schema;
+const SELECT_TENANTS = "SELECT * FROM tenants";
+export const constant = (d1: D1Database) => d1.prepare(SELECT_TENANTS);
+export const run = (db: Db) => db.run("DELETE FROM resources");
+export const many = (db: Db) => db.all(`SELECT id FROM tenants`);
+export const single = (db: Db) => db.get(SELECT_TENANTS);
+export const rows = (db: Db) => db.values("SELECT slug FROM resources");
+export const nested = (db: Db) => {
+  const {
+    query: { resources },
+  } = db;
+  return resources.findMany();
+};

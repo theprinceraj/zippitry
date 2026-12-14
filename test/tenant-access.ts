@@ -27,17 +27,42 @@ function resolveSpecifier(fromPath: string, specifier: string): string | null {
   return out.join("/").replace(EXTENSION, "");
 }
 
-// The text of every string literal in an expression, so `"FROM " + "tenants"` and template
-// literals with `${}` values are read as the SQL they build.
-function stringText(node: ts.Node): string {
+// D1 and Drizzle methods that take SQL text: `env.DB.prepare`/`exec`, `db.run/all/get/values`.
+const SQL_METHODS = new Set(["prepare", "exec", "run", "all", "get", "values"]);
+
+// The text of every string literal in an expression, so `"FROM " + "tenants"`, template literals
+// with `${}` values and same-file `const` strings are read as the SQL they build. Tagged
+// templates and calls are skipped: they are checked on their own.
+function stringText(
+  node: ts.Node,
+  consts: Map<string, ts.Expression>,
+  seen = new Set<string>(),
+): string {
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isTemplateExpression(node))
     return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(" ");
+  if (ts.isTaggedTemplateExpression(node) || ts.isCallExpression(node)) return "";
+  const init = ts.isIdentifier(node) ? consts.get(node.text) : undefined;
+  if (init && ts.isIdentifier(node) && !seen.has(node.text))
+    return stringText(init, consts, new Set(seen).add(node.text));
   let out = "";
   ts.forEachChild(node, (child) => {
-    out += stringText(child);
+    out += stringText(child, consts, seen);
   });
   return out;
+}
+
+// `(db as Db).query!` is still `db.query`.
+function unwrap(node: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  )
+    node = node.expression;
+  return node;
 }
 
 export function findTenantAccess(path: string, code: string, tenantTables: Set<string>): string[] {
@@ -56,14 +81,23 @@ export function findTenantAccess(path: string, code: string, tenantTables: Set<s
     ts.isStringLiteralLike(spec) &&
     resolveSpecifier(path, spec.text) === SCHEMA_MODULE;
 
-  // Local names bound to `db.query` (`const q = db.query`, `const { query } = db`) and to schema
-  // imports (`import * as schema`, `import { tenants as t }`).
+  // Local names bound to `db.query` (`const q = db.query`, `const { query } = db`), to schema
+  // imports (`import * as schema`, `import { tenants as t }`), to drizzle-orm's `sql` tag
+  // (`import { sql as s }`) and to `const` initializers (for SQL kept in a constant).
   const queryAliases = new Set<string>();
   const schemaImports = new Map<string, string | null>();
+  const sqlTags = new Set(["sql"]);
+  const consts = new Map<string, ts.Expression>();
   const collect = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && node.initializer) {
       if (ts.isIdentifier(node.name) && isQueryAccess(node.initializer))
         queryAliases.add(node.name.text);
+      if (
+        ts.isIdentifier(node.name) &&
+        ts.isVariableDeclarationList(node.parent) &&
+        node.parent.flags & ts.NodeFlags.Const
+      )
+        consts.set(node.name.text, node.initializer);
       if (ts.isObjectBindingPattern(node.name)) {
         for (const el of node.name.elements) {
           const key = el.propertyName ?? el.name;
@@ -78,14 +112,44 @@ export function findTenantAccess(path: string, code: string, tenantTables: Set<s
         for (const el of bindings.elements)
           if (!el.isTypeOnly) schemaImports.set(el.name.text, (el.propertyName ?? el.name).text);
       }
+    } else if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.moduleSpecifier.text.startsWith("drizzle-orm")
+    ) {
+      const bindings = node.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const el of bindings.elements)
+          if ((el.propertyName ?? el.name).text === "sql") sqlTags.add(el.name.text);
+      }
     }
     ts.forEachChild(node, collect);
   };
-  const isQueryAccess = (node: ts.Expression): boolean =>
-    (ts.isPropertyAccessExpression(node) && node.name.text === "query") ||
-    (ts.isIdentifier(node) && queryAliases.has(node.text));
+  const isQueryAccess = (expr: ts.Expression): boolean => {
+    const node = unwrap(expr);
+    return (
+      (ts.isPropertyAccessExpression(node) && node.name.text === "query") ||
+      (ts.isIdentifier(node) && queryAliases.has(node.text))
+    );
+  };
+  // `sql`, an alias of it, or `<namespace>.sql`.
+  const isSqlTag = (node: ts.Expression) =>
+    (ts.isIdentifier(node) && sqlTags.has(node.text)) ||
+    (ts.isPropertyAccessExpression(node) &&
+      node.name.text === "sql" &&
+      ts.isIdentifier(node.expression));
+  // `const { tenants } = db.query`, and `{ query: { tenants } }` nested in any pattern.
+  const reportQueryBinding = (pattern: ts.ObjectBindingPattern, fromQuery: boolean) => {
+    for (const el of pattern.elements) {
+      const key = el.propertyName ?? el.name;
+      const text = ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : undefined;
+      if (fromQuery && text !== undefined && tenantTables.has(text))
+        report(el, `queries tenant table \`${text}\` via db.query`);
+      if (ts.isObjectBindingPattern(el.name)) reportQueryBinding(el.name, text === "query");
+    }
+  };
   const reportSql = (node: ts.Node) => {
-    const text = stringText(node);
+    const text = stringText(node, consts);
     for (const table of tenantTables)
       if (sqlNames(table).test(text)) report(node, `runs raw SQL on tenant table \`${table}\``);
   };
@@ -158,14 +222,9 @@ export function findTenantAccess(path: string, code: string, tenantTables: Set<s
     } else if (
       ts.isVariableDeclaration(node) &&
       ts.isObjectBindingPattern(node.name) &&
-      node.initializer &&
-      isQueryAccess(node.initializer)
+      node.initializer
     ) {
-      for (const el of node.name.elements) {
-        const key = el.propertyName ?? el.name;
-        if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && tenantTables.has(key.text))
-          report(el, `queries tenant table \`${key.text}\` via db.query`);
-      }
+      reportQueryBinding(node.name, isQueryAccess(node.initializer));
     } else if (
       ts.isPropertyAccessExpression(node) &&
       (node.name.text === "fullSchema" || node.name.text === "schema") &&
@@ -177,18 +236,11 @@ export function findTenantAccess(path: string, code: string, tenantTables: Set<s
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
       node.arguments[0] !== undefined &&
-      (node.expression.name.text === "prepare" ||
-        node.expression.name.text === "exec" ||
-        (node.expression.name.text === "raw" &&
-          ts.isIdentifier(node.expression.expression) &&
-          node.expression.expression.text === "sql"))
+      (SQL_METHODS.has(node.expression.name.text) ||
+        (node.expression.name.text === "raw" && isSqlTag(node.expression.expression)))
     ) {
       reportSql(node.arguments[0]);
-    } else if (
-      ts.isTaggedTemplateExpression(node) &&
-      ts.isIdentifier(node.tag) &&
-      node.tag.text === "sql"
-    ) {
+    } else if (ts.isTaggedTemplateExpression(node) && isSqlTag(node.tag)) {
       reportSql(node.template);
     }
     ts.forEachChild(node, visit);

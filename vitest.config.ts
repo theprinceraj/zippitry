@@ -12,7 +12,8 @@ declare global {
 }
 declare module "vite" {
   interface UserConfig {
-    // Set by reactRouter()'s config hook; not part of its public types.
+    // Private: set by reactRouter()'s config hook, not in its public types. Recheck this plugin
+    // when upgrading @react-router/dev.
     __reactRouterBuildContext?: { close: () => Promise<void> };
   }
 }
