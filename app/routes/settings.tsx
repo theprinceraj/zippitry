@@ -9,8 +9,10 @@ import { handleProblem } from "~/lib/handle";
 import { BIO_MAX, cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
+import { deleteImage, IMAGE_MAX_BYTES, storeImage } from "~/server/images";
 import { SOCIAL_PLATFORMS, type SocialPlatform, socialsSchema } from "~/server/db/schema";
 import { TenantConflictError, updateTenant } from "~/server/repo/tenants";
+import type { TenantScope } from "~/server/repo/scope";
 import type { SessionTenant } from "~/server/repo/sessions";
 import { requireWorkspace } from "~/server/session";
 
@@ -79,6 +81,9 @@ const valuesOf = (tenant: SessionTenant): Values => ({
   socials: socialsFrom((p) => tenant.socials[p] ?? ""),
 });
 
+// The image plus multipart overhead; anything bigger is refused before the body is read.
+const MAX_BODY_BYTES = IMAGE_MAX_BYTES + 64 * 1024;
+
 const fail = (status: number, errors: Errors, values: Values) =>
   data({ saved: false, errors, values }, { status });
 
@@ -92,7 +97,35 @@ function assertSettings({ context, request }: Route.LoaderArgs | Route.ActionArg
 
 export function loader(args: Route.LoaderArgs) {
   const { tenant } = assertSettings(args);
-  return { values: valuesOf(tenant), readOnly: readOnlyMessage(tenant.status) };
+  return {
+    values: valuesOf(tenant),
+    avatarKey: tenant.avatarKey,
+    readOnly: readOnlyMessage(tenant.status),
+  };
+}
+
+// Sets (a new upload) or clears (null) the avatar. The old object is deleted only after the
+// row points away from it, so a failed save never leaves the profile with a missing image.
+async function setAvatar(tenant: SessionTenant, scope: TenantScope, upload: File | null) {
+  let avatarKey: string | null = null;
+  if (upload) {
+    const stored = await storeImage(env, tenant.id, "avatar", upload);
+    if (!stored.ok) return fail(400, { avatar: stored.error }, valuesOf(tenant));
+    avatarKey = stored.key;
+  }
+  const row = await updateTenant(scope, { db: getDb(env.DB), kv: env.KV }, { avatarKey }).catch(
+    async (error: unknown) => {
+      if (avatarKey) await deleteImage(env, avatarKey);
+      throw error;
+    },
+  );
+  if (!row) {
+    if (avatarKey) await deleteImage(env, avatarKey);
+    throw new Response("Not Found", { status: 404 });
+  }
+  if (tenant.avatarKey) await deleteImage(env, tenant.avatarKey);
+  const errors: Errors = {};
+  return data({ saved: true, errors, values: valuesOf(row) });
 }
 
 export async function action(args: Route.ActionArgs) {
@@ -101,11 +134,25 @@ export async function action(args: Route.ActionArgs) {
   const readOnly = readOnlyMessage(tenant.status);
   if (readOnly) return fail(403, { form: readOnly }, valuesOf(tenant));
 
+  // Avatar uploads are the only large bodies; one without a length could be any size.
+  const length = args.request.headers.get("Content-Length");
+  if (length === null || Number(length) > MAX_BODY_BYTES) {
+    return fail(413, { avatar: "Use an image of at most 1 MB." }, valuesOf(tenant));
+  }
+
   const form = await args.request.formData();
   const field = (name: string) => {
     const value = form.get(name);
     return typeof value === "string" ? value : "";
   };
+  if (field("intent") === "remove-avatar") return setAvatar(tenant, scope, null);
+  if (field("intent") === "avatar") {
+    const upload = form.get("avatar");
+    if (!(upload instanceof File)) {
+      return fail(400, { avatar: "Choose an image to upload." }, valuesOf(tenant));
+    }
+    return setAvatar(tenant, scope, upload);
+  }
   // Socials are bare handles: trimmed, one leading "@" dropped. Empty removes the link.
   const socials = socialsFrom((p) => field(`socials.${p}`).trim().replace(/^@/, "").trim());
   const values: Values = {
@@ -167,6 +214,45 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
             Saved.
           </p>
         )}
+        <section className="mt-6 flex items-center gap-4">
+          {loaderData.avatarKey ? (
+            <img
+              src={`/_img/${loaderData.avatarKey}`}
+              alt="Your avatar"
+              width={64}
+              height={64}
+              className="size-16 rounded-full object-cover"
+            />
+          ) : (
+            <div aria-hidden className="size-16 rounded-full bg-subtle" />
+          )}
+          <fieldset disabled={readOnly !== null} className="grid gap-2">
+            <Form method="post" encType="multipart/form-data" className="flex items-end gap-2">
+              <input type="hidden" name="intent" value="avatar" />
+              <Input
+                label="Avatar"
+                name="avatar"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                error={errors.avatar}
+                hint="PNG, JPEG or WebP, up to 1 MB."
+                required
+                className="py-2"
+              />
+              <Button type="submit" variant="secondary">
+                Upload
+              </Button>
+            </Form>
+            {loaderData.avatarKey && (
+              <Form method="post">
+                <input type="hidden" name="intent" value="remove-avatar" />
+                <Button type="submit" variant="ghost" size="sm">
+                  Remove avatar
+                </Button>
+              </Form>
+            )}
+          </fieldset>
+        </section>
         <Form method="post" className="mt-6">
           <fieldset disabled={readOnly !== null} className="grid gap-4">
             <Input
