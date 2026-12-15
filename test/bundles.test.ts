@@ -610,7 +610,7 @@ describe("the zip", () => {
 });
 
 // The dashboard and R2, as the browser sees them. Records what the browser sends.
-function browser(putStatus: number) {
+function browser(putStatus: number, failedCompletes = 0) {
   const posts: Record<string, unknown>[] = [];
   const puts: { url: string; body: unknown; headers: unknown }[] = [];
   const answers: Record<string, unknown> = {
@@ -631,6 +631,9 @@ function browser(putStatus: number) {
     const intent = init.body.get("intent");
     const fields = Object.fromEntries(init.body);
     posts.push({ path: url, ...fields });
+    if (intent === "complete" && failedCompletes-- > 0) {
+      return Promise.resolve(Response.json({ error: "down" }, { status: 502 }));
+    }
     return Promise.resolve(Response.json((typeof intent === "string" && answers[intent]) || {}));
   });
   return { posts, puts };
@@ -654,6 +657,12 @@ describe("buildBundle", () => {
       { path, intent: "bundle-start", files: "1,2", size: String(body.length) },
       { path, intent: "complete", fileId: "z" },
     ]);
+  });
+
+  it("confirms again after a failure that may pass, keeping the zip", async () => {
+    const { posts } = browser(200, 1);
+    await buildBundle("r");
+    expect(posts.slice(2).map((sent) => sent.intent)).toEqual(["complete", "complete"]);
   });
 
   it("cancels the upload when it fails", async () => {

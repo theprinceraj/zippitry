@@ -2,6 +2,7 @@
 // and the zip goes back to it on presigned URLs, so no bytes pass through the Worker.
 import { z } from "zod";
 
+import { withRetry } from "~/lib/multipart-upload";
 import { FALLBACK, post } from "./file-uploader";
 
 const sources = z.object({
@@ -75,7 +76,7 @@ export async function buildBundle(resourceId: string) {
   });
   try {
     await transfer(url, { method: "PUT", headers, body: zip }, "The zip could not be uploaded.");
-    await post(resourceId, { intent: "complete", fileId });
+    await withRetry(() => post(resourceId, { intent: "complete", fileId }));
   } catch (error) {
     // Cancels it, so another attempt can start.
     await post(resourceId, { intent: "remove", fileId }).catch(() => {});

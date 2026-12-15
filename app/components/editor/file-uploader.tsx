@@ -1,52 +1,67 @@
 // The file-list block's body in the editor: the resource's files, an upload button and a progress
-// bar per upload. Bytes go from the browser straight to R2 on a presigned URL (SPEC §6.3).
+// bar per upload. Bytes go from the browser straight to R2 on presigned URLs (SPEC §6.3).
 import { useContext, useId, useState } from "react";
 import { useRevalidator } from "react-router";
 import { z } from "zod";
 
 import { Button } from "~/components/ui/button";
 import { formatBytes } from "~/lib/format-bytes";
+import { NoRetryError, uploadParts, withRetry } from "~/lib/multipart-upload";
 import { ResourceFilesContext } from "./files-context";
 
 type Upload = { key: string; name: string; loaded: number; total: number; error?: string };
 
 const failed = z.object({ error: z.string() });
-const started = z.object({
-  fileId: z.string(),
-  url: z.string(),
-  headers: z.record(z.string(), z.string()),
-});
+const started = z.union([
+  z.object({
+    fileId: z.string(),
+    url: z.string(),
+    headers: z.record(z.string(), z.string()),
+  }),
+  z.object({ fileId: z.string(), uploadId: z.string(), partSize: z.number().positive() }),
+]);
+const signedPart = z.object({ url: z.string() });
 export const FALLBACK = "Something went wrong. Try again.";
 
+// A 4xx answer is final; a network error or a 5xx may pass.
 export async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
   const body = new FormData();
   for (const [name, value] of Object.entries(fields)) body.append(name, value);
   const res = await fetch(`/resources/${resourceId}/files`, { method: "POST", body });
   const json: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(failed.safeParse(json).data?.error ?? FALLBACK);
+  if (!res.ok) {
+    const message = failed.safeParse(json).data?.error ?? FALLBACK;
+    throw res.status < 500 ? new NoRetryError(message) : new Error(message);
+  }
   return json;
 }
 
 // XMLHttpRequest, not fetch: only it reports upload progress.
-// The URL is signed for these exact headers (and the file's length), so they are sent as given.
+// The URL is signed for these exact headers (and the body's length), so they are sent as given.
+// Resolves to the ETag header, which only a multipart upload needs.
 function put(
   url: string,
   headers: Record<string, string>,
-  file: File,
+  body: Blob,
   onProgress: (loaded: number) => void,
+  signal?: AbortSignal,
 ) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string | null>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.upload.addEventListener("progress", (event) => onProgress(event.loaded));
     xhr.addEventListener("load", () =>
-      xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(FALLBACK)),
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve(xhr.getResponseHeader("ETag"))
+        : reject(new Error(FALLBACK)),
     );
     xhr.addEventListener("error", () =>
       reject(new Error("The upload was interrupted. Try again.")),
     );
-    xhr.send(file);
+    xhr.addEventListener("abort", () => reject(new Error("The upload was stopped.")));
+    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(body);
   });
 }
 
@@ -84,6 +99,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
     setUploads((all) => [...all, { key, name: file.name, loaded: 0, total: file.size }]);
     onUpload(1);
     let fileId: string | undefined;
+    let multipart: Record<string, string> = {};
     try {
       const start = started.parse(
         await post(resourceId, {
@@ -94,14 +110,36 @@ export function FileUploader({ editable }: { editable: boolean }) {
         }),
       );
       fileId = start.fileId;
-      await put(start.url, start.headers, file, (loaded) => update(key, { loaded }));
-      await post(resourceId, { intent: "complete", fileId });
+      let confirm: Record<string, string> = { intent: "complete", fileId };
+      const onProgress = (loaded: number) => update(key, { loaded });
+      if ("uploadId" in start) {
+        const ids = { fileId: start.fileId, uploadId: start.uploadId };
+        multipart = { uploadId: start.uploadId };
+        const etags = await uploadParts({
+          file,
+          partSize: start.partSize,
+          signPart: async (partNumber) => {
+            const fields = { intent: "part", ...ids, partNumber: String(partNumber) };
+            return signedPart.parse(await post(resourceId, fields)).url;
+          },
+          put: (url, body, onPart, signal) => put(url, {}, body, onPart, signal),
+          onProgress,
+        });
+        confirm = { ...confirm, ...multipart, etags: JSON.stringify(etags) };
+      } else {
+        await put(start.url, start.headers, file, onProgress);
+      }
+      // The bytes are stored by now, so a passing failure must not throw them away.
+      await withRetry(() => post(resourceId, confirm));
       setUploads((all) => all.filter((u) => u.key !== key));
       await revalidate();
     } catch (error) {
       update(key, { error: messageOf(error) });
       // Cancels it, so its reserved quota is given back once the URL is dead (SPEC §6.2).
-      if (fileId) await post(resourceId, { intent: "remove", fileId }).catch(() => {});
+      // A multipart upload is aborted with it.
+      if (fileId) {
+        await post(resourceId, { intent: "remove", fileId, ...multipart }).catch(() => {});
+      }
     } finally {
       onUpload(-1);
     }

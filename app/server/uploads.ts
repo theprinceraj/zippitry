@@ -10,6 +10,17 @@ import { FILE_NAME_MAX } from "./db/schema";
 import { logError } from "./log";
 import { dropBundlesFor } from "./repo/bundles";
 import {
+  abortMultipart,
+  completeMultipart,
+  createMultipart,
+  isUploadId,
+  MULTIPART_THRESHOLD_BYTES,
+  parseEtags,
+  PART_SIZE_BYTES,
+  type Signer,
+  signPart,
+} from "./multipart";
+import {
   confirmTrialFile,
   DELETION_BATCH_SIZE,
   finishDeletions,
@@ -177,7 +188,53 @@ export async function processDueDeletions(
 }
 
 export type UploadRequest = { name: string; size: number; mime: string };
-type StartedUpload = { ok: true; fileId: string; url: string; headers: Record<string, string> };
+type SignedUpload =
+  | { url: string; headers: Record<string, string> }
+  | { uploadId: string; partSize: number };
+type StartedUpload = { ok: true; fileId: string } & SignedUpload;
+
+// How the browser sends a file of `size` bytes: one PUT, or parts above the multipart threshold.
+export async function signUpload(
+  signer: Signer,
+  key: string,
+  size: number,
+  mime: string,
+): Promise<SignedUpload> {
+  if (size > MULTIPART_THRESHOLD_BYTES) {
+    return { uploadId: await createMultipart(signer, key, mime), partSize: PART_SIZE_BYTES };
+  }
+  const url = signer.objectUrl(key);
+  url.searchParams.set("X-Amz-Expires", String(UPLOAD_URL_TTL_SECONDS));
+  const signed = await signer.client.sign(url, {
+    method: "PUT",
+    headers: { "Content-Length": String(size), "Content-Type": mime },
+    aws: { signQuery: true, allHeaders: true },
+  });
+  return { url: signed.url, headers: { "Content-Type": mime } };
+}
+
+// Signs the upload, then records the file and reserves its size; null when `quota` has no room.
+// In this order a failure to sign, or to create a multipart upload on R2, leaves nothing to give
+// back, and a multipart upload that gets no reservation is aborted.
+export async function signAndReserve(
+  signer: Signer,
+  scope: TenantScope,
+  db: Db,
+  row: Parameters<typeof reserveTrialFile>[2],
+  quota: number,
+  bundleOf?: string[],
+): Promise<SignedUpload | null> {
+  const upload = await signUpload(signer, row.objectKey, row.size, row.mime);
+  let reserved;
+  try {
+    reserved = await reserveTrialFile(scope, db, row, quota, bundleOf);
+  } finally {
+    if (!reserved && "uploadId" in upload) {
+      await abortMultipart(signer, row.objectKey, upload.uploadId);
+    }
+  }
+  return reserved ? upload : null;
+}
 
 // Signs a PUT for exactly the declared size and type, then reserves that size against the quota
 // and records the file as `uploading`: R2 refuses a body of another length, so the reservation is
@@ -215,51 +272,89 @@ export async function startTrialUpload(
   const mime = MIME_PATTERN.test(request.mime)
     ? request.mime.toLowerCase()
     : "application/octet-stream";
-  const url = signer.objectUrl(key);
-  url.searchParams.set("X-Amz-Expires", String(UPLOAD_URL_TTL_SECONDS));
-  const signed = await signer.client.sign(url, {
-    method: "PUT",
-    headers: { "Content-Length": String(request.size), "Content-Type": mime },
-    aws: { signQuery: true, allHeaders: true },
-  });
   // Space from uploads abandoned or files removed earlier may be free by now. The workspace's own
   // are queued here, so another's backlog in the daily sweep cannot keep them reserved.
   await queueStaleUploads(scope, db, Date.now(), UPLOAD_GRACE_MS);
   const { behind } = await processDueDeletions(env, scope, db);
   const values = { id: fileId, resourceId, objectKey: key, name, size: request.size, mime };
-  const reserve = () => reserveTrialFile(scope, db, values, TRIAL_QUOTA_BYTES, bundleOf);
-  let row = await reserve();
+  const reserve = () => signAndReserve(signer, scope, db, values, TRIAL_QUOTA_BYTES, bundleOf);
+  let upload = await reserve();
   // A creator's files come before "Download all" zips (SPEC §6.2). Not while earlier deletions
   // are still waiting: the zips' space would not be free in this request.
-  if (!row && !bundleOf && !behind) {
+  if (!upload && !bundleOf && !behind) {
     const room = await dropBundlesFor(scope, db, request.size, TRIAL_QUOTA_BYTES, UPLOAD_GRACE_MS);
     if (room instanceof Date) return failure(413, zipInTheWay(room));
     if (room) {
       await processDueDeletions(env, scope, db);
-      row = await reserve();
+      upload = await reserve();
     }
   }
-  if (!row) return failure(413, OVER_QUOTA);
-  return { ok: true, fileId, url: signed.url, headers: { "Content-Type": mime } };
+  return upload ? { ok: true, fileId, ...upload } : failure(413, OVER_QUOTA);
 }
 
 type FileRow = NonNullable<Awaited<ReturnType<typeof getFile>>>;
 const publicFile = (row: FileRow) => ({ id: row.id, name: row.name, size: row.size });
 
-// After the browser's PUT: a HEAD gives the real size, which replaces the reservation. An object
-// past the quota is removed like any other file (SPEC §6.2).
+// Signs the PUT of one part of a multipart upload, asked for just before the part is sent so a
+// slow upload does not outlive its URLs. The key comes from the file's row, never the browser.
+export async function signTrialPart(
+  env: TrialEnv,
+  scope: TenantScope,
+  db: Db,
+  resourceId: string,
+  fileId: string,
+  uploadId: string,
+  partNumber: number,
+): Promise<{ ok: true; url: string } | Failure> {
+  const file = await getFile(scope, db, fileId);
+  if (!file || file.resourceId !== resourceId || file.status !== "uploading") {
+    return failure(404, "This upload no longer exists.");
+  }
+  if (file.size <= MULTIPART_THRESHOLD_BYTES || !isUploadId(uploadId)) {
+    return failure(400, "This file is not uploaded in parts.");
+  }
+  const signer = trialSigner(env);
+  if (!signer) return failure(503, NOT_CONFIGURED);
+  const url = await signPart(signer, file.objectKey, uploadId, file.size, partNumber);
+  return url ? { ok: true, url } : failure(400, "This file has no such part.");
+}
+
+// After the browser's PUT, or its parts, which are joined first: a HEAD gives the real size, which
+// replaces the reservation. An object past the quota is removed like any other file (SPEC §6.2).
 export async function completeTrialUpload(
   env: TrialEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
   fileId: string,
+  parts?: { uploadId: string; etags: string },
 ): Promise<{ ok: true; file: ReturnType<typeof publicFile> } | Failure> {
   const file = await getFile(scope, db, fileId);
   if (!file || file.resourceId !== resourceId) return failure(404, "This upload no longer exists.");
   if (file.status === "ready") return { ok: true, file: publicFile(file) };
+  let joined;
+  if (parts) {
+    const etags = parseEtags(parts.etags, file.size);
+    if (file.size <= MULTIPART_THRESHOLD_BYTES || !isUploadId(parts.uploadId) || !etags) {
+      return failure(400, "The list of uploaded parts is not valid. Try uploading the file again.");
+    }
+    const signer = trialSigner(env);
+    if (!signer) return failure(503, NOT_CONFIGURED);
+    joined = await completeMultipart(signer, file.objectKey, parts.uploadId, etags);
+    if (joined === "retry") return failure(502, "Storage is not answering. Try again in a minute.");
+  }
+  // Also after a failed join: the object is there when another request joined the parts.
   const head = await env.TRIAL_BUCKET.head(file.objectKey);
-  if (!head) return failure(409, "The file did not reach storage. Try uploading it again.");
+  if (!head) {
+    const current = await getFile(scope, db, fileId);
+    if (current?.status === "ready") return { ok: true, file: publicFile(current) };
+    if (joined === "failed") {
+      return failure(409, "Storage could not put the file together. Try uploading it again.");
+    }
+    // Joined, but not there: another request may still be joining them, so a retry can succeed.
+    const status = joined ? 502 : 409;
+    return failure(status, "The file did not reach storage. Try uploading it again.");
+  }
   const ready = await confirmTrialFile(
     scope,
     db,
@@ -273,7 +368,13 @@ export async function completeTrialUpload(
   if ((await queueUploadDeletion(scope, db, fileId, UPLOAD_GRACE_MS)) > 0) {
     return failure(413, OVER_QUOTA);
   }
-  // A racing confirm or remove got there first.
+  // A racing confirm or remove got there first. A confirmed file is a success here too: the
+  // browser retries a complete whose answer it lost, and removes the file when that fails.
+  const current = await getFile(scope, db, fileId);
+  if (current?.status === "ready") return { ok: true, file: publicFile(current) };
+  // Joining the parts may have written the object after the remove deleted it, so nothing would
+  // point to it.
+  if (parts && !current) await env.TRIAL_BUCKET.delete(file.objectKey);
   return failure(409, "This upload changed meanwhile. Reload to see your files.");
 }
 
@@ -308,16 +409,22 @@ export async function trialDownloadUrl(
 }
 
 // Cancels an upload or removes an uploaded file. It leaves the list at once; its object and its
-// quota share go once the upload URL can no longer write it, which may be now.
+// quota share go once the upload URL can no longer write it, which may be now. `uploadId` is given
+// for an unfinished multipart upload, whose parts are dropped.
 export async function removeTrialFile(
   env: TrialEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
   fileId: string,
+  uploadId?: string,
 ): Promise<{ ok: true } | Failure> {
   const file = await getFile(scope, db, fileId);
   if (!file || file.resourceId !== resourceId) return failure(404, "This file no longer exists.");
+  if (uploadId && isUploadId(uploadId) && file.status === "uploading") {
+    const signer = trialSigner(env);
+    if (signer) await abortMultipart(signer, file.objectKey, uploadId);
+  }
   await queueFileDeletion(scope, db, fileId, UPLOAD_GRACE_MS);
   await processDueDeletions(env, scope, db);
   return { ok: true };
