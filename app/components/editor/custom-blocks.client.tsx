@@ -79,8 +79,8 @@ function Frame({
   const editable = useEditable(editor);
   const { gated } = block.props;
   return (
-    <div className="my-1 grid w-full gap-2 rounded-md border border-border bg-background p-3">
-      <div contentEditable={false} className="flex items-center gap-2 text-xs text-muted">
+    <div className="my-1 grid w-full grid-cols-1 gap-2 rounded-md border border-border bg-background p-3">
+      <div contentEditable={false} className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <span className="font-medium uppercase tracking-wide">{label}</span>
         <span className="flex-1" />
         {tools}
