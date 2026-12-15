@@ -23,7 +23,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   const resource = await getResource(scope, db, params.id);
   if (!resource) throw notFound();
   const blocks = pageBlocks(resource.blocks, false);
-  const files = await shownFiles(scope, db, resource.id, blocks, false);
+  const { files, bundle } = await shownFiles(scope, db, resource.id, blocks, false);
   const view: ResourceViewData = {
     creator: {
       handle: tenant.handle,
@@ -37,6 +37,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     blocks,
     // No links: /d/:fileId answers only on the creator host, for published resources.
     files: files.map(({ name, size }) => ({ name, size })),
+    bundle: bundle && { size: bundle.size },
     unlocked: false,
   };
   // Drafts are private: never stored by a browser or a shared cache.

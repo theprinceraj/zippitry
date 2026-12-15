@@ -32,6 +32,7 @@ import { cleanDisplayName } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
 import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
 import { readOnlyMessage } from "~/lib/workspace";
+import { bundleInfo } from "~/server/bundles";
 import { getDb } from "~/server/db/client";
 import {
   BLOCKS_MAX_BYTES,
@@ -122,8 +123,10 @@ async function load({ context, request, params }: Route.LoaderArgs | Route.Actio
 
 export async function loader(args: Route.LoaderArgs) {
   const { tenant, scope, resource } = await load(args);
+  const files = await listReadyFiles(scope, getDb(env.DB), resource.id);
   return {
-    files: await listReadyFiles(scope, getDb(env.DB), resource.id),
+    files: files.map(({ id, name, size }) => ({ id, name, size })),
+    bundle: await bundleInfo(scope, getDb(env.DB), tenant, resource, files),
     values: valuesOf(resource),
     status: resource.status,
     coverKey: resource.coverKey,
@@ -485,6 +488,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             initialBlocks={loaderData.blocks}
             initialSeq={loaderData.blocksSeq}
             files={loaderData.files}
+            bundle={loaderData.bundle}
             hasGates={loaderData.gates.length > 0}
             readOnly={readOnly !== null}
           />

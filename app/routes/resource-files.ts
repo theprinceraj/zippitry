@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 
 import { siteContext } from "~/lib/site";
 import { readOnlyMessage } from "~/lib/workspace";
+import { bundleSources, startBundle } from "~/server/bundles";
 import { getDb } from "~/server/db/client";
 import { isRateLimited } from "~/server/rate-limit";
 import { getResource } from "~/server/repo/resources";
@@ -22,6 +23,9 @@ export function loader() {
 //   `headers` (presigned for exactly `size` bytes, 5 min)
 // - intent=complete, fileId → { file }: the upload is confirmed by a HEAD and counted
 // - intent=remove, fileId → {}: cancels an upload or deletes an uploaded file
+// - intent=bundle-sources → { files: [{ id, name, url }] }: what to zip for "Download all", each
+//   with a presigned GET (5 min)
+// - intent=bundle-start, files (ids, comma-separated), size → as start, for the zip of them
 // Errors are { error } with a 4xx/5xx status.
 export async function action({ context, request, params }: Route.ActionArgs) {
   if (context.get(siteContext).kind !== "dashboard") throw notFound();
@@ -38,22 +42,29 @@ export async function action({ context, request, params }: Route.ActionArgs) {
     return typeof value === "string" ? value : "";
   };
   const intent = field("intent");
-  let result;
-  if (intent === "start") {
+  if (["start", "bundle-sources", "bundle-start"].includes(intent)) {
     if (await isRateLimited(env.UPLOAD_LIMITER, `upload:${tenant.id}`)) {
       const error = "That is a lot of uploads at once. Wait a minute, then try again.";
       return Response.json({ error }, { status: 429 });
     }
-    const size = field("size");
+  }
+  const size = /^\d{1,16}$/.test(field("size")) ? Number(field("size")) : Number.NaN;
+  let result;
+  if (intent === "start") {
     result = await startTrialUpload(env, scope, db, resource.id, tenant.storageMode, {
       name: field("name"),
-      size: /^\d{1,16}$/.test(size) ? Number(size) : Number.NaN,
+      size,
       mime: field("mime"),
     });
   } else if (intent === "complete") {
     result = await completeTrialUpload(env, scope, db, resource.id, field("fileId"));
   } else if (intent === "remove") {
     result = await removeTrialFile(env, scope, db, resource.id, field("fileId"));
+  } else if (intent === "bundle-sources") {
+    result = await bundleSources(env, scope, db, tenant, resource);
+  } else if (intent === "bundle-start") {
+    const fileIds = field("files").split(",");
+    result = await startBundle(env, scope, db, tenant, resource, fileIds, size);
   } else {
     return Response.json({ error: "Unknown action." }, { status: 400 });
   }

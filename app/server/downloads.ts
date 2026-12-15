@@ -3,12 +3,14 @@
 import { showsFileList } from "../components/blocks/block-renderer";
 import { pageBlocks } from "../lib/blocks";
 import type { Db } from "./db/client";
+import { getBundle } from "./repo/bundles";
 import { getFile, listReadyFiles } from "./repo/files";
 import { getResource } from "./repo/resources";
 import type { TenantScope } from "./repo/scope";
 
-// The files for a page made of `blocks` (from pageBlocks). None when it shows no file list, so a
-// gated list's names, sizes, ids and count stay out of the loader data.
+// The files for a page made of `blocks` (from pageBlocks), and the "Download all" zip when there
+// is one. None when it shows no file list, so a gated list's names, sizes, ids and count stay out
+// of the loader data.
 export async function shownFiles(
   scope: TenantScope,
   db: Db,
@@ -16,10 +18,15 @@ export async function shownFiles(
   blocks: unknown,
   unlocked: boolean,
 ) {
-  return showsFileList(blocks, unlocked) ? listReadyFiles(scope, db, resourceId) : [];
+  if (!showsFileList(blocks, unlocked)) return { files: [], bundle: null };
+  const [files, bundle] = await Promise.all([
+    listReadyFiles(scope, db, resourceId),
+    getBundle(scope, db, resourceId),
+  ]);
+  return { files, bundle: bundle?.status === "ready" ? bundle : null };
 }
 
-// The scope's file, if a visitor who unlocked the resources in `unlocks` may download it: ready,
+// The scope's file or bundle, if a visitor who unlocked the resources in `unlocks` may download it: ready,
 // on a published resource whose page lists its files for them. Undefined for every other case.
 export async function getDownload(
   scope: TenantScope,
@@ -28,8 +35,10 @@ export async function getDownload(
   unlocks: ReadonlySet<string>,
 ) {
   const file = await getFile(scope, db, fileId);
-  // Files in a creator's own bucket arrive with M14.
-  if (!file || file.status !== "ready" || file.location !== "trial") return undefined;
+  // Files in a creator's own bucket arrive with M14. Media is not listed, so it has no download.
+  if (!file || file.status !== "ready" || file.location !== "trial" || file.kind === "media") {
+    return undefined;
+  }
   const resource = await getResource(scope, db, file.resourceId);
   if (!resource || resource.status !== "published") return undefined;
   const unlocked = unlocks.has(resource.id);

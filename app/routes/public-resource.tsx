@@ -30,7 +30,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   if (!resource) throw notFound();
   const unlocked = (await readUnlocks(request, env, tenant.id)).has(resource.id);
   const blocks = pageBlocks(resource.blocks, unlocked);
-  const files = await shownFiles(scope, db, resource.id, blocks, unlocked);
+  const { files, bundle } = await shownFiles(scope, db, resource.id, blocks, unlocked);
   // Only public fields leave the server, and gated blocks only after unlock.
   const view: ResourceViewData = {
     creator: {
@@ -44,6 +44,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     coverKey: resource.coverKey,
     blocks,
     files: files.map(({ id, name, size }) => ({ name, size, href: `/d/${id}` })),
+    bundle: bundle && { size: bundle.size, href: `/d/${bundle.id}` },
     unlocked,
   };
   // The gate modal's steps, only while locked: each gate's label and the link it opens.

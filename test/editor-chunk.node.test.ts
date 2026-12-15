@@ -44,6 +44,17 @@ const entries = Object.keys(sources).filter(
   (path) => path === "/app/root.tsx" || path.startsWith("/app/routes/"),
 );
 
+describe("fflate", () => {
+  it("is only ever imported dynamically, by the dashboard's bundle builder", () => {
+    const users = Object.keys(sources).filter((path) => sources[path].includes('"fflate"'));
+    expect(users).toEqual(["/app/components/editor/build-bundle.ts"]);
+    expect(staticImports(users[0])).not.toContain("fflate");
+    expect([...sources[users[0]].matchAll(DYNAMIC_IMPORT)].map((m) => m[1])).toEqual(["fflate"]);
+    const reaching = entries.filter((entry) => staticGraph(entry).has(users[0]));
+    expect(reaching).toEqual(["/app/routes/resource.tsx"]);
+  });
+});
+
 describe("editor chunk", () => {
   it("finds the root, the routes and the editor", () => {
     expect(entries).toContain("/app/root.tsx");

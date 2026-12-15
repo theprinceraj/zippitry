@@ -1,0 +1,494 @@
+import { env, exports } from "cloudflare:workers";
+import { and, eq } from "drizzle-orm";
+import { unzipSync } from "fflate";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { buildBundle, entryNames, zipFiles } from "~/components/editor/build-bundle";
+import { BUNDLE_ABANDONED_MS, bundleInfo } from "~/server/bundles";
+import { getDb } from "~/server/db/client";
+import { fileDeletions, files, type Gate, tenants, users } from "~/server/db/schema";
+import { createFile, listReadyFiles, reserveTrialFile } from "~/server/repo/files";
+import {
+  createResource,
+  getResource,
+  setResourceBlocks,
+  setResourceStatus,
+  updateResource,
+} from "~/server/repo/resources";
+import { tenantScope } from "~/server/repo/scope";
+import { createTenant } from "~/server/repo/tenants";
+import { startSession } from "~/server/session";
+import { unlockCookie } from "~/server/unlock";
+import { TRIAL_QUOTA_BYTES } from "~/server/uploads";
+
+const db = getDb(env.DB);
+const APP = "http://app.localhost";
+const MB = 1024 * 1024;
+const GATES: Gate[] = [{ type: "follow", platform: "x", handle: "maker" }];
+
+const fileList = (gated: boolean) => ({
+  id: "f",
+  type: "fileList",
+  props: { gated },
+  children: [],
+});
+
+// A workspace with a published resource that shows `sizes.length` ready files.
+async function creator({ gated = false, list = true, publish = true, sizes = [100, 200] } = {}) {
+  const [user] = await db.insert(users).values({ name: "Creator" }).returning();
+  const handle = `b-${user.id.slice(-12)}`;
+  const tenant = await createTenant(
+    { db, kv: env.KV },
+    { ownerUserId: user.id, handle, displayName: "Name" },
+  );
+  const scope = tenantScope(tenant.id);
+  const cookie = (await startSession(db, user.id)).split(";")[0];
+  const { id } = await createResource(scope, db, { title: "Guide" });
+  if (list) await setResourceBlocks(scope, db, id, [fileList(gated)], 1);
+  if (gated) await updateResource(scope, db, id, { gates: GATES });
+  if (publish) await setResourceStatus(scope, db, id, "published");
+  const owner = { handle, tenantId: tenant.id, scope, cookie, id, files: [] as string[] };
+  for (const [i, size] of sizes.entries()) owner.files.push(await readyFile(owner, size, i));
+  return owner;
+}
+type Creator = {
+  tenantId: string;
+  scope: ReturnType<typeof tenantScope>;
+  cookie: string;
+  id: string;
+};
+
+async function readyFile(owner: Creator, size: number, i: number) {
+  const id = crypto.randomUUID();
+  await createFile(owner.scope, db, {
+    id,
+    resourceId: owner.id,
+    objectKey: `tenants/${owner.tenantId}/files/${id}/part ${i}.txt`,
+    name: `part ${i}.txt`,
+    size,
+    mime: "text/plain",
+    status: "ready",
+    createdAt: new Date(Date.now() - 1000 + i),
+  });
+  const used = (await bytesUsed(owner.tenantId)) + size;
+  await db.update(tenants).set({ trialBytesUsed: used }).where(eq(tenants.id, owner.tenantId));
+  return id;
+}
+
+type Reply = {
+  fileId?: string;
+  url?: string;
+  files?: { id: string; name: string; url: string }[];
+  error?: string;
+};
+async function post(owner: Creator, fields: Record<string, string>, id = owner.id) {
+  const body = new FormData();
+  for (const [name, value] of Object.entries(fields)) body.append(name, value);
+  const res = await exports.default.fetch(`${APP}/resources/${id}/files`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { Cookie: owner.cookie },
+    body,
+  });
+  const json: Reply = res.headers.get("Content-Type")?.includes("json") ? await res.json() : {};
+  return { status: res.status, json };
+}
+const sources = (owner: Creator) => post(owner, { intent: "bundle-sources" });
+const start = (owner: Creator, ids: string[], size = 400) =>
+  post(owner, { intent: "bundle-start", files: ids.join(","), size: String(size) });
+
+const bytesUsed = async (tenantId: string) =>
+  (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0].trialBytesUsed;
+const bundles = (owner: Creator) =>
+  db
+    .select()
+    .from(files)
+    .where(and(eq(files.resourceId, owner.id), eq(files.kind, "bundle")));
+const queued = async (id: string) =>
+  (await db.select().from(fileDeletions).where(eq(fileDeletions.id, id))).length === 1;
+
+// Stands in for the browser: starts the bundle, puts the object in the bucket and confirms it.
+async function readyBundle(owner: Creator & { files: string[] }, size = 400) {
+  await start(owner, owner.files, size);
+  const [row] = await bundles(owner);
+  await env.TRIAL_BUCKET.put(row.objectKey, new Uint8Array(size));
+  expect((await post(owner, { intent: "complete", fileId: row.id })).status).toBe(200);
+  return row.id;
+}
+
+async function info(owner: Creator) {
+  const [tenant] = await db.select().from(tenants).where(eq(tenants.id, owner.tenantId));
+  const resource = await getResource(owner.scope, db, owner.id);
+  const ready = await listReadyFiles(owner.scope, db, owner.id);
+  return bundleInfo(owner.scope, db, tenant, resource, ready);
+}
+
+const visit = (handle: string, path: string, cookie?: string) =>
+  exports.default.fetch(`http://${handle}.localhost${path}`, {
+    redirect: "manual",
+    headers: cookie ? { Cookie: cookie } : {},
+  });
+
+describe("building the bundle", () => {
+  it("hands out short presigned GETs of the resource's ready files", async () => {
+    const owner = await creator();
+    const { status, json } = await sources(owner);
+    expect(status).toBe(200);
+    expect(json.files?.map(({ id, name }) => [id, name])).toEqual([
+      [owner.files[0], "part 0.txt"],
+      [owner.files[1], "part 1.txt"],
+    ]);
+    const url = new URL(json.files![0].url);
+    expect(url.origin).toBe("https://testaccount.r2.cloudflarestorage.com");
+    expect(url.pathname).toContain(`/tenants/${owner.tenantId}/files/${owner.files[0]}/`);
+    expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
+  });
+
+  it("is wanted only for a published resource that shows two or more files", async () => {
+    expect(await info(await creator())).toEqual({ status: "wanted", size: 0 });
+    for (const owner of [
+      await creator({ publish: false }),
+      await creator({ list: false }),
+      await creator({ sizes: [100] }),
+    ]) {
+      expect((await info(owner)).status).toBe("none");
+      expect((await sources(owner)).status).toBe(409);
+      expect((await start(owner, owner.files)).status).toBe(409);
+      expect(await bundles(owner)).toEqual([]);
+    }
+    const gone = await creator();
+    await db.update(tenants).set({ status: "suspended" }).where(eq(tenants.id, gone.tenantId));
+    expect((await info(gone)).status).toBe("none");
+    expect((await sources(gone)).status).toBe(403);
+    expect((await start(gone, gone.files)).status).toBe(403);
+  });
+
+  it("stays inside the workspace", async () => {
+    const mine = await creator();
+    const other = await creator();
+    expect((await post(mine, { intent: "bundle-sources" }, other.id)).status).toBe(404);
+    expect((await start({ ...mine, id: other.id }, other.files)).status).toBe(404);
+    expect((await start(mine, other.files)).status).toBe(409);
+    expect((await start({ ...mine, cookie: "" }, mine.files)).status).toBe(302);
+    expect([...(await bundles(mine)), ...(await bundles(other))]).toEqual([]);
+    // Removing my file leaves their bundle alone.
+    const theirs = await readyBundle(other);
+    await post(mine, { intent: "remove", fileId: mine.files[0] });
+    expect((await bundles(other)).map((row) => row.id)).toEqual([theirs]);
+  });
+
+  it("records one bundle, named by the server, and counts it toward the quota", async () => {
+    const owner = await creator();
+    const { status, json } = await start(owner, owner.files, 400);
+    expect(status).toBe(200);
+    expect(await bundles(owner)).toMatchObject([
+      {
+        id: json.fileId,
+        name: "guide.zip",
+        size: 400,
+        mime: "application/zip",
+        status: "uploading",
+      },
+    ]);
+    expect(await bytesUsed(owner.tenantId)).toBe(700);
+    expect((await info(owner)).status).toBe("building");
+    expect((await sources(owner)).status).toBe(409);
+    expect((await start(owner, owner.files)).status).toBe(409);
+    expect(await bytesUsed(owner.tenantId)).toBe(700);
+  });
+
+  it("lets one of two racing starts through", async () => {
+    const owner = await creator();
+    const racing = await Promise.all([start(owner, owner.files), start(owner, owner.files)]);
+    expect(racing.map((r) => r.status)).toEqual(expect.arrayContaining([200, 409]));
+    expect(await bundles(owner)).toHaveLength(1);
+    expect(await bytesUsed(owner.tenantId)).toBe(700);
+  });
+
+  it("refuses any other set of files than the ready one", async () => {
+    const owner = await creator({ sizes: [100, 200, 300] });
+    const [a, b, c] = owner.files;
+    for (const ids of [[a, b], [a, a, b], [a, b, "nope"], [a, b, c, "nope"], [""]]) {
+      expect((await start(owner, ids)).status).toBe(409);
+    }
+    // The insert itself checks, for a file that changes after the first look.
+    const values = {
+      id: crypto.randomUUID(),
+      resourceId: owner.id,
+      objectKey: "k",
+      name: "guide.zip",
+      size: 1,
+      mime: "application/zip",
+    };
+    for (const ids of [
+      [a, b],
+      [a, b, "nope"],
+    ]) {
+      expect(await reserveTrialFile(owner.scope, db, values, MB, ids)).toBeUndefined();
+    }
+    expect(await bytesUsed(owner.tenantId)).toBe(600);
+    expect(await reserveTrialFile(owner.scope, db, values, MB, [c, a, b])).toBeDefined();
+  });
+
+  it("takes more files than D1 takes parameters", async () => {
+    const owner = await creator({ sizes: Array.from({ length: 101 }, () => 1) });
+    expect((await start(owner, owner.files)).status).toBe(200);
+  });
+
+  it("replaces an upload abandoned a while ago", async () => {
+    const owner = await creator();
+    const { json } = await start(owner, owner.files);
+    await db
+      .update(files)
+      .set({ createdAt: new Date(Date.now() - BUNDLE_ABANDONED_MS - 1000) })
+      .where(eq(files.id, json.fileId!));
+    expect((await info(owner)).status).toBe("wanted");
+    const again = await start(owner, owner.files);
+    expect(again.status).toBe(200);
+    expect((await bundles(owner)).map((row) => row.id)).toEqual([again.json.fileId]);
+    expect(await queued(json.fileId!)).toBe(true);
+  });
+
+  it("says when the zip does not fit, before and after zipping, and keeps the files", async () => {
+    const owner = await creator({ sizes: [13 * MB, 13 * MB] });
+    for (const res of [await sources(owner), await start(owner, owner.files, 26 * MB)]) {
+      expect(res.status).toBe(413);
+      expect(res.json.error).toContain("one by one");
+    }
+    expect(await bytesUsed(owner.tenantId)).toBe(26 * MB);
+    expect((await start(owner, owner.files, TRIAL_QUOTA_BYTES + 1)).status).toBe(413);
+    expect((await visit(owner.handle, `/d/${owner.files[0]}`)).status).toBe(302);
+    expect(await (await visit(owner.handle, "/r/guide")).text()).not.toContain("Download all");
+  });
+
+  it("shares the upload rate limit", async () => {
+    const owner = await creator();
+    const limit = vi.spyOn(env.UPLOAD_LIMITER, "limit").mockResolvedValue({ success: false });
+    try {
+      expect((await sources(owner)).status).toBe(429);
+      expect((await start(owner, owner.files)).status).toBe(429);
+      expect(limit).toHaveBeenCalledWith({ key: `upload:${owner.tenantId}` });
+    } finally {
+      limit.mockRestore();
+    }
+  });
+});
+
+// Starts and confirms an upload of one more file.
+async function addFile(owner: Creator) {
+  const { json } = await post(owner, { intent: "start", name: "new.txt", size: "5", mime: "" });
+  const [row] = await db.select().from(files).where(eq(files.id, json.fileId!));
+  await env.TRIAL_BUCKET.put(row.objectKey, new Uint8Array(5));
+  return { id: row.id, complete: () => post(owner, { intent: "complete", fileId: row.id }) };
+}
+
+describe("a bundle and its files", () => {
+  it("drops a ready bundle once a new file is ready, not before", async () => {
+    const owner = await creator();
+    const bundle = await readyBundle(owner);
+    const cancelled = await addFile(owner);
+    await post(owner, { intent: "remove", fileId: cancelled.id });
+    const added = await addFile(owner);
+    expect((await info(owner)).status).toBe("ready");
+    expect((await added.complete()).status).toBe(200);
+    expect(await bundles(owner)).toEqual([]);
+    expect(await queued(bundle)).toBe(true);
+    expect((await visit(owner.handle, `/d/${bundle}`)).status).toBe(404);
+    expect((await info(owner)).status).toBe("wanted");
+    // Confirming again is not a change: a newer bundle stays.
+    const newer = await readyBundle({ ...owner, files: [...owner.files, added.id] });
+    await added.complete();
+    expect((await bundles(owner)).map((row) => row.id)).toEqual([newer]);
+  });
+
+  it("drops a ready bundle with a removed file", async () => {
+    const owner = await creator({ sizes: [1, 2, 3] });
+    const bundle = await readyBundle(owner);
+    await post(owner, { intent: "remove", fileId: owner.files[1] });
+    expect(await bundles(owner)).toEqual([]);
+    expect(await queued(bundle)).toBe(true);
+    expect((await visit(owner.handle, `/d/${bundle}`)).status).toBe(404);
+    expect(await listReadyFiles(owner.scope, db, owner.id)).toHaveLength(2);
+  });
+
+  it("drops a bundle still uploading, so it can never be confirmed", async () => {
+    const owner = await creator({ sizes: [1, 2, 3] });
+    const { json } = await start(owner, owner.files);
+    await env.TRIAL_BUCKET.put((await bundles(owner))[0].objectKey, new Uint8Array(400));
+    await post(owner, { intent: "remove", fileId: owner.files[0] });
+    expect((await post(owner, { intent: "complete", fileId: json.fileId! })).status).toBe(404);
+    expect((await info(owner)).status).toBe("wanted");
+  });
+
+  it("keeps the bundle when the new file turns out not to fit", async () => {
+    const owner = await creator();
+    const bundle = await readyBundle(owner);
+    const { json } = await post(owner, { intent: "start", name: "a.bin", size: "5", mime: "" });
+    const [row] = await db.select().from(files).where(eq(files.id, json.fileId!));
+    await env.TRIAL_BUCKET.put(row.objectKey, new Uint8Array(10));
+    await db
+      .update(tenants)
+      .set({ trialBytesUsed: TRIAL_QUOTA_BYTES })
+      .where(eq(tenants.id, owner.tenantId));
+    expect((await post(owner, { intent: "complete", fileId: row.id })).status).toBe(413);
+    expect((await bundles(owner)).map((b) => b.id)).toEqual([bundle]);
+  });
+
+  it("goes with its resource", async () => {
+    const owner = await creator();
+    const bundle = await readyBundle(owner);
+    const body = new FormData();
+    body.append("intent", "delete");
+    const res = await exports.default.fetch(`${APP}/resources/${owner.id}`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { Cookie: owner.cookie },
+      body,
+    });
+    expect(res.status).toBe(302);
+    expect(await queued(bundle)).toBe(true);
+  });
+});
+
+describe("Download all on the resource page", () => {
+  it("links to the ready bundle and never lists it as a file", async () => {
+    const owner = await creator();
+    const page = async () => (await visit(owner.handle, "/r/guide")).text();
+    expect(await page()).not.toContain("Download all");
+    await start(owner, owner.files, 1536);
+    expect(await page()).not.toContain("Download all");
+    await db.delete(files).where(eq(files.kind, "bundle"));
+    const bundle = await readyBundle(owner, 1536);
+    const html = await page();
+    expect(html).toMatch(new RegExp(`<a href="/d/${bundle}"[^>]*>Download all \\(1.5 KB\\)</a>`));
+    expect(html).not.toContain("guide.zip");
+    expect(html.match(/<a href="\/d\//g)).toHaveLength(3);
+    const res = await visit(owner.handle, `/d/${bundle}`);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toContain("guide.zip");
+    // The dashboard knows its size, and does not list it either.
+    expect(await info(owner)).toEqual({ status: "ready", size: 1536 });
+    const dashboard = await exports.default.fetch(`${APP}/resources/${owner.id}`, {
+      headers: { Cookie: owner.cookie },
+    });
+    const text = await dashboard.text();
+    expect(text).toContain("Visitors can download all files as one zip (1.5 KB).");
+    expect(text).not.toContain("guide.zip");
+    expect(text).not.toContain(`tenants/${owner.tenantId}/files/`);
+  });
+
+  it("needs the unlock of a gated list, and does not show before it", async () => {
+    const owner = await creator({ gated: true });
+    const before = await (await visit(owner.handle, "/r/guide.data")).text();
+    const bundle = await readyBundle(owner);
+    const after = await (await visit(owner.handle, "/r/guide.data")).text();
+    expect(after).toBe(before);
+    expect((await visit(owner.handle, `/d/${bundle}`)).status).toBe(404);
+    const other = await creator({ gated: true });
+    const foreign = (await unlockCookie(env, other.tenantId, [], owner.id))!.split(";")[0];
+    expect((await visit(owner.handle, `/d/${bundle}`, foreign)).status).toBe(404);
+    expect((await visit(other.handle, `/d/${bundle}`, foreign)).status).toBe(404);
+    const unlocked = (await unlockCookie(env, owner.tenantId, [], owner.id))!.split(";")[0];
+    expect((await visit(owner.handle, `/d/${bundle}`, unlocked)).status).toBe(302);
+    expect(await (await visit(owner.handle, "/r/guide", unlocked)).text()).toContain(
+      `href="/d/${bundle}"`,
+    );
+  });
+
+  it("shows in the owner preview without a link", async () => {
+    const owner = await creator();
+    await readyBundle(owner);
+    const res = await exports.default.fetch(`${APP}/resources/${owner.id}/preview`, {
+      headers: { Cookie: owner.cookie },
+    });
+    const html = await res.text();
+    expect(html).toContain("Download all (400 B)");
+    expect(html).not.toContain("/d/");
+  });
+});
+
+describe("the zip", () => {
+  it("names entries safely and apart", () => {
+    expect(
+      entryNames(["a.txt", "A.txt", "a (2).txt", "a.txt", "../../etc/x", "C:\\x", "..", "n\n.md"]),
+    ).toEqual([
+      "a.txt",
+      "A (2).txt",
+      "a (2) (2).txt",
+      "a (3).txt",
+      ".._.._etc_x",
+      "C__x",
+      "file",
+      "n_.md",
+    ]);
+    expect(entryNames([".env", ".env", "__proto__"])).toEqual([".env", ".env (2)", "_proto_"]);
+  });
+
+  it("holds every file as it was", async () => {
+    const bytes = new Uint8Array(5000).map((_, i) => i % 7);
+    const zip = await zipFiles([
+      { name: "a.txt", bytes },
+      { name: "a.txt", bytes: new Uint8Array([1]) },
+      { name: "日本語.txt", bytes: new Uint8Array() },
+    ]);
+    // Stored, so never smaller than its files.
+    expect(zip.length).toBeGreaterThan(5001);
+    const out = unzipSync(zip);
+    expect(Object.keys(out)).toEqual(["a.txt", "a (2).txt", "日本語.txt"]);
+    expect(out["a.txt"]).toEqual(bytes);
+  });
+});
+
+// The dashboard and R2, as the browser sees them. Records what the browser sends.
+function browser(putStatus: number) {
+  const posts: Record<string, unknown>[] = [];
+  const puts: { url: string; body: unknown; headers: unknown }[] = [];
+  const answers: Record<string, unknown> = {
+    "bundle-sources": {
+      files: [
+        { id: "1", name: "a.txt", url: "https://r2.test/1" },
+        { id: "2", name: "b.txt", url: "https://r2.test/2" },
+      ],
+    },
+    "bundle-start": { fileId: "z", url: "https://r2.test/z", headers: { "Content-Type": "zip" } },
+  };
+  vi.stubGlobal("fetch", (url: string, init: RequestInit = {}) => {
+    if (init.method === "PUT") {
+      puts.push({ url, body: init.body, headers: init.headers });
+      return Promise.resolve(new Response(null, { status: putStatus }));
+    }
+    if (!(init.body instanceof FormData)) return Promise.resolve(new Response(`bytes of ${url}`));
+    const intent = init.body.get("intent");
+    const fields = Object.fromEntries(init.body);
+    posts.push({ path: url, ...fields });
+    return Promise.resolve(Response.json((typeof intent === "string" && answers[intent]) || {}));
+  });
+  return { posts, puts };
+}
+
+describe("buildBundle", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("zips what R2 holds and uploads it there", async () => {
+    const { posts, puts } = browser(200);
+    await buildBundle("r");
+    expect(puts).toHaveLength(1);
+    const { url, body, headers } = puts[0];
+    expect([url, headers]).toEqual(["https://r2.test/z", { "Content-Type": "zip" }]);
+    if (!(body instanceof Uint8Array)) throw new Error("not bytes");
+    const out = unzipSync(body);
+    expect(new TextDecoder().decode(out["b.txt"])).toBe("bytes of https://r2.test/2");
+    const path = "/resources/r/files";
+    expect(posts).toEqual([
+      { path, intent: "bundle-sources" },
+      { path, intent: "bundle-start", files: "1,2", size: String(body.length) },
+      { path, intent: "complete", fileId: "z" },
+    ]);
+  });
+
+  it("cancels the upload when it fails", async () => {
+    const { posts } = browser(403);
+    await expect(buildBundle("r")).rejects.toThrow("could not be uploaded");
+    expect(posts.at(-1)).toMatchObject({ intent: "remove", fileId: "z" });
+  });
+});
