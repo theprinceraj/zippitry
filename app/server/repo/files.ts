@@ -22,14 +22,19 @@ export async function getFile(scope: TenantScope, db: Db, id: string) {
   return row;
 }
 
-// A resource's uploaded files, oldest first; uploads still in progress are left out.
+// A resource's uploaded files, oldest first; uploads still in progress are left out. Trial storage
+// only, like getDownload (app/server/downloads.ts): what is listed can be downloaded.
 export const listReadyFiles = (scope: TenantScope, db: Db, resourceId: string) =>
   fileRows.selectFields(
     scope,
     db,
     { id: files.id, name: files.name, size: files.size },
     {
-      where: and(eq(files.resourceId, resourceId), eq(files.status, "ready")),
+      where: and(
+        eq(files.resourceId, resourceId),
+        eq(files.status, "ready"),
+        eq(files.location, "trial"),
+      ),
       orderBy: [asc(files.createdAt), asc(files.id)],
     },
   );

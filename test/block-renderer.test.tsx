@@ -196,9 +196,9 @@ describe("custom blocks", () => {
     );
   });
 
-  it("file list placeholder", () => {
+  it("file list without files", () => {
     expect(html([{ type: "fileList", props: { gated: false } }])).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><p class="text-sm text-muted">Files coming soon</p></div>"`,
+      `"<div class="grid gap-3 text-ink"><p class="text-sm text-muted">No files yet</p></div>"`,
     );
   });
 });

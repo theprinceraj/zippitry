@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import { BlockRenderer } from "~/components/blocks/block-renderer";
+import { BlockRenderer, type PageFile } from "~/components/blocks/block-renderer";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 
 // Only public fields: `blocks` must already be cut to what the visitor may see (visibleBlocks),
@@ -13,6 +13,8 @@ export type ResourceViewData = {
   summary: string | null;
   coverKey: string | null;
   blocks: unknown;
+  // Empty unless `blocks` shows a file list to this visitor (shownFiles).
+  files: PageFile[];
   // True only when the server let gated blocks into `blocks` (the zp_u cookie covers it).
   unlocked: boolean;
 };
@@ -28,7 +30,7 @@ export function ResourceView({
   preview?: boolean;
   gate?: ReactNode;
 }) {
-  const { creator, profileHref, title, summary, coverKey, blocks, unlocked } = view;
+  const { creator, profileHref, title, summary, coverKey, blocks, files, unlocked } = view;
   // Shown locked first and unlocked now (the gate modal's post, then revalidation): reveal the
   // blocks. A page that loads unlocked does not animate.
   const [loadedLocked] = useState(!unlocked);
@@ -76,7 +78,7 @@ export function ResourceView({
           />
         )}
         <div className={`mt-6 ${unlocked && loadedLocked ? "motion-safe:animate-unlock" : ""}`}>
-          <BlockRenderer blocks={blocks} showGated={unlocked} />
+          <BlockRenderer blocks={blocks} showGated={unlocked} files={files} />
         </div>
         {gate}
       </article>

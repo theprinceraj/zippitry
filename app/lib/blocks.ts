@@ -12,7 +12,8 @@ export const IMAGE_ALT_MAX = 300;
 // stack: blocksSchema refuses more, and the renderer cuts deeper stored data.
 export const BLOCKS_MAX_DEPTH = 32;
 
-// Every custom block has `gated` (default false): M9 hides gated blocks until unlock.
+// Every custom block has `gated`: gated blocks stay hidden until unlock. New blocks start public,
+// except file lists, which start gated so files are never public by accident.
 // The shape is BlockNote's prop schema, plain data, so the editor passes it as is.
 const gated = { default: false };
 export const CUSTOM_BLOCK_PROPS = {
@@ -21,7 +22,7 @@ export const CUSTOM_BLOCK_PROPS = {
   callout: { gated, tone: { default: "info", values: CALLOUT_TONES } },
   image: { gated, url: { default: "" }, alt: { default: "" } },
   video: { gated, url: { default: "" } },
-  fileList: { gated },
+  fileList: { gated: { default: true } },
 } as const;
 export type CustomBlockType = keyof typeof CUSTOM_BLOCK_PROPS;
 // Blocks holding rich text (BlockNote "inline" content); the others hold none.
@@ -64,6 +65,13 @@ export const CUSTOM_BLOCK_PROP_SCHEMAS = {
 export const isCustomBlockType = (type: string): type is CustomBlockType =>
   Object.hasOwn(CUSTOM_BLOCK_PROPS, type);
 
+// Whether a stored block is gated: the one rule for the server, the renderer and the editor. A
+// block whose flag is missing or malformed takes its type's default, so such a file list is gated.
+export const isGated = ({ type, props }: { type: string; props: Record<string, unknown> }) =>
+  typeof props.gated === "boolean"
+    ? props.gated
+    : isCustomBlockType(type) && CUSTOM_BLOCK_PROPS[type].gated.default;
+
 // A steps block's text holds one step per line; blank lines are not steps.
 export const stepsOf = (text: string) =>
   text
@@ -71,18 +79,21 @@ export const stepsOf = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-// BlockNote's own audio and file blocks, left out until uploads (M12); blocksSchema refuses them.
+// BlockNote's own audio and file blocks; blocksSchema refuses them. Files go in our file list.
 export const REMOVED_BLOCK_TYPES: readonly string[] = ["audio", "file"];
 
 type DocBlock = { type: string; props: Record<string, string | number | boolean> };
 // Documents saved before our blocks (#18) may hold BlockNote's image, video, audio and file
 // blocks, which the editor cannot load or the server would refuse. Image and video keep a URL
 // that passes our rule and lose their other props; audio and file blocks are dropped, their
-// children taking their place.
+// children taking their place. A file list without its `gated` flag gets it spelled out (isGated).
 export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(blocks: B[]): B[] {
   return blocks.flatMap((block): B[] => {
     const children = normalizeLegacyBlocks(block.children);
     if (REMOVED_BLOCK_TYPES.includes(block.type)) return children;
+    if (block.type === "fileList") {
+      return [{ ...block, props: { ...block.props, gated: isGated(block) }, children }];
+    }
     if (block.type !== "image" && block.type !== "video") return [{ ...block, children }];
     if (CUSTOM_BLOCK_PROP_SCHEMAS[block.type].safeParse(block.props).success) {
       return [{ ...block, children }];
@@ -103,7 +114,7 @@ type BlockTree = DocBlock & { children: BlockTree[] };
 export function visibleBlocks(blocks: BlockTree[], showGated: boolean): BlockTree[] {
   if (showGated) return blocks;
   return blocks.map((block) =>
-    block.props.gated === true
+    isGated(block)
       ? {
           type: LIST_ITEM_TYPES.includes(block.type) ? block.type : "locked",
           props: { gated: true },
@@ -112,3 +123,8 @@ export function visibleBlocks(blocks: BlockTree[], showGated: boolean): BlockTre
       : { ...block, children: visibleBlocks(block.children, false) },
   );
 }
+
+// A resource page's blocks for one visitor. `/r/:slug` renders these and `/d/:fileId` decides from
+// them (showsFileList), so a download is allowed exactly when the page lists the file.
+export const pageBlocks = (blocks: BlockTree[], showGated: boolean): BlockTree[] =>
+  normalizeLegacyBlocks(visibleBlocks(blocks, showGated));

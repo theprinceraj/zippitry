@@ -26,7 +26,7 @@ import {
   stepsOf,
   videoUrl,
 } from "~/lib/blocks";
-import { FileUploader } from "./file-uploader";
+import { FileListNotice, FileUploader } from "./file-uploader";
 
 // Whether the editor is editable, following changes to it (the block views outlive them).
 type Editability = Pick<BlockNoteEditor, "isEditable" | "onEditableChange">;
@@ -88,11 +88,7 @@ function Frame({
           type="button"
           aria-pressed={gated}
           disabled={!editable}
-          title={
-            gated
-              ? "Gated: hidden until a visitor unlocks (enforced once gates go live)"
-              : "Public: shown to every visitor"
-          }
+          title={gated ? "Gated: hidden until a visitor unlocks" : "Public: shown to every visitor"}
           onClick={() => editor.updateBlock(block.id, { props: { gated: !gated } })}
           className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-ink hover:bg-subtle aria-pressed:border-ink"
         >
@@ -312,6 +308,7 @@ const fileListBlock = createReactBlockSpec(
       const editable = useEditable(editor);
       return (
         <Frame label="File list" block={block} editor={editor}>
+          <FileListNotice gated={block.props.gated} />
           <FileUploader editable={editable} />
         </Frame>
       );
@@ -320,7 +317,7 @@ const fileListBlock = createReactBlockSpec(
 );
 
 // BlockNote's own image, video, audio and file blocks are left out: ours replace the first two,
-// and the others need uploads, which come later (SPEC §11, M12).
+// and uploaded files go in our file list.
 const { image: _image, video: _video, audio: _audio, file: _file, ...builtIn } = defaultBlockSpecs;
 export const schema = BlockNoteSchema.create({
   blockSpecs: {

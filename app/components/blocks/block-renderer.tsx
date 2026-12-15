@@ -10,9 +10,11 @@ import {
   type CustomBlockType,
   imageUrl,
   isCustomBlockType,
+  isGated,
   stepsOf,
   videoUrl,
 } from "~/lib/blocks";
+import { formatBytes } from "~/lib/format-bytes";
 
 import { CopyButton } from "./copy-button";
 
@@ -187,8 +189,41 @@ export function GatedPlaceholder() {
   );
 }
 
+// A file of the list. Without `href` (the owner preview) it shows no link.
+export type PageFile = { name: string; size: number; href?: string };
+
+// Plain links, so downloads work without JavaScript.
+function FileList({ files }: { files: PageFile[] }) {
+  if (files.length === 0) return <p className="text-sm text-muted">No files yet</p>;
+  return (
+    <ul className="divide-y divide-border rounded-md border border-border bg-surface">
+      {files.map((file, i) => (
+        <li key={i} className="flex items-baseline justify-between gap-3 px-4 py-3">
+          {file.href ? (
+            <a
+              href={file.href}
+              rel="nofollow"
+              className="min-w-0 font-medium break-words underline underline-offset-2"
+            >
+              {file.name}
+            </a>
+          ) : (
+            <span className="min-w-0 font-medium break-words">{file.name}</span>
+          )}
+          <span className="shrink-0 text-sm text-muted">{formatBytes(file.size)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // A custom block whose props already passed its schema and gate.
-function customBlock(type: CustomBlockType, p: Record<string, unknown>, content: unknown) {
+function customBlock(
+  type: CustomBlockType,
+  p: Record<string, unknown>,
+  content: unknown,
+  files: PageFile[],
+) {
   const text = typeof p.text === "string" ? p.text : "";
   const url = typeof p.url === "string" ? p.url : "";
   switch (type) {
@@ -247,8 +282,8 @@ function customBlock(type: CustomBlockType, p: Record<string, unknown>, content:
         </a>
       );
     }
-    default: // fileList: files arrive with uploads (M12).
-      return <p className="text-sm text-muted">Files coming soon</p>;
+    default: // fileList
+      return <FileList files={files} />;
   }
 }
 
@@ -335,7 +370,15 @@ function defaultBlock(block: Node, children: ReactNode): ReactNode {
 type Entry = { list?: ListType; start?: number; nodes: ReactNode[] };
 const keyed = (nodes: ReactNode[]) => nodes.map((node, i) => <Fragment key={i}>{node}</Fragment>);
 
-function renderBlocks(blocks: unknown[], showGated: boolean, depth: number): ReactNode[] {
+// `files` is what a file list shows; `fileLists` counts the lists that made it into the output.
+type Page = { files: PageFile[]; fileLists: number };
+
+function renderBlocks(
+  blocks: unknown[],
+  showGated: boolean,
+  depth: number,
+  page: Page,
+): ReactNode[] {
   if (depth > BLOCKS_MAX_DEPTH) return [];
   const entries: Entry[] = [];
   for (const raw of blocks) {
@@ -350,8 +393,9 @@ function renderBlocks(blocks: unknown[], showGated: boolean, depth: number): Rea
     }
     // Any block marked gated, built-in ones included; its children are part of what it hides.
     // A gated list item stays an item of its list, so the list is not split.
-    const gatedItem = block.props.gated === true && !showGated;
-    const nested = gatedItem ? [] : renderBlocks(block.children, showGated, depth + 1);
+    const gatedItem = isGated(block) && !showGated;
+    const listsBefore = page.fileLists;
+    const nested = gatedItem ? [] : renderBlocks(block.children, showGated, depth + 1, page);
     const children = nested.length > 0 ? <div className="pl-6">{keyed(nested)}</div> : null;
     const holds = isList(block.type) || block.type === "toggleListItem";
     let node: ReactNode;
@@ -364,9 +408,14 @@ function renderBlocks(blocks: unknown[], showGated: boolean, depth: number): Rea
         <GatedPlaceholder />
       );
     } else if (props && isCustomBlockType(block.type)) {
-      node = customBlock(block.type, props, block.content);
+      node = customBlock(block.type, props, block.content, page.files);
+      if (block.type === "fileList") page.fileLists++;
     } else node = defaultBlock(block, holds ? children : null);
-    if (!node) continue;
+    if (!node) {
+      // Its children are dropped with it.
+      page.fileLists = listsBefore;
+      continue;
+    }
     const last = entries.at(-1);
     if (isList(block.type) && last?.list === block.type) last.nodes.push(node);
     else if (isList(block.type)) {
@@ -393,14 +442,26 @@ function renderBlocks(blocks: unknown[], showGated: boolean, depth: number): Rea
   });
 }
 
+const blockList = (blocks: unknown) => z.array(z.unknown()).catch([]).parse(blocks);
+
+// Whether the page made of `blocks` shows the resource's files: the renderer itself answers, so
+// the two cannot disagree. Pass the page's own blocks (pageBlocks) and unlock state.
+export function showsFileList(blocks: unknown, showGated: boolean): boolean {
+  const page: Page = { files: [], fileLists: 0 };
+  void renderBlocks(blockList(blocks), showGated, 1, page);
+  return page.fileLists > 0;
+}
+
 // Gated blocks show only as <GatedPlaceholder /> unless `showGated` (set once the visitor unlocked).
 export function BlockRenderer({
   blocks,
   showGated = false,
+  files = [],
 }: {
   blocks: unknown;
   showGated?: boolean;
+  files?: PageFile[];
 }) {
-  const list = z.array(z.unknown()).catch([]).parse(blocks);
-  return <div className="grid gap-3 text-ink">{renderBlocks(list, showGated, 1)}</div>;
+  const nodes = renderBlocks(blockList(blocks), showGated, 1, { files, fileLists: 0 });
+  return <div className="grid gap-3 text-ink">{nodes}</div>;
 }

@@ -1,6 +1,6 @@
-// Uploads to our trial bucket (SPEC §6.2, §6.3). The browser PUTs straight to R2 with a presigned
-// URL; the Worker only signs, then HEADs the object through the TRIAL_BUCKET binding to confirm
-// its size. It never carries the bytes.
+// Uploads to and downloads from our trial bucket (SPEC §6.2, §6.3). The browser PUTs and GETs
+// straight to R2 with presigned URLs; the Worker only signs, and after an upload HEADs the object
+// through the TRIAL_BUCKET binding to confirm its size. It never carries the bytes.
 import { AwsClient } from "aws4fetch";
 
 import { cleanDisplayName } from "../lib/profile";
@@ -37,6 +37,7 @@ declare global {
 
 export const TRIAL_QUOTA_BYTES = 50 * 1024 * 1024;
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
+export const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
 // How long after signing an upload may still write its object: the URL's TTL plus a wide margin,
 // because R2 checks the expiry when a PUT starts and a slow one ends later. Until then a removed
 // file keeps its reservation, and an unconfirmed upload is not swept.
@@ -102,14 +103,17 @@ function trialSigner(env: TrialEnv) {
   if (!bucket || !account || !accessKeyId || !secretAccessKey) {
     if (!warned) {
       console.error(
-        "uploads: TRIAL_BUCKET_NAME, TRIAL_R2_ACCOUNT_ID, TRIAL_R2_ACCESS_KEY_ID or TRIAL_R2_SECRET_ACCESS_KEY missing: uploads are off",
+        "uploads: TRIAL_BUCKET_NAME, TRIAL_R2_ACCOUNT_ID, TRIAL_R2_ACCESS_KEY_ID or TRIAL_R2_SECRET_ACCESS_KEY missing: uploads and downloads are off",
       );
     }
     warned = true;
     return null;
   }
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" });
-  return { client, base: `https://${account}.r2.cloudflarestorage.com/${bucket}/` };
+  const base = `https://${account}.r2.cloudflarestorage.com/${bucket}/`;
+  const objectUrl = (key: string) =>
+    new URL(base + key.split("/").map(encodeURIComponent).join("/"));
+  return { client, objectUrl };
 }
 
 // A file name as stored and used in its key: invisible characters removed, path separators
@@ -211,7 +215,7 @@ export async function startTrialUpload(
       size: request.size,
       mime,
     });
-    const url = new URL(signer.base + key.split("/").map(encodeURIComponent).join("/"));
+    const url = signer.objectUrl(key);
     url.searchParams.set("X-Amz-Expires", String(UPLOAD_URL_TTL_SECONDS));
     const signed = await signer.client.sign(url, {
       method: "PUT",
@@ -255,6 +259,36 @@ export async function completeTrialUpload(
     return failure(413, OVER_QUOTA);
   }
   return { ok: true, file: publicFile(ready) };
+}
+
+// `attachment` with the file's name (RFC 6266): a plain ASCII fallback, then the exact name in
+// RFC 5987 form. Quotes, line breaks and anything else outside the safe set are replaced or
+// percent-encoded, so a name cannot end the value or start another header.
+export function attachmentDisposition(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\%]/g, "_");
+  const encoded = encodeURIComponent(name).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+// A presigned GET of a trial file, or null when signing is not configured. The stored type is the
+// uploader's choice, so R2 is told to answer with a neutral one and as an attachment: nothing a
+// creator uploads opens as a page. The caller decides whether the visitor may have the file.
+export async function trialDownloadUrl(
+  env: TrialEnv,
+  file: { objectKey: string; name: string },
+): Promise<string | null> {
+  const signer = trialSigner(env);
+  if (!signer) return null;
+  const url = signer.objectUrl(file.objectKey);
+  url.searchParams.set("X-Amz-Expires", String(DOWNLOAD_URL_TTL_SECONDS));
+  url.searchParams.set("response-content-disposition", attachmentDisposition(file.name));
+  url.searchParams.set("response-content-type", "application/octet-stream");
+  const signed = await signer.client.sign(url, { method: "GET", aws: { signQuery: true } });
+  // URLSearchParams writes a space as "+", which S3 APIs may read literally; a real plus is %2B.
+  return signed.url.replaceAll("+", "%20");
 }
 
 // Cancels an upload or removes an uploaded file. It leaves the list at once; its object and its

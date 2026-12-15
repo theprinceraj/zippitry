@@ -5,6 +5,7 @@ import {
   CUSTOM_BLOCK_PROPS,
   imageUrl,
   isCustomBlockType,
+  isGated,
   normalizeLegacyBlocks,
   stepsOf,
   videoUrl,
@@ -72,10 +73,8 @@ describe("custom blocks in blocksSchema", () => {
     expect(blocksSchema.parse([prompt(text)])[0].props.text).toBe(text);
   });
 
-  it("gives every block a boolean gated prop, false by default", () => {
-    expect(new Set(types.map((type) => CUSTOM_BLOCK_PROPS[type].gated.default))).toEqual(
-      new Set([false]),
-    );
+  it("gives every block a boolean gated prop, true by default on file lists only", () => {
+    expect(types.filter((type) => CUSTOM_BLOCK_PROPS[type].gated.default)).toEqual(["fileList"]);
     expect(failing((block) => valid(withProps(block, { ...block.props, gated: true })))).toEqual(
       [],
     );
@@ -243,9 +242,26 @@ describe("normalizeLegacyBlocks", () => {
     expect(normalizeLegacyBlocks(doc)).toEqual(doc);
   });
 
+  it("spells out a missing gated flag on a file list, so the editor shows it as Gated", () => {
+    const [list] = normalizeLegacyBlocks([withoutGated(blocks.fileList)]);
+    expect(list.props).toEqual({ gated: true });
+    expect(valid(list)).toBe(true);
+  });
+
   it("is needed: blocksSchema refuses audio and file blocks", () => {
     for (const type of ["audio", "file"]) {
       expect(valid({ id: "x", type, props: {}, children: [] })).toBe(false);
+    }
+  });
+});
+
+describe("isGated", () => {
+  it("follows the flag, and the type's default without one", () => {
+    for (const type of ["fileList", "prompt", "paragraph"]) {
+      expect(isGated({ type, props: { gated: true } })).toBe(true);
+      expect(isGated({ type, props: { gated: false } })).toBe(false);
+      expect(isGated({ type, props: {} })).toBe(type === "fileList");
+      expect(isGated({ type, props: { gated: "false" } })).toBe(type === "fileList");
     }
   });
 });

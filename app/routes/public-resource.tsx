@@ -4,9 +4,10 @@ import { data, type HeadersFunction, redirect } from "react-router";
 import { GateModal } from "~/components/gates/gate-modal";
 import { gateStep } from "~/components/gates/steps";
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
-import { normalizeLegacyBlocks, visibleBlocks } from "~/lib/blocks";
+import { pageBlocks } from "~/lib/blocks";
 import { siteContext } from "~/lib/site";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
+import { shownFiles } from "~/server/downloads";
 import { getPublishedResourceBySlug } from "~/server/repo/resources";
 import { readUnlocks, unlockCookie } from "~/server/unlock";
 
@@ -25,6 +26,8 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   const resource = await getPublishedResourceBySlug(scope, db, params.slug);
   if (!resource) throw notFound();
   const unlocked = (await readUnlocks(request, env, tenant.id)).has(resource.id);
+  const blocks = pageBlocks(resource.blocks, unlocked);
+  const files = await shownFiles(scope, db, resource.id, blocks, unlocked);
   // Only public fields leave the server, and gated blocks only after unlock.
   const view: ResourceViewData = {
     creator: {
@@ -36,7 +39,8 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     title: resource.title,
     summary: resource.summary,
     coverKey: resource.coverKey,
-    blocks: normalizeLegacyBlocks(visibleBlocks(resource.blocks, unlocked)),
+    blocks,
+    files: files.map(({ id, name, size }) => ({ name, size, href: `/d/${id}` })),
     unlocked,
   };
   // Absolute URLs for link previews, from the request origin (the root domain is config).

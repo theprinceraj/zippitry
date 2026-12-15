@@ -70,6 +70,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "purchase", "access grant".
 - Resolved ambiguity: the cookie lasts 30 days.
 
+## File list
+- Definition: the block that shows a resource's uploaded files with their sizes and download links.
+- Boundary: holds no files of its own; every file list on a resource shows all of that resource's files. A visitor can download exactly the files their page shows.
+- Avoid: "attachments", "downloads block".
+- Resolved ambiguity: `gated` hides the list, not single files: next to an open file list, a gated one protects nothing. A new file list starts gated, and so counts one without the flag; a public one downloads without an unlock even when the resource has gates (confirmed by the owner 2026-12-15, #31).
+
 ## Post link
 - Definition: a URL of a creator's social post (X, Instagram, TikTok, YouTube) linked to a resource in `resource_posts`.
 - Boundary: used for "paste the post link" matching and attribution; not a gate.
@@ -127,4 +133,4 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Definition: a custom block whose `gated` prop is true (the lock control in the editor); visitors see it only when their unlock cookie covers the resource. The block renderer leaves it (and its children) out, showing a gated placeholder that reads "Locked", unless the server tells it the visitor unlocked; `/r/:slug` does so only from a valid `zp_u` cookie.
 - Boundary: a per-block flag; which gates unlock the resource is set by its gates, not by the block.
 - Avoid: "locked block", "private block".
-- Resolved ambiguity: a block that is not gated is public on `/r/:slug` even when the resource has gates.
+- Resolved ambiguity: a block that is not gated is public on `/r/:slug` even when the resource has gates. New blocks start public, except file lists, which start gated. On a resource without gates a gated block stays locked for everyone (confirmed by the owner 2026-12-15, #31).

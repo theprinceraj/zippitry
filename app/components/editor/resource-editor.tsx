@@ -50,12 +50,14 @@ export function ResourceEditor({
   initialBlocks,
   initialSeq,
   files,
+  hasGates,
   readOnly,
 }: {
   resourceId: string;
   initialBlocks: Blocks;
   initialSeq: number;
   files: ResourceFile[];
+  hasGates: boolean;
   readOnly: boolean;
 }) {
   const hydrated = useHydrated();
@@ -185,7 +187,7 @@ export function ResourceEditor({
       </div>
       <div className="min-h-48 rounded-md border border-border-strong bg-surface py-3">
         {hydrated ? (
-          <ResourceFilesContext value={{ resourceId, files }}>
+          <ResourceFilesContext value={{ resourceId, files, hasGates }}>
             <Suspense fallback={<p className="px-4 text-sm text-muted">Loading editor…</p>}>
               <BlockEditor initialBlocks={initialBlocks} editable={!readOnly} onChange={onChange} />
             </Suspense>
