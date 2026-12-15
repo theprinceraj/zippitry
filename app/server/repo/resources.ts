@@ -7,6 +7,7 @@ import {
   type Blocks,
   resourceInsertSchema,
   leads,
+  reports,
   resourcePosts,
   resources,
   resourceUpdateSchema,
@@ -156,7 +157,7 @@ export async function setResourceStatus(
 
 // A hard delete (resources have no deleted_at); returns the deleted row, or undefined. In the
 // same batch (one transaction; foreign keys have no cascades, SPEC §5) its post links go too, and
-// its leads are kept, detached, with the title it has now.
+// its leads and reports are kept, detached, with the title it has now.
 export async function deleteResource(scope: TenantScope, db: Db, id: string) {
   const tenantId = scopeTenantId(scope);
   if (tenantId === null) throw new TypeError("delete needs a tenant scope");
@@ -164,11 +165,16 @@ export async function deleteResource(scope: TenantScope, db: Db, id: string) {
     .select({ title: resources.title })
     .from(resources)
     .where(and(eq(resources.tenantId, tenantId), eq(resources.id, id)));
-  const [, , rows] = await db.batch([
+  const detached = { resourceId: null, resourceTitle: sql`(${title})` };
+  const [, , , rows] = await db.batch([
     db
       .update(leads)
-      .set({ resourceId: null, resourceTitle: sql`(${title})` })
+      .set(detached)
       .where(and(eq(leads.tenantId, tenantId), eq(leads.resourceId, id))),
+    db
+      .update(reports)
+      .set(detached)
+      .where(and(eq(reports.tenantId, tenantId), eq(reports.resourceId, id))),
     db
       .delete(resourcePosts)
       .where(and(eq(resourcePosts.tenantId, tenantId), eq(resourcePosts.resourceId, id))),

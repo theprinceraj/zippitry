@@ -22,6 +22,7 @@ import {
 } from "../../lib/blocks";
 import { isValidHandle } from "../../lib/handle";
 import { cleanDisplayName } from "../../lib/profile";
+import { REPORT_DETAILS_MAX } from "../../lib/report";
 import { SLUG_MAX, SLUG_PATTERN } from "../../lib/slug";
 import { uuidv7 } from "./ids";
 
@@ -37,6 +38,17 @@ export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
 export const FILE_LOCATIONS = ["trial", "byo"] as const;
 export const FILE_KINDS = ["file", "bundle", "media"] as const;
 export const FILE_STATUSES = ["uploading", "ready", "migrating"] as const;
+export const REPORT_REASONS = [
+  "spam",
+  "malware",
+  "copyright",
+  "sexual",
+  "harassment",
+  "illegal",
+  "other",
+] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+export const REPORT_STATUSES = ["open", "actioned", "dismissed"] as const;
 
 // A CHECK that the column holds one of an `as const` array's values. The values are our own
 // literals, inlined (quotes doubled) because CHECK constraints cannot take bound parameters. NULL passes a
@@ -448,6 +460,36 @@ export const leads = sqliteTable(
   ],
 );
 
+// Visitors' abuse reports, for admins only (SPEC §7). Nothing about the reporter is stored. Like
+// leads they outlive their resource, so deleting it does not hide what was reported.
+export const reports = sqliteTable(
+  "reports",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    // Both NULL when the whole page was reported. Deleting the resource clears `resourceId` and
+    // saves its title.
+    resourceId: text("resource_id").references(() => resources.id),
+    resourceTitle: text("resource_title"),
+    reason: text("reason", { enum: REPORT_REASONS }).notNull(),
+    details: text("details"),
+    status: text("status", { enum: REPORT_STATUSES }).notNull().default("open"),
+    createdAt: createdAt(),
+  },
+  // The admin list reads every workspace's reports by status, newest first (ids are UUIDv7). The
+  // resource_id index serves the foreign key when a resource is deleted.
+  (t) => [
+    index("reports_status_id_idx").on(t.status, t.id),
+    index("reports_tenant_idx").on(t.tenantId),
+    index("reports_resource_idx").on(t.resourceId),
+    check("reports_resource", sql`${t.resourceId} is null or ${t.resourceTitle} is null`),
+    check("reports_reason", oneOf(t.reason, REPORT_REASONS)),
+    check("reports_status", oneOf(t.status, REPORT_STATUSES)),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.
@@ -505,3 +547,12 @@ export const fileUpdateSchema = createUpdateSchema(files, {
 export const leadEmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
 export const leadInsertSchema = createInsertSchema(leads, { email: leadEmailSchema });
 export const leadUpdateSchema = createUpdateSchema(leads, { email: leadEmailSchema.optional() });
+export const reportReasonSchema = z.enum(REPORT_REASONS);
+// Forms send line breaks as CRLF; the browser's maxLength counts each as one character.
+export const reportDetailsSchema = z
+  .string()
+  .transform((value) => value.replaceAll("\r\n", "\n").trim())
+  .pipe(z.string().max(REPORT_DETAILS_MAX));
+const details = reportDetailsSchema.nullable().optional();
+export const reportInsertSchema = createInsertSchema(reports, { details });
+export const reportUpdateSchema = createUpdateSchema(reports, { details });
