@@ -5,11 +5,14 @@ import { describe, expect, it } from "vitest";
 
 import { BLOCKS_MAX_DEPTH, normalizeLegacyBlocks } from "~/lib/blocks";
 import {
+  SAVE_CLOCK,
   SAVE_GONE,
   SAVE_ONBOARDING,
+  SAVE_OUTDATED,
   SAVE_SIGNED_OUT,
   SAVE_STALE,
   SAVE_UNREACHABLE,
+  SEQ_MAX_AHEAD_MS,
 } from "~/lib/autosave";
 import { clientAction } from "~/routes/resource";
 import { getDb } from "~/server/db/client";
@@ -176,6 +179,48 @@ describe("save-blocks", () => {
       expect((await save(resource.id, cookie, JSON.stringify(doc), seq)).status).toBe(400);
     }
     expect(await blocksOf(resource.id)).toEqual([]);
+  });
+
+  it("asks an editor opened before sequence numbers to reload, with a 400", async () => {
+    const { cookie, resource } = await workspace();
+    const body = new FormData();
+    body.append("intent", "save-blocks");
+    body.append("blocks", JSON.stringify(doc));
+    const res = await exports.default.fetch(`${APP}/resources/${resource.id}`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain(SAVE_OUTDATED);
+    expect(await blocksOf(resource.id)).toEqual([]);
+  });
+
+  it("refuses a sequence number more than 24 hours ahead of the clock", async () => {
+    const { cookie, resource } = await workspace();
+    for (const seq of [Number.MAX_SAFE_INTEGER, Date.now() + SEQ_MAX_AHEAD_MS + 60_000]) {
+      const res = await save(resource.id, cookie, JSON.stringify(doc), seq);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(SAVE_CLOCK);
+    }
+    expect(await blocksOf(resource.id)).toEqual([]);
+    expect(
+      (await save(resource.id, cookie, JSON.stringify(doc), Date.now() + 3_600_000)).status,
+    ).toBe(200);
+  });
+
+  it("hands the stored number to a fresh load, so a number ahead of the clock cannot lock it", async () => {
+    const { cookie, resource } = await workspace();
+    const ahead = Date.now() + 12 * 3_600_000;
+    await db.update(resources).set({ blocksSeq: ahead }).where(eq(resources.id, resource.id));
+    expect((await save(resource.id, cookie, JSON.stringify(doc), Date.now())).status).toBe(409);
+    const page = await exports.default.fetch(`${APP}/resources/${resource.id}.data`, {
+      headers: { Cookie: cookie },
+    });
+    // The editor starts its numbers above this one.
+    expect(await page.text()).toContain(String(ahead));
+    expect((await save(resource.id, cookie, JSON.stringify(doc), ahead + 1)).status).toBe(200);
+    expect(await blocksOf(resource.id)).toEqual(doc);
   });
 
   it("answers the unmount flush's .data URL with data, not the rendered page", async () => {

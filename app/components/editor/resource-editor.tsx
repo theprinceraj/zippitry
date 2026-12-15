@@ -13,7 +13,7 @@ import {
 import { useFetcher } from "react-router";
 
 import { Button } from "~/components/ui/button";
-import { SAVE_FIX_LINKS, SAVE_STALE } from "~/lib/autosave";
+import { SAVE_FIX_LINKS, SAVE_NO_RETRY } from "~/lib/autosave";
 import { BLOCKS_MAX_BYTES, type Blocks } from "~/server/db/schema";
 
 const BlockEditor = lazy(() => import("./block-editor.client"));
@@ -36,7 +36,7 @@ const useHydrated = () =>
   );
 
 // Wall-clock milliseconds, so saves from different tabs also order by time; bumped to stay
-// strictly increasing within this tab.
+// strictly increasing within this tab and above the stored number.
 const nextSeq = (last: { current: number }) => {
   last.current = Math.max(Date.now(), last.current + 1);
   return last.current;
@@ -47,10 +47,12 @@ const byteLength = (json: string) => new TextEncoder().encode(json).length;
 export function ResourceEditor({
   resourceId,
   initialBlocks,
+  initialSeq,
   readOnly,
 }: {
   resourceId: string;
   initialBlocks: Blocks;
+  initialSeq: number;
   readOnly: boolean;
 }) {
   const hydrated = useHydrated();
@@ -62,7 +64,8 @@ export function ResourceEditor({
   const sent = useRef<string | null>(null);
   // The sequence number of the last save sent; each is larger, so the server can tell an older
   // save that arrives late.
-  const seq = useRef(0);
+  // It starts at the stored one, so a stored number ahead of this clock cannot lock the editor.
+  const seq = useRef(initialSeq);
   const stored = useRef<string | null>(null);
   const handled = useRef<SaveResult | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -168,7 +171,7 @@ export function ResourceEditor({
                   {fix.label}
                 </a>
               )}
-              {!tooLarge && error !== SAVE_STALE && (
+              {!tooLarge && !SAVE_NO_RETRY.has(error) && (
                 <Button type="button" variant="ghost" size="sm" onClick={retry}>
                   Retry
                 </Button>

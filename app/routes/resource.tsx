@@ -18,11 +18,14 @@ import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Pill, type PillProps } from "~/components/ui/pill";
 import {
+  SAVE_CLOCK,
   SAVE_GONE,
+  SAVE_OUTDATED,
   SAVE_ONBOARDING,
   SAVE_SIGNED_OUT,
   SAVE_STALE,
   SAVE_UNREACHABLE,
+  SEQ_MAX_AHEAD_MS,
 } from "~/lib/autosave";
 import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
@@ -125,6 +128,7 @@ export async function loader(args: Route.LoaderArgs) {
     posts: await listResourcePosts(scope, getDb(env.DB), resource.id),
     id: resource.id,
     blocks: resource.blocks,
+    blocksSeq: resource.blocksSeq,
     readOnly: readOnlyMessage(tenant.status, "its resources"),
   };
 }
@@ -246,9 +250,12 @@ export async function action(args: Route.ActionArgs) {
     }
     // The editor numbers its saves; a missing or malformed number is not a save.
     const seq = Number(field("seq"));
+    // Older editors send none; a number far ahead of the clock would lock the resource.
     if (!Number.isSafeInteger(seq) || seq < 1) {
-      return fail(400, { blocks: "The save is missing its sequence number." }, valuesOf(resource));
+      return fail(400, { blocks: SAVE_OUTDATED }, valuesOf(resource));
     }
+    if (seq > Date.now() + SEQ_MAX_AHEAD_MS)
+      return fail(400, { blocks: SAVE_CLOCK }, valuesOf(resource));
     const row = await setResourceBlocks(scope, db, resource.id, parsed.data, seq);
     // Answered, not thrown: a thrown response would replace the editor with the error page.
     if (!row) {
@@ -472,6 +479,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             key={loaderData.id}
             resourceId={loaderData.id}
             initialBlocks={loaderData.blocks}
+            initialSeq={loaderData.blocksSeq}
             readOnly={readOnly !== null}
           />
           <GatesPanel
