@@ -7,7 +7,8 @@ const PLATFORM_NAMES = { x: "X", instagram: "Instagram", tiktok: "TikTok", youtu
 export type GateStep = {
   label: string;
   // The intent or profile URL the step opens in a new tab. Null for email, which this modal does
-  // not collect yet (#26): such a resource cannot be unlocked here.
+  // not collect yet (#26), and for a stored post link that is not https: such a resource cannot
+  // be unlocked here.
   href: string | null;
 };
 
@@ -38,14 +39,12 @@ export function gateStep(gate: Gate): GateStep {
     }[gate.platform];
     return { label: `Follow @${gate.handle} on ${name}`, href };
   }
-  if (gate.platform === "x") {
-    // The like intent needs the post id; a link without one opens the post itself.
-    const id = new URL(gate.url).pathname.match(/\/status(?:es)?\/(\d+)/)?.[1];
-    return {
-      label: "Like the post on X",
-      href: id ? withParam("https://x.com/intent/like", "tweet_id", id) : gate.url,
-    };
-  }
   const what = gate.platform === "youtube" ? "video" : "post";
-  return { label: `Like the ${what} on ${name}`, href: gate.url };
+  const label = `Like the ${what} on ${name}`;
+  // Rows saved before a schema change, or edited by hand, are not re-validated on read.
+  const url = URL.parse(gate.url);
+  if (url?.protocol !== "https:") return { label, href: null };
+  // The X like intent needs the post id; a link without one opens the post itself.
+  const id = gate.platform === "x" ? url.pathname.match(/\/status(?:es)?\/(\d+)/)?.[1] : null;
+  return { label, href: id ? withParam("https://x.com/intent/like", "tweet_id", id) : url.href };
 }

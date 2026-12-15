@@ -70,11 +70,17 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   const resource = await getPublishedResourceBySlug(scope, db, params.slug);
   if (!resource || resource.gates.length === 0) throw notFound();
   const fail = (error: string, status: number) => data({ error }, { status, headers: NO_STORE });
-  // Email steps (#26) are not collected here yet, so such a resource stays locked.
-  if (resource.gates.some((gate) => gate.type === "email")) {
+  // A step the modal cannot offer (email until #26, a broken stored link) keeps it locked.
+  if (resource.gates.some((gate) => !gateStep(gate).href)) {
     return fail("This resource can't be unlocked yet.", 409);
   }
-  const done = new Set((await request.formData()).getAll("done"));
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return fail("Finish every step, then press Unlock.", 400);
+  }
+  const done = new Set(form.getAll("done"));
   if (!resource.gates.every((_, i) => done.has(String(i)))) {
     return fail("Finish every step, then press Unlock.", 400);
   }
@@ -115,8 +121,9 @@ export function meta({ loaderData }: Route.MetaArgs) {
   ];
 }
 
-export default function PublicResource({ loaderData, actionData }: Route.ComponentProps) {
+export default function PublicResource({ loaderData, actionData, params }: Route.ComponentProps) {
   const { view, steps } = loaderData;
   const gate = steps.length > 0 && <GateModal steps={steps} error={actionData?.error} />;
-  return <ResourceView view={view} gate={gate} />;
+  // Keyed by slug: another resource starts with fresh steps and no reveal. The gate is inside it.
+  return <ResourceView key={params.slug} view={view} gate={gate} />;
 }

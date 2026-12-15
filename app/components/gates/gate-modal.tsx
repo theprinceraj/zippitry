@@ -19,6 +19,7 @@ const linkButton =
 // once hydrated it reopens as a real modal and each Done waits until its link was opened.
 export function GateModal({ steps, error }: { steps: GateStep[]; error?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const timers = useRef<number[]>([]);
   const titleId = useId();
   // False in the server's HTML and while hydrating, true after: no-JS visitors keep every control.
   const hydrated = useSyncExternalStore(
@@ -29,7 +30,8 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
   const [ready, setReady] = useState<boolean[]>(() => steps.map(() => false));
   const [done, setDone] = useState<boolean[]>(() => steps.map(() => false));
   const submitting = useNavigation().state === "submitting";
-  // A step without a link (email, #26) cannot be done here, so the resource stays locked.
+  // A step without a link (email, #26, or a stored link that does not parse) cannot be done
+  // here, so the resource stays locked.
   const unavailable = steps.some((step) => !step.href);
 
   useEffect(() => {
@@ -39,11 +41,14 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
     dialog.close();
     dialog.showModal();
   }, []);
+  // A navigation away (or to another resource) must not leave Done timers behind.
+  useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
 
   const opened = (i: number) => {
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       setReady((prev) => prev.map((value, j) => value || j === i));
     }, DONE_DELAY_MS);
+    timers.current.push(timer);
   };
 
   const allDone = done.every(Boolean);

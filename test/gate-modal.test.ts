@@ -118,6 +118,16 @@ describe("gateStep", () => {
   });
 });
 
+describe("gateStep on a broken stored link", () => {
+  it("gives no link instead of throwing or passing it on", () => {
+    for (const platform of ["x", "instagram", "tiktok", "youtube"] as const) {
+      for (const url of ["not a url", "", "javascript:alert(1)", "http://x.com/a/status/1"]) {
+        expect(gateStep({ type: "like", platform, url }).href).toBeNull();
+      }
+    }
+  });
+});
+
 describe("the gate modal on /r/:slug", () => {
   it("lists the gates as numbered steps opening in a new tab, Done waiting ~3 s", async () => {
     const { handle, scope } = await creator();
@@ -205,6 +215,42 @@ describe("the gate modal on /r/:slug", () => {
     const html = await res.text();
     expect(html).toContain("Finish every step, then press Unlock.");
     expect(html).not.toContain(SECRET);
+  });
+
+  it("answers 400 to a body that is not a form", async () => {
+    const { handle, scope } = await creator();
+    await resource(scope, "Guide");
+    const origin = `http://${handle}.localhost`;
+    for (const type of ["application/json", "multipart/form-data"]) {
+      const res = await exports.default.fetch(`${origin}/r/guide`, {
+        method: "POST",
+        body: '{"done":[0,1,2]}',
+        headers: { Origin: origin, "Content-Type": type },
+        redirect: "manual",
+      });
+      expect(res.status).toBe(400);
+      expect(res.headers.get("Set-Cookie")).toBeNull();
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(await res.text()).toContain("Finish every step, then press Unlock.");
+    }
+  });
+
+  it("stays up and locked when a stored gate has a broken link", async () => {
+    const { handle, scope } = await creator();
+    const row = await resource(scope, "Guide");
+    // Straight to D1: the write schema would refuse it.
+    const broken = [HONOR[0], { type: "like", platform: "x", url: "not a url" }];
+    await env.DB.prepare("UPDATE resources SET gates = ? WHERE id = ?")
+      .bind(JSON.stringify(broken), row.id)
+      .run();
+    const page = await visit(handle, "/r/guide");
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Not available yet");
+    expect(html).not.toContain(SECRET);
+    const res = await unlock(handle, "guide", [0, 1]);
+    expect(res.status).toBe(409);
+    expect(res.headers.get("Set-Cookie")).toBeNull();
   });
 
   it("refuses a post without the page's own Origin", async () => {
