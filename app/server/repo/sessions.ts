@@ -62,12 +62,22 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
 }
 
 // The scheduled sweep (workers/app.ts): sessions that expired or belong to a soft-deleted user,
-// including ones never presented again.
-export async function deleteStaleSessions(db: Db, now = Date.now()) {
+// including ones never presented again. Deleted in batches of ids, so no single statement runs
+// long enough to hit D1's per-query time limit.
+export const SWEEP_BATCH_SIZE = 1000;
+
+export async function deleteStaleSessions(db: Db, now = Date.now(), batchSize = SWEEP_BATCH_SIZE) {
   const deletedUsers = db.select({ id: users.id }).from(users).where(isNotNull(users.deletedAt));
-  await db
-    .delete(sessions)
-    .where(or(lte(sessions.expiresAt, new Date(now)), inArray(sessions.userId, deletedUsers)));
+  const stale = db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(or(lte(sessions.expiresAt, new Date(now)), inArray(sessions.userId, deletedUsers)))
+    .limit(batchSize);
+  let deleted: number;
+  do {
+    const result = await db.delete(sessions).where(inArray(sessions.id, stale));
+    deleted = result.meta.changes;
+  } while (deleted > 0 && deleted >= batchSize);
 }
 
 export async function deleteSession(db: Db, token: string) {

@@ -70,7 +70,7 @@ users            id, email NULL, name, avatar_url, platform_role NULL|'admin', c
                  UNIQUE(email) among rows not deleted
 auth_accounts    id, user_id, provider 'x'|'google', provider_user_id, username, created_at, deleted_at
                  UNIQUE(provider, provider_user_id) among rows not deleted
-sessions         id (hash of token), user_id, expires_at, created_at
+sessions         id (hash of token), user_id, expires_at (indexed, for the sweep), created_at
 tenants          id, owner_user_id UNIQUE, handle UNIQUE, display_name, bio, avatar_key,
                  socials JSON {x, instagram, tiktok, youtube}, status,
                  storage_mode 'trial'|'byo', trial_bytes_used, created_at, updated_at
@@ -136,7 +136,7 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 - **"Download all":** the zip is built in the creator's browser with `fflate` at publish time and uploaded as a `bundle` file.
 - **Download:** visitor → `<handle>.<root>/d/:fileId` → we check the unlock cookie → 302 to a presigned GET (5 min, `response-content-disposition=attachment; filename=…`). R2 has no egress fees.
 - **Preview media in public blocks** (video, image): presigned GET at render time, 1 h. The HTML is sent `private, no-store`.
-- **Avatars and cover images** need stable public URLs for X/OG crawlers. They go on our R2 (≤ 1 MB each, served through `/_img/:key`). Decided. Bucket `IMAGES_BUCKET`, keys `tenants/{tenantId}/{avatar|cover}/{random}.{png|jpg|webp}`; the type is checked from the file's bytes. Keys are never reused, so `/_img` serves them on every host as `public, max-age=31536000, immutable`, and only keys of that exact shape.
+- **Avatars and cover images** need stable public URLs for X/OG crawlers. They go on our R2 (≤ 1 MB each, served through `/_img/:key`). Decided. Bucket `IMAGES_BUCKET`, keys `tenants/{tenantId}/{avatar|cover}/{random}.{png|jpg|webp}`; the type is checked from the file's bytes. Keys are never reused, so `/_img` serves them on every host as `public, max-age=31536000, immutable`, and only keys of that exact shape. On a creator host only that workspace's own keys are served (404 otherwise), and none while it is suspended (451) or deleted (404); `app.<root>` serves any key.
 
 ### 6.4 Migration and health
 - **Migration job** (Queue): for each trial file, stream GET (ours) → PUT (theirs), switch `files.location`, delete ours, and reset `trial_bytes_used`. It can be repeated safely.
@@ -229,7 +229,7 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 ## 10. Security
 - Session cookie: `__Host-` prefix, HttpOnly, Secure, SameSite=Lax, on `app.<root>`. The session token is stored hashed.
 - Cookies on `<handle>.<root>`: only the signed unlock cookie (`zp_u`, §7) and the functional `theme` preference (§2), both first-party and HttpOnly. "Cookieless" creator pages means no tracking or analytics cookies; adding any other cookie there needs an ADR.
-- Sessions last 30 days, sliding: a request refreshes the expiry (and the cookie) at most once a day. Sign-out deletes the row. Expired rows, and rows of a soft-deleted user, are deleted when next presented and by a daily cron sweep (`scheduled` in `workers/app.ts`). If D1 fails while loading the session, the error is logged and the request is served as signed out.
+- Sessions last 30 days, sliding: a request refreshes the expiry (and the cookie) at most once a day. Sign-out deletes the row. Expired rows, and rows of a soft-deleted user, are deleted when next presented and by a daily cron sweep in batches of 1000 (`scheduled` in `workers/app.ts`, which logs and rethrows a failure). If D1 fails while loading the session, the error is logged and the request is served as signed out.
 - CSRF: SameSite plus Origin header check on mutations. The Worker answers 403 to any request other than GET/HEAD/OPTIONS whose Origin header is present and is not the request's own origin, on every host. Never set `Referrer-Policy: no-referrer`: with it, browsers send `Origin: null` on same-origin form posts, which this check refuses.
 - Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys.
 - Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.

@@ -35,7 +35,8 @@ export default {
       return new Response("Not Found", { status: 404 });
     }
     // Avatars and covers on every host (creator pages, OG crawlers), without a session lookup.
-    if (url.pathname.startsWith("/_img/")) return serveImage(request, env);
+    // A creator host serves only its own workspace's.
+    if (url.pathname.startsWith("/_img/")) return serveImage(request, env, route.site);
 
     const context = new RouterContextProvider();
     context.set(siteContext, route.site);
@@ -67,6 +68,11 @@ export default {
   // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
   // of soft-deleted users (SPEC §10).
   async scheduled(controller, env) {
-    await deleteStaleSessions(getDb(env.DB), controller.scheduledTime);
+    try {
+      await deleteStaleSessions(getDb(env.DB), controller.scheduledTime);
+    } catch (error) {
+      console.error("session sweep failed", error);
+      throw error;
+    }
   },
 } satisfies ExportedHandler<Env>;
