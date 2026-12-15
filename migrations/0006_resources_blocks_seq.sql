@@ -1,0 +1,1 @@
+ALTER TABLE `resources` ADD `blocks_seq` integer DEFAULT 0 NOT NULL;
