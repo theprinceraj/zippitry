@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { BlockRenderer, safeHref, videoLink } from "~/components/blocks/block-renderer";
+import { BLOCKS_MAX_DEPTH, visibleBlocks } from "~/lib/blocks";
 
 type Raw = { type: string; props?: Record<string, unknown>; content?: unknown; children?: Raw[] };
 // Blocks as BlockNote's `editor.document` serializes them.
@@ -20,6 +21,26 @@ const link = (href: string) => ({ type: "link", href, content: [text(href)] });
 const html = (blocks: Raw[], showGated = false) =>
   renderToStaticMarkup(<BlockRenderer blocks={blocks.map(block)} showGated={showGated} />);
 
+type Tree = {
+  type: string;
+  props: Record<string, boolean>;
+  content?: unknown;
+  children: Tree[];
+};
+const item = (content: string, gated = false): Tree => ({
+  type: "numberedListItem",
+  props: { gated },
+  content: [text(content)],
+  children: [
+    {
+      type: "paragraph",
+      props: {},
+      content: [text(gated ? "SECRET-child" : "child")],
+      children: [],
+    },
+  ],
+});
+
 describe("default blocks", () => {
   it("paragraph with styles, colours and alignment", () => {
     expect(
@@ -37,6 +58,22 @@ describe("default blocks", () => {
       ]),
     ).toMatchInlineSnapshot(
       `"<div class="grid gap-3 text-ink"><p style="color:light-dark(#994a37, #e69783);text-align:center"><span><strong>bold </strong></span><span><s><u><em><code class="rounded-sm bg-subtle px-1 font-mono text-sm">all</code></em></u></s></span><span style="color:light-dark(#006d9a, #6ab8e4);background-color:light-dark(#f0e8cb, #453700)"> blue</span><span> odd</span></p></div>"`,
+    );
+  });
+
+  it("keeps the other styles when one is malformed", () => {
+    const out = html([
+      {
+        type: "paragraph",
+        content: [
+          text("a", { bold: true, textColor: 5, backgroundColor: "yellow" }),
+          text("b", { italic: "yes", underline: true }),
+          { type: "text", text: "c", styles: "not an object" },
+        ],
+      },
+    ]);
+    expect(out).toBe(
+      '<div class="grid gap-3 text-ink"><p><span style="background-color:light-dark(#f0e8cb, #453700)"><strong>a</strong></span><span><u>b</u></span><span>c</span></p></div>',
     );
   });
 
@@ -218,6 +255,34 @@ describe("safety", () => {
       `"<div class="grid gap-3 text-ink"><p data-locked="true" class="rounded-md border border-border px-3 py-2 text-sm text-muted">Locked</p><p data-locked="true" class="rounded-md border border-border px-3 py-2 text-sm text-muted">Locked</p><p data-locked="true" class="rounded-md border border-border px-3 py-2 text-sm text-muted">Locked</p><p><span>public</span></p></div>"`,
     );
     expect(html(blocks, true)).toMatch(/SECRET-1[\s\S]*SECRET-2[\s\S]*SECRET-3[\s\S]*SECRET-4/);
+  });
+
+  it("keeps a gated list item in its list, locked, so numbering does not restart", () => {
+    const blocks = [item("one"), item("SECRET-two", true), item("three")];
+    const lockedItem = '<li><p data-locked="true"';
+    // Rendered straight from the stored blocks, and from what the server sends a visitor.
+    for (const shown of [blocks, visibleBlocks(blocks, false)]) {
+      const locked = html(shown);
+      expect(locked.match(/<ol/g)).toHaveLength(1);
+      expect(locked).toContain(lockedItem);
+      expect(locked.indexOf("one")).toBeLessThan(locked.indexOf(lockedItem));
+      expect(locked.indexOf(lockedItem)).toBeLessThan(locked.indexOf("three"));
+      expect(locked).not.toMatch(/SECRET/);
+    }
+    // Unlocked, everything shows in the one list.
+    expect(html(blocks, true).match(/<ol/g)).toHaveLength(1);
+    expect(html(blocks, true)).toMatch(/SECRET-two/);
+  });
+
+  it("renders nesting deeper than the limit without error and cuts it off", () => {
+    const chain = (depth: number): Raw => ({
+      type: "paragraph",
+      content: [text(`level-${depth}`)],
+      children: depth < BLOCKS_MAX_DEPTH + 8 ? [chain(depth + 1)] : [],
+    });
+    const out = html([chain(1)]);
+    expect(out).toContain(`level-${BLOCKS_MAX_DEPTH}<`);
+    expect(out).not.toContain(`level-${BLOCKS_MAX_DEPTH + 1}<`);
   });
 
   it("skips unknown types, malformed blocks and custom blocks with bad props", () => {
