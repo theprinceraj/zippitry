@@ -88,7 +88,7 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
                       it is theirs.
                     </p>
                   )}
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       type="submit"
                       name="op"
