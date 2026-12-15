@@ -3,6 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { BLOCKS_MAX_DEPTH } from "~/lib/blocks";
 import { getDb } from "~/server/db/client";
 import { files, type Gate, users } from "~/server/db/schema";
 import { createFile, deleteFile, markFileReady } from "~/server/repo/files";
@@ -216,11 +217,49 @@ describe("GET /d/:fileId", () => {
     expect(open.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
+  it("answers the .data form of a locked file as it does an unknown one", async () => {
+    const owner = await creator();
+    const row = await resource(owner.scope, "Guide");
+    const id = await addFile(owner, row.id);
+    const unknown = await refusal(await visit(owner.handle, `/d/${crypto.randomUUID()}.data`));
+    expect(await refusal(await visit(owner.handle, `/d/${id}.data`))).toEqual(unknown);
+  });
+
+  it("answers HEAD as it answers GET", async () => {
+    const owner = await creator();
+    const row = await resource(owner.scope, "Guide");
+    const id = await addFile(owner, row.id);
+    const unknown = await refusal(
+      await visit(owner.handle, `/d/${crypto.randomUUID()}`, undefined, "HEAD"),
+    );
+    expect(unknown).toMatchObject({ status: 404, body: "" });
+    expect(await refusal(await visit(owner.handle, `/d/${id}`, undefined, "HEAD"))).toEqual(
+      unknown,
+    );
+    const open = await visit(owner.handle, `/d/${id}`, await cookieFor(owner, row.id), "HEAD");
+    expect(open.status).toBe(302);
+    expect(open.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("neither lists nor serves a file outside trial storage", async () => {
+    const owner = await creator();
+    const row = await resource(owner.scope, "Guide", [fileList(false)]);
+    const id = await addFile(owner, row.id);
+    await db.update(files).set({ location: "byo" }).where(eq(files.id, id));
+    expect(await (await visit(owner.handle, "/r/guide")).text()).not.toContain(NAME);
+    expect((await refusal(await visit(owner.handle, `/d/${id}`))).status).toBe(404);
+  });
+
   it("signs nothing without the R2 keys", async () => {
     const unset = { ...env, TRIAL_R2_SECRET_ACCESS_KEY: undefined };
     expect(await trialDownloadUrl(unset, { objectKey: "k", name: "n" })).toBeNull();
   });
 });
+
+// An open list as the last of `depth` nested blocks.
+const deep = (depth: number): TestBlock =>
+  depth === 1 ? fileList(false) : block(`p${depth}`, "paragraph", {}, [deep(depth - 1)]);
+const NEVER = { locked: false, unlocked: false };
 
 describe("what the page shows is what downloads", () => {
   // The page's files and the download agree, for a visitor with and without the unlock.
@@ -239,10 +278,18 @@ describe("what the page shows is what downloads", () => {
       [block("v", "video", { gated: false, url: "" }, [fileList(false)])],
       { locked: false, unlocked: false },
     ],
+    // Stored data the write schema would refuse: no `gated` flag, and a list nested too deep.
+    ["a list without the flag", [block("f", "fileList", {})], { locked: false, unlocked: true }],
+    ["an open list past the depth limit", [deep(BLOCKS_MAX_DEPTH + 1)], NEVER],
+    ["an open list at the depth limit", [deep(BLOCKS_MAX_DEPTH)], { locked: true, unlocked: true }],
   ];
   it.each(cases)("%s", async (_name, blocks, expected) => {
     const owner = await creator();
-    const row = await resource(owner.scope, "Guide", blocks);
+    const row = await resource(owner.scope, "Guide", []);
+    // Past the write schema, which some of these would not pass.
+    await env.DB.prepare("UPDATE resources SET blocks = ? WHERE id = ?")
+      .bind(JSON.stringify(blocks), row.id)
+      .run();
     const id = await addFile(owner, row.id);
     const cookie = await cookieFor(owner, row.id);
     for (const [sent, shown] of [

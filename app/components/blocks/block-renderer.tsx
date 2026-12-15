@@ -10,6 +10,7 @@ import {
   type CustomBlockType,
   imageUrl,
   isCustomBlockType,
+  isGated,
   stepsOf,
   videoUrl,
 } from "~/lib/blocks";
@@ -392,7 +393,7 @@ function renderBlocks(
     }
     // Any block marked gated, built-in ones included; its children are part of what it hides.
     // A gated list item stays an item of its list, so the list is not split.
-    const gatedItem = block.props.gated === true && !showGated;
+    const gatedItem = isGated(block) && !showGated;
     const listsBefore = page.fileLists;
     const nested = gatedItem ? [] : renderBlocks(block.children, showGated, depth + 1, page);
     const children = nested.length > 0 ? <div className="pl-6">{keyed(nested)}</div> : null;

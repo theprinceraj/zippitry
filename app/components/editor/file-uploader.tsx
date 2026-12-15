@@ -52,6 +52,21 @@ function put(
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : FALLBACK);
 
+// Who can get the files, when that may surprise the creator: a public list ignores the gates, and
+// a gated one on a resource without gates can never be unlocked.
+export function FileListNotice({ gated }: { gated: boolean }) {
+  const ctx = useContext(ResourceFilesContext);
+  if (!ctx || (gated && ctx.hasGates)) return null;
+  // A div: BlockNote resets the padding and size of paragraphs inside the editor.
+  return (
+    <div className="rounded-md bg-subtle px-3 py-2 text-sm text-ink">
+      {gated
+        ? "Nobody can open these files yet: this resource has no gates. Add a gate, or make this list public."
+        : "Anyone can download these files, even if this resource has gates."}
+    </div>
+  );
+}
+
 export function FileUploader({ editable }: { editable: boolean }) {
   const ctx = useContext(ResourceFilesContext);
   const { revalidate } = useRevalidator();

@@ -485,6 +485,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             initialBlocks={loaderData.blocks}
             initialSeq={loaderData.blocksSeq}
             files={loaderData.files}
+            hasGates={loaderData.gates.length > 0}
             readOnly={readOnly !== null}
           />
           <GatesPanel

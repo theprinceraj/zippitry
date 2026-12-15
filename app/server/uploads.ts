@@ -1,6 +1,6 @@
 // Uploads to and downloads from our trial bucket (SPEC §6.2, §6.3). The browser PUTs and GETs
-// straight to R2 with presigned URLs; the Worker only signs, and after an upload HEADs the object through the TRIAL_BUCKET binding to confirm
-// its size. It never carries the bytes.
+// straight to R2 with presigned URLs; the Worker only signs, and after an upload HEADs the object
+// through the TRIAL_BUCKET binding to confirm its size. It never carries the bytes.
 import { AwsClient } from "aws4fetch";
 
 import { cleanDisplayName } from "../lib/profile";
