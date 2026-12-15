@@ -84,6 +84,8 @@ resource_posts   id, tenant_id, resource_id, platform 'x'|'instagram'|'tiktok'|'
                  UNIQUE(tenant_id, platform, post_id)
 files            id, tenant_id, resource_id, location 'trial'|'byo', object_key, name, size, mime,
                  kind 'file'|'bundle'|'media', status 'uploading'|'ready'|'migrating', created_at
+file_deletions   id (the removed file's), tenant_id, object_key, size, delete_after
+                 trial objects to delete later (§6.2)
 leads            id, tenant_id, resource_id, email, created_at  UNIQUE(tenant_id, resource_id, email)
 reports          id, tenant_id, resource_id NULL, reason, details, status 'open'|'actioned'|'dismissed', created_at
 admin_audit      id, admin_user_id, action, target_type, target_id, note, created_at
@@ -130,6 +132,10 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 ### 6.2 Trial storage (our R2)
 - Quota is 50 MB per tenant. Bytes are reserved when we sign the upload (using the declared size). Once it completes, a HEAD confirms the real size, and the object is deleted if the quota is exceeded.
 - Keys follow `tenants/{tenantId}/files/{fileId}/{name}`.
+- Flow (`POST /resources/:id/files`, JSON, active workspaces only): `start` checks the name (1–200 characters after removing invisible characters; `/` and `\` become `_`, trailing dots and spaces are dropped), refuses executables by extension and sizes of 0 or over 50 MB, reserves the declared size in one conditional UPDATE of `tenants.trial_bytes_used` (racing uploads cannot overshoot), inserts the `files` row as `uploading` and returns a presigned PUT (5 min) that signs `host`, `Content-Length` (the declared size) and `Content-Type` (the declared type if it is a bare `type/subtype`, else `application/octet-stream`), so R2 refuses a body of any other length and the reservation is the most a PUT can store; the browser sends the `Content-Type` it is given. The browser PUTs the bytes, then `complete` HEADs the object through the `TRIAL_BUCKET` binding: the row becomes `ready` with the real size and the reservation is corrected by the difference; past the quota the file is removed.
+- Removal: `remove` (also sent when a PUT fails), deleting a resource and the over-quota case move the `files` row to `file_deletions` in one D1 transaction. The file leaves the creator's list at once, but its bytes stay reserved until an hour after the upload was signed, because the presigned URL could still write the object until then (5 min TTL, plus a margin for a slow PUT that started in time). Once due, the R2 object is deleted first, then the record is dropped and its bytes released in one D1 transaction: a failed R2 delete is retried on the next run, and racing runs release once. A file older than an hour is due at once. Due records are processed for the tenant on `start`, `remove` and resource deletion, and for everyone by the daily `scheduled` sweep, which first queues uploads still `uploading` an hour after signing (a tab closed mid-upload). Work goes in batches of 25, because D1 allows 100 bound parameters per query.
+- Trial files never need multipart: the 50 MB quota is under the 100 MB multipart threshold (§6.3), so multipart arrives with BYO uploads (M14).
+- Signing reads `TRIAL_BUCKET_NAME` (var) and the secrets `TRIAL_R2_ACCOUNT_ID`, `TRIAL_R2_ACCESS_KEY_ID`, `TRIAL_R2_SECRET_ACCESS_KEY` (an R2 API token with Object Read & Write on the trial bucket). If any is missing, nothing is reserved or signed and uploads answer 503 "not set up yet". The trial bucket's CORS allows PUT (and GET/HEAD for downloads) from `https://app.<root>` with the `Content-Type` header, exposing `ETag`.
 
 ### 6.3 Uploads and downloads
 - **Upload:** the dashboard asks for a presigned PUT. Large files use multipart, with one presigned URL per part. The browser uploads directly to the creator's bucket (or the trial bucket). Our Worker never streams file bytes.
@@ -233,7 +239,7 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 - Cookies on `<handle>.<root>`: only the signed unlock cookie (`zp_u`, §7) and the functional `theme` preference (§2), both first-party and HttpOnly. "Cookieless" creator pages means no tracking or analytics cookies; adding any other cookie there needs an ADR.
 - Sessions last 30 days, sliding: a request refreshes the expiry (and the cookie) at most once a day. Sign-out deletes the row. Expired rows, and rows of a soft-deleted user, are deleted when next presented and by a daily cron sweep in batches of 1000 (`scheduled` in `workers/app.ts`, which logs and rethrows a failure). If D1 fails while loading the session, the error is logged and the request is served as signed out.
 - CSRF: SameSite plus Origin header check on mutations. The Worker answers 403 to any request other than GET/HEAD/OPTIONS whose Origin header is present and is not the request's own origin, on every host. Never set `Referrer-Policy: no-referrer`: with it, browsers send `Origin: null` on same-origin form posts, which this check refuses.
-- Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys.
+- Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys (`TRIAL_R2_ACCOUNT_ID`, `TRIAL_R2_ACCESS_KEY_ID`, `TRIAL_R2_SECRET_ACCESS_KEY`).
 - Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.
 - Uploads: per-file size limit (default 2 GB), executable files blocked by default, and the content type stored for reference only.
 

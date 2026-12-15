@@ -13,8 +13,14 @@
   // Hosts outside it (workers.dev, PR previews) serve marketing. Vars are not inherited: set it in each env.
   // GOOGLE_CLIENT_ID and X_CLIENT_ID are public (they go in the sign-in URL); empty turns that
   // sign-in off. Their secrets, GOOGLE_CLIENT_SECRET and X_CLIENT_SECRET, are Workers secrets
-  // (.dev.vars locally).
-  "vars": { "ROOT_DOMAIN": "localhost", "GOOGLE_CLIENT_ID": "", "X_CLIENT_ID": "" },
+  // (.dev.vars locally). TRIAL_BUCKET_NAME repeats TRIAL_BUCKET's bucket_name: presigned upload URLs
+  // name the bucket, which a binding does not expose.
+  "vars": {
+    "ROOT_DOMAIN": "localhost",
+    "GOOGLE_CLIENT_ID": "",
+    "X_CLIENT_ID": "",
+    "TRIAL_BUCKET_NAME": "zippitry-trial-local",
+  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -33,7 +39,12 @@
       "workers_dev": true,
       "preview_urls": true,
       // watching.cv is borrowed for staging and may be taken back: swap it here (and in the zone/DNS).
-      "vars": { "ROOT_DOMAIN": "watching.cv", "GOOGLE_CLIENT_ID": "", "X_CLIENT_ID": "" },
+      "vars": {
+        "ROOT_DOMAIN": "watching.cv",
+        "GOOGLE_CLIENT_ID": "",
+        "X_CLIENT_ID": "",
+        "TRIAL_BUCKET_NAME": "zippitry-trial-staging",
+      },
       // Needs the watching.cv zone on this account, with proxied `@` and `*` DNS records.
       "routes": [
         { "pattern": "watching.cv/*", "zone_name": "watching.cv" },
@@ -51,14 +62,19 @@
         { "binding": "IMAGES_BUCKET", "bucket_name": "zippitry-images-staging" },
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "964ac6ade70d4f2887cecb105a81b58f" }],
-      // Daily session sweep (workers/app.ts `scheduled`).
+      // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 3 * * *"] },
     },
     // Worker zippitry-production: on workers.dev until the root domain and routes land (#46).
     "production": {
       "workers_dev": true,
       "preview_urls": false,
-      "vars": { "ROOT_DOMAIN": "zippitry.com", "GOOGLE_CLIENT_ID": "", "X_CLIENT_ID": "" },
+      "vars": {
+        "ROOT_DOMAIN": "zippitry.com",
+        "GOOGLE_CLIENT_ID": "",
+        "X_CLIENT_ID": "",
+        "TRIAL_BUCKET_NAME": "zippitry-trial-production",
+      },
       "d1_databases": [
         {
           "binding": "DB",
@@ -71,7 +87,7 @@
         { "binding": "IMAGES_BUCKET", "bucket_name": "zippitry-images-production" },
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "2f6bc8f8c9ef4e0d824907d8228e42c8" }],
-      // Daily session sweep (workers/app.ts `scheduled`).
+      // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 3 * * *"] },
     },
   },

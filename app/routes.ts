@@ -19,6 +19,8 @@ export default [
   route("resources/:id", "routes/resource.tsx"),
   // app.<root> only: the creator's own resource as its public page shows it, in any status.
   route("resources/:id/preview", "routes/resource-preview.tsx"),
+  // app.<root> only: presigned uploads of the resource's files (POST, JSON).
+  route("resources/:id/files", "routes/resource-files.ts"),
   // <handle>.<root> only: a published resource's public page.
   route("r/:slug", "routes/public-resource.tsx"),
   // Sign in with Google: start (redirect to Google) and callback.

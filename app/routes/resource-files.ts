@@ -1,0 +1,58 @@
+import { env } from "cloudflare:workers";
+
+import { siteContext } from "~/lib/site";
+import { readOnlyMessage } from "~/lib/workspace";
+import { getDb } from "~/server/db/client";
+import { getResource } from "~/server/repo/resources";
+import { requireWorkspace } from "~/server/session";
+import { completeTrialUpload, removeTrialFile, startTrialUpload } from "~/server/uploads";
+
+import type { Route } from "./+types/resource-files";
+
+const notFound = () => new Response("Not Found", { status: 404 });
+
+// GET has nothing to show.
+export function loader() {
+  throw notFound();
+}
+
+// POST /resources/:id/files, from the file-list block (SPEC §6.3), answering JSON:
+// - intent=start, name, size, mime → { fileId, url, headers }: PUT the bytes to `url` with
+//   `headers` (presigned for exactly `size` bytes, 5 min)
+// - intent=complete, fileId → { file }: the upload is confirmed by a HEAD and counted
+// - intent=remove, fileId → {}: cancels an upload or deletes an uploaded file
+// Errors are { error } with a 4xx/5xx status.
+export async function action({ context, request, params }: Route.ActionArgs) {
+  if (context.get(siteContext).kind !== "dashboard") throw notFound();
+  const { tenant, scope } = requireWorkspace(context, request);
+  const db = getDb(env.DB);
+  const resource = await getResource(scope, db, params.id);
+  if (!resource) throw notFound();
+  const readOnly = readOnlyMessage(tenant.status, "its files");
+  if (readOnly) return Response.json({ error: readOnly }, { status: 403 });
+
+  const form = await request.formData();
+  const field = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" ? value : "";
+  };
+  const intent = field("intent");
+  let result;
+  if (intent === "start") {
+    const size = field("size");
+    result = await startTrialUpload(env, scope, db, resource.id, tenant.storageMode, {
+      name: field("name"),
+      size: /^\d{1,16}$/.test(size) ? Number(size) : Number.NaN,
+      mime: field("mime"),
+    });
+  } else if (intent === "complete") {
+    result = await completeTrialUpload(env, scope, db, resource.id, field("fileId"));
+  } else if (intent === "remove") {
+    result = await removeTrialFile(env, scope, db, resource.id, field("fileId"));
+  } else {
+    return Response.json({ error: "Unknown action." }, { status: 400 });
+  }
+  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  const { ok: _ok, ...body } = result;
+  return Response.json(body);
+}

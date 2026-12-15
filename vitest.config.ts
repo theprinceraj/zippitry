@@ -55,6 +55,10 @@ export default defineConfig({
                 X_CLIENT_SECRET: "test-x-secret",
                 // Signs zp_u in tests (32+ bytes, a test-only value).
                 COOKIE_HMAC_KEY: "test-unlock-cookie-hmac-key-0123456789",
+                // Sign trial uploads in tests; signing is local, and no test sends to R2's S3 API.
+                TRIAL_R2_ACCOUNT_ID: "testaccount",
+                TRIAL_R2_ACCESS_KEY_ID: "test-access-key-id",
+                TRIAL_R2_SECRET_ACCESS_KEY: "test-secret-access-key",
               },
             },
           })),

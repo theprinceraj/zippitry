@@ -26,6 +26,7 @@ import {
   stepsOf,
   videoUrl,
 } from "~/lib/blocks";
+import { FileUploader } from "./file-uploader";
 
 // Whether the editor is editable, following changes to it (the block views outlive them).
 type Editability = Pick<BlockNoteEditor, "isEditable" | "onEditableChange">;
@@ -308,12 +309,10 @@ const fileListBlock = createReactBlockSpec(
   { type: "fileList", propSchema: CUSTOM_BLOCK_PROPS.fileList, content: "none" },
   {
     render: function FileList({ block, editor }) {
+      const editable = useEditable(editor);
       return (
         <Frame label="File list" block={block} editor={editor}>
-          <p className="text-sm text-muted">
-            This resource's files appear here, with a "Download all" button. File uploads are coming
-            soon.
-          </p>
+          <FileUploader editable={editable} />
         </Frame>
       );
     },

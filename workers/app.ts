@@ -11,6 +11,7 @@ import {
   tenantContext,
   userContext,
 } from "~/server/session";
+import { sweepStaleTrialUploads } from "~/server/uploads";
 
 const requestHandler = createRequestHandler(
   () => import("virtual:react-router/server-build"),
@@ -66,13 +67,21 @@ export default {
   },
 
   // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
-  // of soft-deleted users (SPEC §10).
+  // of soft-deleted users (SPEC §10), and trial uploads never confirmed or
+  // removed earlier (SPEC §6.2).
   async scheduled(controller, env) {
-    try {
-      await deleteStaleSessions(getDb(env.DB), controller.scheduledTime);
-    } catch (error) {
-      console.error("session sweep failed", error);
-      throw error;
-    }
+    const db = getDb(env.DB);
+    // Each sweep runs even if the other fails; the first failure is rethrown so the run shows
+    // as failed.
+    const results = await Promise.allSettled([
+      deleteStaleSessions(db, controller.scheduledTime),
+      sweepStaleTrialUploads(env, db, controller.scheduledTime),
+    ]);
+    const labels = ["session sweep failed", "upload sweep failed"];
+    results.forEach((result, i) => {
+      if (result.status === "rejected") console.error(labels[i], result.reason);
+    });
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
   },
 } satisfies ExportedHandler<Env>;

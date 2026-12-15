@@ -15,6 +15,7 @@ import { useFetcher } from "react-router";
 import { Button } from "~/components/ui/button";
 import { SAVE_FIX_LINKS, SAVE_NO_RETRY } from "~/lib/autosave";
 import { BLOCKS_MAX_BYTES, type Blocks } from "~/server/db/schema";
+import { type ResourceFile, ResourceFilesContext } from "./files-context";
 
 const BlockEditor = lazy(() => import("./block-editor.client"));
 
@@ -48,11 +49,13 @@ export function ResourceEditor({
   resourceId,
   initialBlocks,
   initialSeq,
+  files,
   readOnly,
 }: {
   resourceId: string;
   initialBlocks: Blocks;
   initialSeq: number;
+  files: ResourceFile[];
   readOnly: boolean;
 }) {
   const hydrated = useHydrated();
@@ -182,9 +185,11 @@ export function ResourceEditor({
       </div>
       <div className="min-h-48 rounded-md border border-border-strong bg-surface py-3">
         {hydrated ? (
-          <Suspense fallback={<p className="px-4 text-sm text-muted">Loading editor…</p>}>
-            <BlockEditor initialBlocks={initialBlocks} editable={!readOnly} onChange={onChange} />
-          </Suspense>
+          <ResourceFilesContext value={{ resourceId, files }}>
+            <Suspense fallback={<p className="px-4 text-sm text-muted">Loading editor…</p>}>
+              <BlockEditor initialBlocks={initialBlocks} editable={!readOnly} onChange={onChange} />
+            </Suspense>
+          </ResourceFilesContext>
         ) : (
           <p className="px-4 text-sm text-muted">Loading editor…</p>
         )}

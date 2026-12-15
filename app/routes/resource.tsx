@@ -40,6 +40,7 @@ import {
   type ResourceStatus,
 } from "~/server/db/schema";
 import { deleteImage, imageFormTooLarge, storeImage } from "~/server/images";
+import { listReadyFiles } from "~/server/repo/files";
 import {
   deleteResource,
   getResource,
@@ -56,6 +57,7 @@ import {
 } from "~/server/repo/resource-posts";
 import type { TenantScope } from "~/server/repo/scope";
 import { requireWorkspace } from "~/server/session";
+import { removeResourceFiles } from "~/server/uploads";
 
 import type { Route } from "./+types/resource";
 
@@ -121,6 +123,7 @@ async function load({ context, request, params }: Route.LoaderArgs | Route.Actio
 export async function loader(args: Route.LoaderArgs) {
   const { tenant, scope, resource } = await load(args);
   return {
+    files: await listReadyFiles(scope, getDb(env.DB), resource.id),
     values: valuesOf(resource),
     status: resource.status,
     coverKey: resource.coverKey,
@@ -175,6 +178,7 @@ export async function action(args: Route.ActionArgs) {
   };
   const intent = field("intent");
   if (intent === "delete") {
+    await removeResourceFiles(env, scope, db, resource.id);
     const row = await deleteResource(scope, db, resource.id);
     if (!row) throw notFound();
     if (row.coverKey) await deleteImage(env, row.coverKey);
@@ -480,6 +484,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             resourceId={loaderData.id}
             initialBlocks={loaderData.blocks}
             initialSeq={loaderData.blocksSeq}
+            files={loaderData.files}
             readOnly={readOnly !== null}
           />
           <GatesPanel
@@ -497,8 +502,8 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             <Form method="post" className="mt-2 grid justify-items-start gap-2">
               <input type="hidden" name="intent" value="delete" />
               <p className="text-sm text-muted">
-                This deletes the resource, its cover and its post links for good. It cannot be
-                undone.
+                This deletes the resource, its cover, its files and its post links for good. It
+                cannot be undone.
               </p>
               <Button type="submit" variant="secondary">
                 Yes, delete it

@@ -34,6 +34,9 @@ export const SOCIAL_PLATFORMS = ["x", "instagram", "tiktok", "youtube"] as const
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 export const RESOURCE_STATUSES = ["draft", "published", "suspended"] as const;
 export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
+export const FILE_LOCATIONS = ["trial", "byo"] as const;
+export const FILE_KINDS = ["file", "bundle", "media"] as const;
+export const FILE_STATUSES = ["uploading", "ready", "migrating"] as const;
 
 // A CHECK that the column holds one of an `as const` array's values. The values are our own
 // literals, inlined (quotes doubled) because CHECK constraints cannot take bound parameters. NULL passes a
@@ -365,6 +368,59 @@ export const resourcePosts = sqliteTable(
   ],
 );
 
+// A resource's files (SPEC §5, §6). The bytes live in R2 under `object_key`, never in D1; a row is
+// `uploading` from the presigned PUT until a HEAD confirms the object (SPEC §6.2).
+export const FILE_NAME_MAX = 200;
+export const files = sqliteTable(
+  "files",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    resourceId: text("resource_id")
+      .notNull()
+      .references(() => resources.id),
+    location: text("location", { enum: FILE_LOCATIONS }).notNull().default("trial"),
+    objectKey: text("object_key").notNull(),
+    name: text("name").notNull(),
+    // Bytes: the declared size while uploading, the size R2 reports once ready.
+    size: integer("size").notNull(),
+    // As the browser declared it; for reference only (SPEC §10).
+    mime: text("mime").notNull(),
+    kind: text("kind", { enum: FILE_KINDS }).notNull().default("file"),
+    status: text("status", { enum: FILE_STATUSES }).notNull().default("uploading"),
+    createdAt: createdAt(),
+  },
+  // The index leads with tenant_id, so it is also the tenant_id index.
+  (t) => [
+    index("files_tenant_resource_idx").on(t.tenantId, t.resourceId),
+    check("files_location", oneOf(t.location, FILE_LOCATIONS)),
+    check("files_kind", oneOf(t.kind, FILE_KINDS)),
+    check("files_status", oneOf(t.status, FILE_STATUSES)),
+  ],
+);
+
+// Trial objects to delete once their presigned PUT can no longer write them (SPEC §6.2). `size`
+// stays counted in `tenants.trial_bytes_used` until then. No resource_id, so a row outlives its
+// resource; `id` is the removed file's id, so a file is queued once.
+export const fileDeletions = sqliteTable(
+  "file_deletions",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    objectKey: text("object_key").notNull(),
+    size: integer("size").notNull(),
+    deleteAfter: integer("delete_after", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("file_deletions_tenant_due_idx").on(t.tenantId, t.deleteAfter),
+    index("file_deletions_due_idx").on(t.deleteAfter),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.
@@ -408,4 +464,13 @@ export const resourcePostInsertSchema = createInsertSchema(resourcePosts, {
 });
 export const resourcePostUpdateSchema = createUpdateSchema(resourcePosts, {
   preview: postPreviewSchema.nullable().optional(),
+});
+const fileOverrides = {
+  name: z.string().min(1).max(FILE_NAME_MAX),
+  size: z.number().int().nonnegative(),
+};
+export const fileInsertSchema = createInsertSchema(files, fileOverrides);
+export const fileUpdateSchema = createUpdateSchema(files, {
+  name: fileOverrides.name.optional(),
+  size: fileOverrides.size.optional(),
 });

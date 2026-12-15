@@ -14,6 +14,9 @@ CLOUDFLARE_CLIENT_SECRET=
 # Turnstile (email gate, post-link match, report form)
 TURNSTILE_SECRET_KEY=
 
-# S3 API keys for our trial R2 bucket (presigned uploads/downloads)
+# S3 API keys for our trial R2 bucket (presigned uploads/downloads): an R2 API token with Object
+# Read & Write on that bucket, and the Cloudflare account ID that holds it. Without all three,
+# uploads answer "not set up yet". The bucket name is the TRIAL_BUCKET_NAME var in wrangler.jsonc.
+TRIAL_R2_ACCOUNT_ID=
 TRIAL_R2_ACCESS_KEY_ID=
 TRIAL_R2_SECRET_ACCESS_KEY=

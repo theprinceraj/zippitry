@@ -1,0 +1,170 @@
+// The file-list block's body in the editor: the resource's files, an upload button and a progress
+// bar per upload. Bytes go from the browser straight to R2 on a presigned URL (SPEC §6.3).
+import { useContext, useId, useState } from "react";
+import { useRevalidator } from "react-router";
+import { z } from "zod";
+
+import { Button } from "~/components/ui/button";
+import { formatBytes, ResourceFilesContext } from "./files-context";
+
+type Upload = { key: string; name: string; loaded: number; total: number; error?: string };
+
+const failed = z.object({ error: z.string() });
+const started = z.object({
+  fileId: z.string(),
+  url: z.string(),
+  headers: z.record(z.string(), z.string()),
+});
+const FALLBACK = "Something went wrong. Try again.";
+
+async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
+  const body = new FormData();
+  for (const [name, value] of Object.entries(fields)) body.append(name, value);
+  const res = await fetch(`/resources/${resourceId}/files`, { method: "POST", body });
+  const json: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(failed.safeParse(json).data?.error ?? FALLBACK);
+  return json;
+}
+
+// XMLHttpRequest, not fetch: only it reports upload progress.
+// The URL is signed for these exact headers (and the file's length), so they are sent as given.
+function put(
+  url: string,
+  headers: Record<string, string>,
+  file: File,
+  onProgress: (loaded: number) => void,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.addEventListener("progress", (event) => onProgress(event.loaded));
+    xhr.addEventListener("load", () =>
+      xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(FALLBACK)),
+    );
+    xhr.addEventListener("error", () =>
+      reject(new Error("The upload was interrupted. Try again.")),
+    );
+    xhr.send(file);
+  });
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : FALLBACK);
+
+export function FileUploader({ editable }: { editable: boolean }) {
+  const ctx = useContext(ResourceFilesContext);
+  const { revalidate } = useRevalidator();
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const inputId = useId();
+  if (!ctx) return null;
+  const { resourceId, files } = ctx;
+
+  const update = (key: string, change: Partial<Upload>) =>
+    setUploads((all) => all.map((u) => (u.key === key ? { ...u, ...change } : u)));
+
+  async function upload(file: File) {
+    const key = crypto.randomUUID();
+    setUploads((all) => [...all, { key, name: file.name, loaded: 0, total: file.size }]);
+    let fileId: string | undefined;
+    try {
+      const start = started.parse(
+        await post(resourceId, {
+          intent: "start",
+          name: file.name,
+          size: String(file.size),
+          mime: file.type,
+        }),
+      );
+      fileId = start.fileId;
+      await put(start.url, start.headers, file, (loaded) => update(key, { loaded }));
+      await post(resourceId, { intent: "complete", fileId });
+      setUploads((all) => all.filter((u) => u.key !== key));
+      await revalidate();
+    } catch (error) {
+      update(key, { error: messageOf(error) });
+      // Cancels it, so its reserved quota is given back once the URL is dead (SPEC §6.2).
+      if (fileId) await post(resourceId, { intent: "remove", fileId }).catch(() => {});
+    }
+  }
+
+  async function remove(fileId: string) {
+    setRemoveError(null);
+    try {
+      await post(resourceId, { intent: "remove", fileId });
+      await revalidate();
+    } catch (error) {
+      setRemoveError(messageOf(error));
+    }
+  }
+
+  return (
+    <div className="grid gap-2">
+      {files.length === 0 && uploads.length === 0 && (
+        <p className="text-sm text-muted">No files yet.</p>
+      )}
+      <ul className="grid gap-1">
+        {files.map((file) => (
+          <li key={file.id} className="flex items-center justify-between gap-2 text-sm text-ink">
+            <span className="truncate">
+              {file.name} <span className="text-muted">· {formatBytes(file.size)}</span>
+            </span>
+            {editable && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => void remove(file.id)}>
+                Remove
+              </Button>
+            )}
+          </li>
+        ))}
+        {uploads.map((u) => (
+          <li key={u.key} className="grid gap-1 text-sm">
+            <span className="truncate text-ink">{u.name}</span>
+            {u.error ? (
+              <span className="flex items-center gap-2 text-danger">
+                {u.error}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setUploads((all) => all.filter((x) => x.key !== u.key))}
+                >
+                  Dismiss
+                </Button>
+              </span>
+            ) : (
+              <progress
+                className="w-full"
+                max={u.total}
+                value={u.loaded}
+                aria-label={`Uploading ${u.name}`}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+      {removeError && <p className="text-sm text-danger">{removeError}</p>}
+      {editable && (
+        <div>
+          <label
+            htmlFor={inputId}
+            className="cursor-pointer text-sm font-medium text-ink underline"
+          >
+            Upload files
+          </label>
+          <input
+            id={inputId}
+            type="file"
+            multiple
+            className="sr-only"
+            onChange={(event) => {
+              const chosen = [...(event.target.files ?? [])];
+              event.target.value = "";
+              for (const file of chosen) void upload(file);
+            }}
+          />
+          <p className="text-xs text-muted">Trial storage holds up to 50 MB of files.</p>
+        </div>
+      )}
+    </div>
+  );
+}
