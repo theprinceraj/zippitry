@@ -1,5 +1,6 @@
 // Per-client limits on endpoints anyone can post to (SPEC §7), on Workers Rate Limiting bindings.
 // Counts are per Cloudflare location and approximate: this slows abuse, it is not a quota.
+import { logError } from "./log";
 
 // The visitor's network: an IPv4 address, or an IPv6 address's /64, because one home or phone
 // gets a whole /64 and could otherwise use a new address for every request.
@@ -26,7 +27,7 @@ export async function isRateLimited(limiter: RateLimit, key: string): Promise<bo
   try {
     return !(await limiter.limit({ key })).success;
   } catch (error) {
-    console.error("rate limiter failed", error instanceof Error ? error.name : "");
+    logError("rate limiter failed", error);
     return false;
   }
 }
