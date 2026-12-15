@@ -25,11 +25,13 @@ export type TurnstileProps = {
   result: unknown;
   // Must be stable (a state setter): a new function renders a new widget.
   onToken: (hasToken: boolean) => void;
+  // Told when the widget shows a problem of its own, and when that clears. Stable, like onToken.
+  onProblem?: (hasProblem: boolean) => void;
 };
 
 // The Turnstile widget, the one place a third-party script loads on a creator host. Render it
 // only where ADR-0004 allows. It adds its token to the form as `cf-turnstile-response`.
-export function Turnstile({ siteKey, action, result, onToken }: TurnstileProps) {
+export function Turnstile({ siteKey, action, result, onToken, onProblem }: TurnstileProps) {
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -75,6 +77,8 @@ export function Turnstile({ siteKey, action, result, onToken }: TurnstileProps) 
     onToken(false);
     window.turnstile?.reset(widget.current);
   }, [result, onToken]);
+
+  useEffect(() => onProblem?.(problem !== null), [problem, onProblem]);
 
   return (
     <>

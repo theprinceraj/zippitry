@@ -45,7 +45,7 @@ Principles:
 - **Block editor:** BlockNote (`@blocknote/core`, `@blocknote/react`, with the `@blocknote/ariakit` UI: no CSS framework of its own, themed through our tokens) (Notion-style, custom blocks). Loaded lazily on `/resources/:id` only. Visitors get our own lightweight renderer, never the editor bundle
 - **Tests:** Vitest + `@cloudflare/vitest-plugin` (tests run inside the Workers runtime; formerly `@cloudflare/vitest-pool-workers`)
 - **Lint and format:** oxlint with type-aware rules (`oxlint-tsgolint`) and oxfmt. `npm run check` runs typecheck, lint, format check and tests
-- **Bindings:** `DB` (D1), `TRIAL_BUCKET` (R2), `IMAGES_BUCKET` (R2: avatars and covers), `KV` (OAuth state, caches), `JOBS` (Queue), `EVENTS` (Analytics Engine), `RATE_LIMITER` (Rate Limiting), plus secrets
+- **Bindings:** `DB` (D1), `TRIAL_BUCKET` (R2), `IMAGES_BUCKET` (R2: avatars and covers), `KV` (OAuth state, caches), `JOBS` (Queue), `EVENTS` (Analytics Engine), `FORM_LIMITER` (Rate Limiting: forms visitors post, per network), `UPLOAD_LIMITER` (Rate Limiting: starting uploads, per workspace), plus secrets
 
 ## 4. Tenancy
 

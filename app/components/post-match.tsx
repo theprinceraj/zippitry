@@ -20,6 +20,8 @@ export function PostMatch({ siteKey, result }: PostMatchProps) {
   const [active, setActive] = useState(false);
   // Turnstile has issued a token that is still good.
   const [hasToken, setHasToken] = useState(false);
+  // The widget is showing its own error, so nothing is being waited for.
+  const [hasProblem, setHasProblem] = useState(false);
   const busy = useNavigation().state !== "idle";
 
   // The field may have been focused, filled or restored by the browser before hydration.
@@ -61,11 +63,15 @@ export function PostMatch({ siteKey, result }: PostMatchProps) {
             action={POST_MATCH_ACTION}
             result={result}
             onToken={setHasToken}
+            onProblem={setHasProblem}
           />
         )}
-        {/* Always rendered, so screen readers announce its changes. */}
-        <p role="status" className="text-sm text-muted empty:hidden">
-          {active && !busy && (hasToken ? "Bot check done." : "Waiting for the bot check…")}
+        {/* Always rendered, even empty, so screen readers announce its changes. */}
+        <p role="status" className="text-sm text-muted min-h-5">
+          {active &&
+            !busy &&
+            !hasProblem &&
+            (hasToken ? "Bot check done." : "Waiting for the bot check…")}
         </p>
         {/* Removed while a new answer loads, so the same message twice is announced twice. */}
         {result && !busy && (
