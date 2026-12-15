@@ -7,6 +7,7 @@ import { cleanDisplayName } from "../lib/profile";
 import type { Db } from "./db/client";
 import { uuidv7 } from "./db/ids";
 import { FILE_NAME_MAX } from "./db/schema";
+import { logError } from "./log";
 import {
   createFile,
   deleteFile,
@@ -102,7 +103,7 @@ function trialSigner(env: TrialEnv) {
   } = env;
   if (!bucket || !account || !accessKeyId || !secretAccessKey) {
     if (!warned) {
-      console.error(
+      logError(
         "uploads: TRIAL_BUCKET_NAME, TRIAL_R2_ACCOUNT_ID, TRIAL_R2_ACCESS_KEY_ID or TRIAL_R2_SECRET_ACCESS_KEY missing: uploads and downloads are off",
       );
     }
@@ -150,7 +151,7 @@ async function processDueDeletions(env: TrialEnv, scope: Scope, db: Db, now = Da
     try {
       await env.TRIAL_BUCKET.delete(due.map((row) => row.objectKey));
     } catch (error) {
-      console.error("uploads: delete failed, kept for the next run", error);
+      logError("uploads: delete failed, kept for the next run", error);
       failed++;
       continue;
     }

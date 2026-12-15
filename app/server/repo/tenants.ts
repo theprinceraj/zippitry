@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { uuidv7 } from "../db/ids";
 import { tenantInsertSchema, tenants, tenantUpdateSchema } from "../db/schema";
+import { logError } from "../log";
 import { type TenantScope, tenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
@@ -26,7 +27,7 @@ async function bestEffort(action: string, op: Promise<unknown>) {
   try {
     await op;
   } catch (error) {
-    console.error(`tenant cache: ${action} failed`, error);
+    logError(`tenant cache: ${action} failed`, error);
   }
 }
 
@@ -42,7 +43,7 @@ export async function findTenantByHandle(ctx: Ctx, handle: string): Promise<Tena
   const cached = await ctx.kv
     .get<{ ref: TenantRef | null }>(key, "json")
     .catch((error: unknown) => {
-      console.error("tenant cache: get failed", error);
+      logError("tenant cache: get failed", error);
       return null;
     });
   if (cached) return cached.ref;

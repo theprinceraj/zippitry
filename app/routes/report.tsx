@@ -9,6 +9,7 @@ import { REPORT_ACTION, REPORT_DETAILS_MAX, REPORT_REASON_LABELS } from "~/lib/r
 import { siteContext } from "~/lib/site";
 import { creatorTenant } from "~/server/creator";
 import { reportDetailsSchema, reportReasonSchema } from "~/server/db/schema";
+import { logError } from "~/server/log";
 import { clientNetwork, isRateLimited } from "~/server/rate-limit";
 import { saveReport } from "~/server/repo/reports";
 import { getPublishedResourceBySlug, getResource } from "~/server/repo/resources";
@@ -127,7 +128,7 @@ export async function action({ context, request }: Route.ActionArgs) {
       details: details.data || null,
     });
   } catch {
-    console.error("saving a report failed");
+    logError("saving a report failed");
     return fail(
       { error: "Your report could not be saved. Press Send report again.", ...typed },
       503,

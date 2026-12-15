@@ -5,6 +5,7 @@
 // keeps a MAC made for any other token under COOKIE_HMAC_KEY from passing as an unlock.
 import { z } from "zod";
 
+import { logError } from "./log";
 import { readCookie } from "./session";
 
 declare global {
@@ -35,9 +36,7 @@ export function hmacKey(env: UnlockEnv): Promise<CryptoKey> | null {
   const secret = env.COOKIE_HMAC_KEY ?? "";
   if (encoder.encode(secret).length < MIN_KEY_BYTES) {
     if (!warned)
-      console.error(
-        "COOKIE_HMAC_KEY missing or under 32 bytes: unlocks are off, reports name no resource",
-      );
+      logError("COOKIE_HMAC_KEY missing or under 32 bytes: unlocks off, reports name no resource");
     warned = true;
     return null;
   }

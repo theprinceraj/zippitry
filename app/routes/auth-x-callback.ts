@@ -3,6 +3,7 @@ import { redirect } from "react-router";
 
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
+import { logError } from "~/server/log";
 import { clearOAuthCookie } from "~/server/oauth-state";
 import {
   AccountLinkedElsewhereError,
@@ -15,11 +16,11 @@ import { completeXSignIn, xConfig, XSignInError } from "~/server/x";
 import type { Route } from "./+types/auth-x-callback";
 
 // The error's kind, code and status only: causes can carry X profile data (personal data).
-function logFailure(code: string, cause: unknown) {
+function logFailure(reason: string, cause: unknown) {
   const { name, message } = cause instanceof Error ? cause : { name: "response", message: "" };
   const detail = cause instanceof Error && "code" in cause ? String(cause.code) : undefined;
   const status = cause instanceof Error && "status" in cause ? Number(cause.status) : undefined;
-  console.error(`x sign-in failed: ${code}`, { name, code: detail, status, message });
+  logError("x sign-in failed", undefined, { reason, name, code: detail, status, message });
 }
 
 const fail = (code: string) =>

@@ -9,6 +9,7 @@ import { siteContext } from "~/lib/site";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { leadEmailSchema } from "~/server/db/schema";
 import { shownFiles } from "~/server/downloads";
+import { logError } from "~/server/log";
 import { saveLead } from "~/server/repo/leads";
 import { getPublishedResourceBySlug } from "~/server/repo/resources";
 import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
@@ -123,7 +124,7 @@ export async function action({ context, request, params }: Route.ActionArgs) {
     try {
       await saveLead(scope, db, resource.id, email.data);
     } catch {
-      console.error("saving a lead failed", resource.id);
+      logError("saving a lead failed", undefined, { resourceId: resource.id });
       return fail("Your email could not be saved. Press Unlock again.", 503);
     }
   }

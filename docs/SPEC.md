@@ -243,10 +243,11 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 ## 10. Security
 - Session cookie: `__Host-` prefix, HttpOnly, Secure, SameSite=Lax, on `app.<root>`. The session token is stored hashed.
 - Cookies on `<handle>.<root>`: only the signed unlock cookie (`zp_u`, §7) and the functional `theme` preference (§2), both first-party and HttpOnly. "Cookieless" creator pages means no tracking or analytics cookies; adding any other cookie there needs an ADR.
-- Sessions last 30 days, sliding: a request refreshes the expiry (and the cookie) at most once a day. Sign-out deletes the row. Expired rows, and rows of a soft-deleted user, are deleted when next presented and by a daily cron sweep in batches of 1000 (`scheduled` in `workers/app.ts`, which logs and rethrows a failure). If D1 fails while loading the session, the error is logged and the request is served as signed out.
+- Sessions last 30 days, sliding: a request refreshes the expiry (and the cookie) at most once a day. Sign-out deletes the row. Expired rows, and rows of a soft-deleted user, are deleted when next presented and by a daily cron sweep in batches of 1000 (`scheduled` in `workers/app.ts`, which logs a failure and fails the run). If D1 fails while loading the session, the error is logged and the request is served as signed out.
 - CSRF: SameSite plus Origin header check on mutations. The Worker answers 403 to any request other than GET/HEAD/OPTIONS whose Origin header is present and is not the request's own origin, on every host. Never set `Referrer-Policy: no-referrer`: with it, browsers send `Origin: null` on same-origin form posts, which this check refuses.
 - Secrets in Workers secrets: `STORAGE_KEK`, `COOKIE_HMAC_KEY`, OAuth client secrets, Turnstile secret, trial-bucket S3 keys (`TRIAL_R2_ACCOUNT_ID`, `TRIAL_R2_ACCESS_KEY_ID`, `TRIAL_R2_SECRET_ACCESS_KEY`).
 - Creator R2 keys are never sent to the browser; they're decrypted only inside the request that signs a URL.
+- Errors are logged only through `logError` (`app/server/log.ts`): one JSON object with the event, the request id and the redacted error (no SQL values, emails, query strings or secrets). Every Worker response carries the id in `x-request-id`. Finding errors and turning them into issues: `docs/runbooks/errors.md`.
 - Uploads: per-file size limit (default 2 GB), executable files blocked by default, and the content type stored for reference only.
 
 ## 11. Milestones
