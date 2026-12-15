@@ -2,10 +2,11 @@ import { env } from "cloudflare:workers";
 import { data, Link } from "react-router";
 
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
-import { normalizeLegacyBlocks, visibleBlocks } from "~/lib/blocks";
+import { pageBlocks } from "~/lib/blocks";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
 import { loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
+import { shownFiles } from "~/server/downloads";
 import { getResource } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
 
@@ -18,8 +19,11 @@ const notFound = () => new Response("Not Found", { status: 404 });
 export async function loader({ context, request, params }: Route.LoaderArgs) {
   if (context.get(siteContext).kind !== "dashboard") throw notFound();
   const { tenant, scope } = requireWorkspace(context, request);
-  const resource = await getResource(scope, getDb(env.DB), params.id);
+  const db = getDb(env.DB);
+  const resource = await getResource(scope, db, params.id);
   if (!resource) throw notFound();
+  const blocks = pageBlocks(resource.blocks, false);
+  const files = await shownFiles(scope, db, resource.id, blocks, false);
   const view: ResourceViewData = {
     creator: {
       handle: tenant.handle,
@@ -30,7 +34,9 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     title: resource.title,
     summary: resource.summary,
     coverKey: resource.coverKey,
-    blocks: normalizeLegacyBlocks(visibleBlocks(resource.blocks, false)),
+    blocks,
+    // No links: /d/:fileId answers only on the creator host, for published resources.
+    files: files.map(({ name, size }) => ({ name, size })),
     unlocked: false,
   };
   // Drafts are private: never stored by a browser or a shared cache.

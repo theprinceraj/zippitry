@@ -70,6 +70,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "purchase", "access grant".
 - Resolved ambiguity: the cookie lasts 30 days.
 
+## File list
+- Definition: the block that shows a resource's uploaded files with their sizes and download links.
+- Boundary: holds no files of its own; every file list on a resource shows all of that resource's files. A visitor can download exactly the files their page shows.
+- Avoid: "attachments", "downloads block".
+- Resolved ambiguity: `gated` hides the list, not single files: next to an open file list, a gated one protects nothing (decided 2026-12-15, #31).
+
 ## Post link
 - Definition: a URL of a creator's social post (X, Instagram, TikTok, YouTube) linked to a resource in `resource_posts`.
 - Boundary: used for "paste the post link" matching and attribution; not a gate.

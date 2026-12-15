@@ -112,3 +112,8 @@ export function visibleBlocks(blocks: BlockTree[], showGated: boolean): BlockTre
       : { ...block, children: visibleBlocks(block.children, false) },
   );
 }
+
+// A resource page's blocks for one visitor. `/r/:slug` renders these and `/d/:fileId` decides from
+// them (showsFileList), so a download is allowed exactly when the page lists the file.
+export const pageBlocks = (blocks: BlockTree[], showGated: boolean): BlockTree[] =>
+  normalizeLegacyBlocks(visibleBlocks(blocks, showGated));

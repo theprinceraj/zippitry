@@ -5,7 +5,8 @@ import { useRevalidator } from "react-router";
 import { z } from "zod";
 
 import { Button } from "~/components/ui/button";
-import { formatBytes, ResourceFilesContext } from "./files-context";
+import { formatBytes } from "~/lib/format-bytes";
+import { ResourceFilesContext } from "./files-context";
 
 type Upload = { key: string; name: string; loaded: number; total: number; error?: string };
 
