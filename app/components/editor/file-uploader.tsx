@@ -1,21 +1,26 @@
 // The file-list block's body in the editor: the resource's files, an upload button and a progress
-// bar per upload. Bytes go from the browser straight to R2 on a presigned URL (SPEC §6.3).
+// bar per upload. Bytes go from the browser straight to R2 on presigned URLs (SPEC §6.3).
 import { useContext, useId, useState } from "react";
 import { useRevalidator } from "react-router";
 import { z } from "zod";
 
 import { Button } from "~/components/ui/button";
 import { formatBytes } from "~/lib/format-bytes";
+import { uploadParts } from "~/lib/multipart-upload";
 import { ResourceFilesContext } from "./files-context";
 
 type Upload = { key: string; name: string; loaded: number; total: number; error?: string };
 
 const failed = z.object({ error: z.string() });
-const started = z.object({
-  fileId: z.string(),
-  url: z.string(),
-  headers: z.record(z.string(), z.string()),
-});
+const started = z.union([
+  z.object({
+    fileId: z.string(),
+    url: z.string(),
+    headers: z.record(z.string(), z.string()),
+  }),
+  z.object({ fileId: z.string(), uploadId: z.string(), partSize: z.number().positive() }),
+]);
+const signedPart = z.object({ url: z.string() });
 const FALLBACK = "Something went wrong. Try again.";
 
 async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
@@ -28,25 +33,31 @@ async function post(resourceId: string, fields: Record<string, string>): Promise
 }
 
 // XMLHttpRequest, not fetch: only it reports upload progress.
-// The URL is signed for these exact headers (and the file's length), so they are sent as given.
+// The URL is signed for these exact headers (and the body's length), so they are sent as given.
+// Resolves to the ETag header, which only a multipart upload needs.
 function put(
   url: string,
   headers: Record<string, string>,
-  file: File,
+  body: Blob,
   onProgress: (loaded: number) => void,
+  signal?: AbortSignal,
 ) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string | null>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.upload.addEventListener("progress", (event) => onProgress(event.loaded));
     xhr.addEventListener("load", () =>
-      xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(FALLBACK)),
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve(xhr.getResponseHeader("ETag"))
+        : reject(new Error(FALLBACK)),
     );
     xhr.addEventListener("error", () =>
       reject(new Error("The upload was interrupted. Try again.")),
     );
-    xhr.send(file);
+    xhr.addEventListener("abort", () => reject(new Error("The upload was stopped.")));
+    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(body);
   });
 }
 
@@ -83,6 +94,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
     const key = crypto.randomUUID();
     setUploads((all) => [...all, { key, name: file.name, loaded: 0, total: file.size }]);
     let fileId: string | undefined;
+    let multipart: { uploadId?: string } = {};
     try {
       const start = started.parse(
         await post(resourceId, {
@@ -93,14 +105,34 @@ export function FileUploader({ editable }: { editable: boolean }) {
         }),
       );
       fileId = start.fileId;
-      await put(start.url, start.headers, file, (loaded) => update(key, { loaded }));
-      await post(resourceId, { intent: "complete", fileId });
+      const onProgress = (loaded: number) => update(key, { loaded });
+      if ("uploadId" in start) {
+        const ids = { fileId: start.fileId, uploadId: start.uploadId };
+        multipart = { uploadId: start.uploadId };
+        const etags = await uploadParts({
+          file,
+          partSize: start.partSize,
+          signPart: async (partNumber) => {
+            const fields = { intent: "part", ...ids, partNumber: String(partNumber) };
+            return signedPart.parse(await post(resourceId, fields)).url;
+          },
+          put: (url, body, onPart, signal) => put(url, {}, body, onPart, signal),
+          onProgress,
+        });
+        await post(resourceId, { intent: "complete", ...ids, etags: JSON.stringify(etags) });
+      } else {
+        await put(start.url, start.headers, file, onProgress);
+        await post(resourceId, { intent: "complete", fileId });
+      }
       setUploads((all) => all.filter((u) => u.key !== key));
       await revalidate();
     } catch (error) {
       update(key, { error: messageOf(error) });
       // Cancels it, so its reserved quota is given back once the URL is dead (SPEC §6.2).
-      if (fileId) await post(resourceId, { intent: "remove", fileId }).catch(() => {});
+      // A multipart upload is aborted with it.
+      if (fileId) {
+        await post(resourceId, { intent: "remove", fileId, ...multipart }).catch(() => {});
+      }
     }
   }
 
