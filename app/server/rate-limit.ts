@@ -1,6 +1,5 @@
 // Per-client limits on endpoints anyone can post to (SPEC §7), on Workers Rate Limiting bindings.
 // Counts are per Cloudflare location and approximate: this slows abuse, it is not a quota.
-
 import { logError } from "./log";
 
 // The visitor's network: an IPv4 address, or an IPv6 address's /64, because one home or phone
