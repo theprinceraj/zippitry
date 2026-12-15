@@ -1,6 +1,10 @@
 // Avatars and cover images on our IMAGES_BUCKET, served at /_img/:key (SPEC §6.3).
 // These are the only creator bytes the Worker carries, so the size cap is enforced here.
 
+import type { Site } from "~/lib/site";
+
+import { creatorTenant } from "./creator";
+
 export const IMAGE_MAX_BYTES = 1024 * 1024;
 
 // A form carrying one image plus multipart overhead; anything bigger is refused unread.
@@ -77,8 +81,11 @@ export async function deleteImage(env: Pick<Env, "IMAGES_BUCKET">, key: string) 
   }
 }
 
-// GET /_img/:key on every host. Keys are never reused, so responses are immutable.
-export async function serveImage(request: Request, env: Pick<Env, "IMAGES_BUCKET">) {
+// GET /_img/:key on every host. Keys are never reused, so responses are immutable. On a creator
+// host only that workspace's own keys are served, and none while it is suspended or deleted; the
+// refusal carries no Cache-Control, so nothing keeps it (or an image served earlier, once the
+// workspace is refused) past the immutable lifetime of a response already sent.
+export async function serveImage(request: Request, env: Pick<Env, "IMAGES_BUCKET">, site: Site) {
   if (request.method !== "GET") {
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
   }
@@ -86,6 +93,17 @@ export async function serveImage(request: Request, env: Pick<Env, "IMAGES_BUCKET
   const key = new URL(request.url).pathname.slice("/_img/".length);
   const ext = KEY_PATTERN.exec(key)?.[1];
   if (!isExt(ext)) return new Response("Not Found", { status: 404 });
+
+  if (site.kind === "creator") {
+    try {
+      const { tenant } = await creatorTenant(site.handle);
+      if (!key.startsWith(`tenants/${tenant.id}/`))
+        return new Response("Not Found", { status: 404 });
+    } catch (refusal) {
+      if (refusal instanceof Response) return refusal;
+      throw refusal;
+    }
+  }
 
   // Only If-None-Match: an If-Match or If-Unmodified-Since that failed would otherwise come back
   // bodiless and be answered as a 304 instead of a 412.

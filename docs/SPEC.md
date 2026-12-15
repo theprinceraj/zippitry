@@ -136,7 +136,7 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 - **"Download all":** the zip is built in the creator's browser with `fflate` at publish time and uploaded as a `bundle` file.
 - **Download:** visitor → `<handle>.<root>/d/:fileId` → we check the unlock cookie → 302 to a presigned GET (5 min, `response-content-disposition=attachment; filename=…`). R2 has no egress fees.
 - **Preview media in public blocks** (video, image): presigned GET at render time, 1 h. The HTML is sent `private, no-store`.
-- **Avatars and cover images** need stable public URLs for X/OG crawlers. They go on our R2 (≤ 1 MB each, served through `/_img/:key`). Decided. Bucket `IMAGES_BUCKET`, keys `tenants/{tenantId}/{avatar|cover}/{random}.{png|jpg|webp}`; the type is checked from the file's bytes. Keys are never reused, so `/_img` serves them on every host as `public, max-age=31536000, immutable`, and only keys of that exact shape.
+- **Avatars and cover images** need stable public URLs for X/OG crawlers. They go on our R2 (≤ 1 MB each, served through `/_img/:key`). Decided. Bucket `IMAGES_BUCKET`, keys `tenants/{tenantId}/{avatar|cover}/{random}.{png|jpg|webp}`; the type is checked from the file's bytes. Keys are never reused, so `/_img` serves them on every host as `public, max-age=31536000, immutable`, and only keys of that exact shape. On a creator host only that workspace's own keys are served (404 otherwise), and none while it is suspended (451) or deleted (404); `app.<root>` serves any key.
 
 ### 6.4 Migration and health
 - **Migration job** (Queue): for each trial file, stream GET (ours) → PUT (theirs), switch `files.location`, delete ours, and reset `trial_bytes_used`. It can be repeated safely.
