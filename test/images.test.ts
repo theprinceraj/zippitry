@@ -232,3 +232,45 @@ describe("/_img/:key", () => {
     ).toBe(200);
   });
 });
+
+async function avatarOf(handle: string) {
+  const { tenant, cookie } = await workspace(handle);
+  await upload(cookie, image(PNG, 300));
+  return { tenant, key: (await avatarKeyOf(tenant.id))! };
+}
+const fetchOn = (handle: string, key: string) =>
+  exports.default.fetch(`http://${handle}.localhost/_img/${key}`);
+
+describe("/_img/:key on creator hosts", () => {
+  it("serves the host's own keys and 404s another workspace's, uncached", async () => {
+    const alice = await avatarOf("img-alice");
+    const bob = await avatarOf("img-bob");
+    expect((await fetchOn("img-alice", alice.key)).status).toBe(200);
+    const res = await fetchOn("img-alice", bob.key);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Cache-Control")).toBeNull();
+    // The dashboard still serves any key, so the owner's avatar and cover show there.
+    expect((await exports.default.fetch(`${APP}/_img/${bob.key}`)).status).toBe(200);
+  });
+
+  it("refuses a suspended or deleted workspace's images, uncached", async () => {
+    const suspended = await avatarOf("img-gone-s");
+    const deleted = await avatarOf("img-gone-d");
+    expect((await fetchOn("img-gone-s", suspended.key)).status).toBe(200);
+    expect((await fetchOn("img-gone-d", deleted.key)).status).toBe(200);
+    await db
+      .update(tenants)
+      .set({ status: "suspended" })
+      .where(eq(tenants.id, suspended.tenant.id));
+    await db.update(tenants).set({ status: "deleted" }).where(eq(tenants.id, deleted.tenant.id));
+
+    const s = await fetchOn("img-gone-s", suspended.key);
+    expect(s.status).toBe(451);
+    const d = await fetchOn("img-gone-d", deleted.key);
+    expect(d.status).toBe(404);
+    for (const res of [s, d]) {
+      expect(res.headers.get("Cache-Control")).toBeNull();
+      expect(res.headers.get("ETag")).toBeNull();
+    }
+  });
+});
