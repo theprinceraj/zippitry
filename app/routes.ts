@@ -28,6 +28,8 @@ export default [
   route("r/:slug", "routes/public-resource.tsx"),
   // <handle>.<root> only: a file's download, as a redirect to a presigned URL.
   route("d/:fileId", "routes/download.ts"),
+  // <handle>.<root> only: report the page or one of its resources to us.
+  route("report", "routes/report.tsx"),
   // Sign in with Google: start (redirect to Google) and callback.
   route("auth/google", "routes/auth-google.ts"),
   route("auth/google/callback", "routes/auth-google-callback.ts"),
