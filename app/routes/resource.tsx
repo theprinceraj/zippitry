@@ -504,7 +504,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
               <input type="hidden" name="intent" value="delete" />
               <p className="text-sm text-muted">
                 This deletes the resource, its cover, its files and its post links for good. It
-                cannot be undone.
+                cannot be undone. Emails collected by its email gate are kept, with its title.
               </p>
               <Button type="submit" variant="secondary">
                 Yes, delete it

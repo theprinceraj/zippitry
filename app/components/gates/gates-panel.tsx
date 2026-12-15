@@ -81,7 +81,8 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
                     />
                   ) : (
                     <p className="text-sm text-muted">
-                      Visitors enter their email address. It is saved as a lead.
+                      Visitors enter their email address. It is saved as a lead. Nobody checks that
+                      it is theirs.
                     </p>
                   )}
                   <div className="flex gap-2">

@@ -421,6 +421,31 @@ export const fileDeletions = sqliteTable(
   ],
 );
 
+// Emails given at a resource's email gate: personal data, never logged. Unverified (SPEC §7).
+// They outlive their resource: deleting it clears `resourceId` and saves its title.
+export const leads = sqliteTable(
+  "leads",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    // NULL once the resource is deleted; `resourceTitle` is NULL until then.
+    resourceId: text("resource_id").references(() => resources.id),
+    resourceTitle: text("resource_title"),
+    email: text("email").notNull(),
+    createdAt: createdAt(),
+  },
+  // The unique index leads with tenant_id, and NULLs repeat in it, so deleted resources may share
+  // an email. The resource_id index serves the foreign key when a
+  // resource is deleted.
+  (t) => [
+    uniqueIndex("leads_tenant_resource_email_unique").on(t.tenantId, t.resourceId, t.email),
+    index("leads_resource_idx").on(t.resourceId),
+    check("leads_origin", sql`(${t.resourceId} is null) <> (${t.resourceTitle} is null)`),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.
@@ -474,3 +499,7 @@ export const fileUpdateSchema = createUpdateSchema(files, {
   name: fileOverrides.name.optional(),
   size: fileOverrides.size.optional(),
 });
+// Format only: nobody checks that the address exists or is the visitor's. 254 is SMTP's limit.
+export const leadEmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+export const leadInsertSchema = createInsertSchema(leads, { email: leadEmailSchema });
+export const leadUpdateSchema = createUpdateSchema(leads, { email: leadEmailSchema.optional() });

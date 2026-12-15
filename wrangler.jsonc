@@ -15,11 +15,15 @@
   // sign-in off. Their secrets, GOOGLE_CLIENT_SECRET and X_CLIENT_SECRET, are Workers secrets
   // (.dev.vars locally). TRIAL_BUCKET_NAME repeats TRIAL_BUCKET's bucket_name: presigned upload URLs
   // name the bucket, which a binding does not expose.
+  // TURNSTILE_SITE_KEY is public too (secret: TURNSTILE_SECRET_KEY); without
+  // both, email gates are off. The one here is Cloudflare's always-passing test key, which the
+  // Worker refuses outside localhost.
   "vars": {
     "ROOT_DOMAIN": "localhost",
     "GOOGLE_CLIENT_ID": "",
     "X_CLIENT_ID": "",
     "TRIAL_BUCKET_NAME": "zippitry-trial-local",
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
   },
   "d1_databases": [
     {
@@ -44,6 +48,7 @@
         "GOOGLE_CLIENT_ID": "",
         "X_CLIENT_ID": "",
         "TRIAL_BUCKET_NAME": "zippitry-trial-staging",
+        "TURNSTILE_SITE_KEY": "0x4AAAAAAGwtBkVZU5WLKEKy",
       },
       // Needs the watching.cv zone on this account, with proxied `@` and `*` DNS records.
       "routes": [
@@ -74,6 +79,7 @@
         "GOOGLE_CLIENT_ID": "",
         "X_CLIENT_ID": "",
         "TRIAL_BUCKET_NAME": "zippitry-trial-production",
+        "TURNSTILE_SITE_KEY": "",
       },
       "d1_databases": [
         {

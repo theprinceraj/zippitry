@@ -3,7 +3,8 @@ import { Form, useNavigation } from "react-router";
 
 import { Button } from "~/components/ui/button";
 
-import type { GateStep } from "./steps";
+import { EmailStep } from "./email-step";
+import { type GateStep, isStepAvailable } from "./steps";
 
 // How long after a step's link is opened its Done unlocks (SPEC §7: about 3 s).
 export const DONE_DELAY_MS = 3000;
@@ -16,8 +17,20 @@ const linkButton =
 // The gate modal on a locked `/r/:slug` (SPEC §7, §8): the gates as numbered steps and one form
 // that posts to the page's action, which sets the zp_u cookie and redirects back. The <dialog> is
 // rendered open, so without JS it still shows (non-modal) and its form, links and checkboxes work;
-// once hydrated it reopens as a real modal and each Done waits until its link was opened.
-export function GateModal({ steps, error }: { steps: GateStep[]; error?: string }) {
+// once hydrated it reopens as a real modal and each Done waits until its link was opened. An
+// email step needs JS (Turnstile), and says so without it.
+export function GateModal({
+  steps,
+  siteKey,
+  creatorName,
+  result,
+}: {
+  steps: GateStep[];
+  // Turnstile's public key; null when no step needs it, or when the resource cannot be unlocked.
+  siteKey: string | null;
+  creatorName: string;
+  result?: { error: string };
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const timers = useRef<number[]>([]);
   const titleId = useId();
@@ -29,10 +42,12 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
   );
   const [ready, setReady] = useState<boolean[]>(() => steps.map(() => false));
   const [done, setDone] = useState<boolean[]>(() => steps.map(() => false));
+  // Turnstile has issued a token that is still good.
+  const [hasToken, setHasToken] = useState(false);
   const submitting = useNavigation().state === "submitting";
-  // A step without a link (email, #26, or a stored link that does not parse) cannot be done
-  // here, so the resource stays locked.
-  const unavailable = steps.some((step) => !step.href);
+  const unavailable = steps.some((step) => !isStepAvailable(step, siteKey !== null));
+  const hasLinks = steps.some((step) => step.type === "link");
+  const hasEmail = steps.some((step) => step.type === "email");
 
   useEffect(() => {
     const dialog = ref.current;
@@ -51,7 +66,7 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
     timers.current.push(timer);
   };
 
-  const allDone = done.every(Boolean);
+  const allDone = steps.every((step, i) => step.type === "email" || done[i]);
   return (
     <>
       <a
@@ -73,10 +88,12 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
         <h2 id={titleId} className="font-display text-3xl">
           {`Unlock in ${steps.length} ${steps.length === 1 ? "step" : "steps"}`}
         </h2>
-        <p className="mt-1 text-sm text-muted">
-          Each button opens the page in a new tab. Nobody checks that you followed or liked: come
-          back and press Done.
-        </p>
+        {hasLinks && (
+          <p className="mt-1 text-sm text-muted">
+            Each button opens the page in a new tab. Nobody checks that you followed or liked: come
+            back and press Done.
+          </p>
+        )}
         <Form method="post" className="mt-4 grid gap-4">
           <ol className="grid gap-3">
             {steps.map((step, i) => (
@@ -91,7 +108,14 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
                   {i + 1}
                 </span>
                 <span className="min-w-0 flex-1 text-sm font-medium">{step.label}</span>
-                {step.href ? (
+                {step.type === "email" && siteKey ? (
+                  <EmailStep
+                    siteKey={siteKey}
+                    creatorName={creatorName}
+                    result={result}
+                    onToken={setHasToken}
+                  />
+                ) : step.type === "link" && step.href ? (
                   <>
                     <a
                       href={step.href}
@@ -125,9 +149,9 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
               </li>
             ))}
           </ol>
-          {error && (
+          {result && (
             <p role="alert" className="text-sm text-danger">
-              {error}
+              {result.error}
             </p>
           )}
           {unavailable && (
@@ -135,7 +159,9 @@ export function GateModal({ steps, error }: { steps: GateStep[]; error?: string 
           )}
           <Button
             type="submit"
-            disabled={unavailable || submitting || (hydrated && !allDone)}
+            disabled={
+              unavailable || submitting || (hydrated && !allDone) || (hasEmail && !hasToken)
+            }
             className="justify-self-start"
           >
             {submitting ? "Unlocking…" : "Unlock"}

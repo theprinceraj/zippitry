@@ -2,13 +2,16 @@ import { env } from "cloudflare:workers";
 import { data, type HeadersFunction, redirect } from "react-router";
 
 import { GateModal } from "~/components/gates/gate-modal";
-import { gateStep } from "~/components/gates/steps";
+import { EMAIL_GATE_ACTION, gateSteps, isStepAvailable } from "~/components/gates/steps";
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
 import { pageBlocks } from "~/lib/blocks";
 import { siteContext } from "~/lib/site";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
+import { leadEmailSchema } from "~/server/db/schema";
 import { shownFiles } from "~/server/downloads";
+import { saveLead } from "~/server/repo/leads";
 import { getPublishedResourceBySlug } from "~/server/repo/resources";
+import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
 import { readUnlocks, unlockCookie } from "~/server/unlock";
 
 import type { Route } from "./+types/public-resource";
@@ -43,6 +46,12 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     files: files.map(({ id, name, size }) => ({ name, size, href: `/d/${id}` })),
     unlocked,
   };
+  // The gate modal's steps, only while locked: each gate's label and the link it opens.
+  const steps = unlocked ? [] : gateSteps(resource.gates);
+  const keys = turnstileKeys(env);
+  const needsTurnstile =
+    steps.some((step) => step.type === "email") &&
+    steps.every((step) => isStepAvailable(step, keys !== null));
   // Absolute URLs for link previews, from the request origin (the root domain is config).
   const origin = new URL(request.url).origin;
   const imageKey = resource.coverKey ?? tenant.avatarKey;
@@ -51,8 +60,10 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       view,
       url: `${origin}/r/${resource.slug}`,
       image: imageKey ? `${origin}/_img/${imageKey}` : null,
-      // The gate modal's steps, only while locked: each gate's label and the link it opens.
-      steps: unlocked ? [] : resource.gates.map(gateStep),
+      steps,
+      // Public; Turnstile's script loads only when this is set (ADR-0004), so not on a resource
+      // that another step keeps locked.
+      siteKey: needsTurnstile ? (keys?.siteKey ?? null) : null,
     },
     // Unlocked HTML is this visitor's alone: no shared or browser cache may keep it.
     { headers: { "Cache-Control": unlocked ? "private, no-store" : CREATOR_CACHE_CONTROL } },
@@ -62,7 +73,8 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
 // The gate modal's post (SPEC §7): every step's Done ticked → the zp_u cookie gains this
 // resource, then back to the page, which the cookie now unlocks. Honor gates cannot be checked,
 // so the ticks are all the proof there is; the rest guards against posts from elsewhere and
-// unlocks the page could never offer.
+// unlocks the page could never offer. An email step also needs an address and a Turnstile token,
+// and stores a lead; the address goes nowhere else (no log, cookie, URL or response).
 export async function action({ context, request, params }: Route.ActionArgs) {
   const site = context.get(siteContext);
   if (site.kind !== "creator") throw notFound();
@@ -74,8 +86,10 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   const resource = await getPublishedResourceBySlug(scope, db, params.slug);
   if (!resource || resource.gates.length === 0) throw notFound();
   const fail = (error: string, status: number) => data({ error }, { status, headers: NO_STORE });
-  // A step the modal cannot offer (email until #26, a broken stored link) keeps it locked.
-  if (resource.gates.some((gate) => !gateStep(gate).href)) {
+  const steps = gateSteps(resource.gates);
+  // A step the modal cannot offer (email without Turnstile keys, a broken stored link).
+  const turnstile = turnstileKeys(env) !== null;
+  if (steps.some((step) => !isStepAvailable(step, turnstile))) {
     return fail("This resource can't be unlocked yet.", 409);
   }
   let form: FormData;
@@ -85,12 +99,34 @@ export async function action({ context, request, params }: Route.ActionArgs) {
     return fail("Finish every step, then press Unlock.", 400);
   }
   const done = new Set(form.getAll("done"));
-  if (!resource.gates.every((_, i) => done.has(String(i)))) {
+  if (!steps.every((step, i) => step.type === "email" || done.has(String(i)))) {
     return fail("Finish every step, then press Unlock.", 400);
   }
+  const hasEmail = steps.some((step) => step.type === "email");
+  const email = leadEmailSchema.safeParse(form.get("email"));
+  if (hasEmail && !email.success) return fail("Enter a valid email address.", 400);
   const existing = await readUnlocks(request, env, tenant.id);
   const cookie = await unlockCookie(env, tenant.id, existing, resource.id);
   if (!cookie) return fail("Unlocking is unavailable right now. Try again later.", 503);
+  if (hasEmail && email.success) {
+    const check = await verifyTurnstile(env, {
+      token: form.get("cf-turnstile-response"),
+      hostname: new URL(request.url).hostname,
+      action: EMAIL_GATE_ACTION,
+    });
+    if (check === "failed") {
+      return fail("The bot check failed. Complete it again, then press Unlock.", 400);
+    }
+    if (check === "unavailable") {
+      return fail("The bot check could not run. Wait a moment, then press Unlock again.", 503);
+    }
+    try {
+      await saveLead(scope, db, resource.id, email.data);
+    } catch {
+      console.error("saving a lead failed", resource.id);
+      return fail("Your email could not be saved. Press Unlock again.", 503);
+    }
+  }
   return redirect(`/r/${resource.slug}`, {
     status: 303,
     headers: { ...NO_STORE, "Set-Cookie": cookie },
@@ -126,8 +162,15 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function PublicResource({ loaderData, actionData, params }: Route.ComponentProps) {
-  const { view, steps } = loaderData;
-  const gate = steps.length > 0 && <GateModal steps={steps} error={actionData?.error} />;
+  const { view, steps, siteKey } = loaderData;
+  const gate = steps.length > 0 && (
+    <GateModal
+      steps={steps}
+      siteKey={siteKey}
+      creatorName={view.creator.displayName}
+      result={actionData}
+    />
+  );
   // Keyed by slug: another resource starts with fresh steps and no reveal. The gate is inside it.
   return <ResourceView key={params.slug} view={view} gate={gate} />;
 }

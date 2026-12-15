@@ -59,6 +59,10 @@ export default defineConfig({
                 TRIAL_R2_ACCOUNT_ID: "testaccount",
                 TRIAL_R2_ACCESS_KEY_ID: "test-access-key-id",
                 TRIAL_R2_SECRET_ACCESS_KEY: "test-secret-access-key",
+                // Not Cloudflare's test keys, so hostname and action are checked; siteverify
+                // is mocked in test/email-gate.test.ts.
+                TURNSTILE_SITE_KEY: "test-turnstile-site-key",
+                TURNSTILE_SECRET_KEY: "test-turnstile-secret",
               },
             },
           })),
