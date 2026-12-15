@@ -21,6 +21,7 @@
     "@blocknote/ariakit": "^0.58.0",
     "@blocknote/core": "^0.58.0",
     "@blocknote/react": "^0.58.0",
+    "aws4fetch": "^1.0.20",
     "drizzle-orm": "^0.45.4",
     "drizzle-zod": "^0.8.3",
     "isbot": "^5.1.36",

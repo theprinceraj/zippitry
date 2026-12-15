@@ -82,6 +82,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "free tier".
 - Resolved ambiguity: avatars and covers are not trial storage; they always live on our R2.
 
+## Reservation
+- Definition: the declared size of an upload, added to `tenants.trial_bytes_used` when its URL is signed, before any byte arrives.
+- Boundary: replaced by the real size once a HEAD confirms the upload; given back when the upload is removed or fails.
+- Avoid: "usage" for reserved bytes that never arrived.
+- Resolved ambiguity: `trial_bytes_used` counts reservations and confirmed files together (decided 2026-12-15, #30).
+
 ## Connect Cloudflare
 - Definition: the one-time Cloudflare OAuth flow that creates the creator's bucket, CORS and bucket-scoped R2 keys, after which the OAuth token is discarded.
 - Boundary: we keep only the encrypted bucket-scoped keys (`storage_conns`).
