@@ -13,7 +13,7 @@ export function Input({ label, hint, error, id, className = "", ...props }: Inpu
   const hintId = `${inputId}-hint`;
   const note = error ?? hint;
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={inputId} className="text-sm font-medium text-ink">
         {label}
       </label>
