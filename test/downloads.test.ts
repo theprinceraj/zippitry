@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { BLOCKS_MAX_DEPTH } from "~/lib/blocks";
 import { getDb } from "~/server/db/client";
 import { files, type Gate, users } from "~/server/db/schema";
-import { createFile, deleteFile, markFileReady } from "~/server/repo/files";
+import { createFile } from "~/server/repo/files";
 import {
   createResource,
   setResourceBlocks,
@@ -71,8 +71,8 @@ async function addFile(owner: Creator, resourceId: string, name = NAME, ready = 
     name,
     size: 1536,
     mime: "text/html",
+    status: ready ? "ready" : "uploading",
   });
-  if (ready) await markFileReady(owner.scope, db, id, 1536);
   return id;
 }
 
@@ -155,7 +155,7 @@ describe("GET /d/:fileId", () => {
     const theirs = await resource(other.scope, "Theirs", [fileList(false)]);
     const locked = await addFile(owner, row.id);
     const removed = await addFile(owner, row.id);
-    await deleteFile(owner.scope, db, removed);
+    await db.delete(files).where(eq(files.id, removed));
     const migrating = await addFile(owner, row.id);
     await db.update(files).set({ status: "migrating" }).where(eq(files.id, migrating));
     const cookie = await cookieFor(owner, row.id);
