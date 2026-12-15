@@ -34,7 +34,8 @@ export default {
     if (route.kind === "not-found") {
       return new Response("Not Found", { status: 404 });
     }
-    // Avatars and covers on every host (creator pages, OG crawlers), without a session lookup. A\n    // creator host serves only its own workspace's.
+    // Avatars and covers on every host (creator pages, OG crawlers), without a session lookup.
+    // A creator host serves only its own workspace's.
     if (url.pathname.startsWith("/_img/")) return serveImage(request, env, route.site);
 
     const context = new RouterContextProvider();
