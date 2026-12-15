@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { data, Form, Link, redirect } from "react-router";
 
 import { CreatorProfile, type CreatorProfileData } from "~/components/creator-profile";
+import { PostMatch } from "~/components/post-match";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Pill, type PillProps } from "~/components/ui/pill";
@@ -11,8 +12,10 @@ import { creatorSiteUrl, siteContext } from "~/lib/site";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
 import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
+import { matchPost } from "~/server/post-match";
 import { createResource, listPublishedResources, listResources } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
+import { turnstileKeys } from "~/server/turnstile";
 
 import type { Route } from "./+types/home";
 
@@ -35,6 +38,8 @@ async function creatorProfile(request: Request, handle: string) {
     profile,
     url: `${origin}/`,
     image: tenant.avatarKey ? `${origin}/_img/${tenant.avatarKey}` : null,
+    // Public; the paste box shows only when this is set: it needs Turnstile and something to find.
+    siteKey: resources.length > 0 ? (turnstileKeys(env)?.siteKey ?? null) : null,
   };
 }
 
@@ -66,14 +71,15 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   };
 }
 
-// Keeps the root's Vary: Cookie and adds the loader's Cache-Control (creator profile only).
+// Keeps the root's Vary: Cookie and adds the creator profile's Cache-Control.
 export const headers = loaderCacheControl;
 
-// Dashboard only: create a draft resource from its title, then show it in the list.
+// Creator host: the "Paste the post link" box. Dashboard: create a draft resource from its
+// title, then show it in the list.
 export async function action({ context, request }: Route.ActionArgs) {
-  if (context.get(siteContext).kind !== "dashboard") {
-    throw new Response("Not Found", { status: 404 });
-  }
+  const site = context.get(siteContext);
+  if (site.kind === "creator") return matchPost(request, site.handle);
+  if (site.kind !== "dashboard") throw new Response("Not Found", { status: 404 });
   const { tenant, scope } = requireWorkspace(context, request);
   const value = (await request.formData()).get("title");
   const title = typeof value === "string" ? cleanDisplayName(value) : "";
@@ -123,7 +129,15 @@ export function meta({ loaderData }: Route.MetaArgs) {
 
 export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const { site, userName, workspace, resources, creator } = loaderData;
-  if (creator) return <CreatorProfile profile={creator.profile} />;
+  if (creator) {
+    const { profile, siteKey } = creator;
+    return (
+      <CreatorProfile
+        profile={profile}
+        postMatch={siteKey && <PostMatch siteKey={siteKey} result={actionData} />}
+      />
+    );
+  }
   const [heading, text] =
     site.kind === "dashboard"
       ? ["Dashboard", userName ? `Signed in as ${userName}.` : "You are signed in."]
@@ -177,7 +191,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
               label="New resource"
               name="title"
               placeholder="Title"
-              defaultValue={actionData?.title}
+              defaultValue={actionData && "title" in actionData ? actionData.title : undefined}
               error={actionData?.error}
               maxLength={RESOURCE_TITLE_MAX}
               required

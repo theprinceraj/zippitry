@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { data, type HeadersFunction, redirect } from "react-router";
+import { data, redirect } from "react-router";
 
 import { GateModal } from "~/components/gates/gate-modal";
 import { EMAIL_GATE_ACTION, gateSteps, isStepAvailable } from "~/components/gates/steps";
@@ -136,12 +136,7 @@ export async function action({ context, request, params }: Route.ActionArgs) {
 
 // Keeps the root's Vary: Cookie and adds the loader's Cache-Control (200 only: errors skip it);
 // an action's own Cache-Control (private, no-store) wins over the loader's.
-export const headers: HeadersFunction = (args) => {
-  const merged = new Headers(loaderCacheControl(args));
-  const cacheControl = args.actionHeaders.get("Cache-Control");
-  if (cacheControl) merged.set("Cache-Control", cacheControl);
-  return merged;
-};
+export const headers = loaderCacheControl;
 
 export function meta({ loaderData }: Route.MetaArgs) {
   if (!loaderData) return [{ title: "Zippitry" }];

@@ -3,6 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { ParsedPost } from "../../lib/post-url";
 import type { Db } from "../db/client";
 import { resourcePostInsertSchema, resourcePosts, resourcePostUpdateSchema } from "../db/schema";
+import { getResource } from "./resources";
 import type { TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
@@ -33,6 +34,22 @@ export const listResourcePosts = (scope: TenantScope, db: Db, resourceId: string
     { id: resourcePosts.id, platform: resourcePosts.platform, url: resourcePosts.url },
     { where: eq(resourcePosts.resourceId, resourceId), orderBy: [asc(resourcePosts.createdAt)] },
   );
+
+// The published resource a post links to; undefined when the post is unknown in the scope or its
+// resource is a draft or suspended, so callers cannot tell those apart.
+export async function findPublishedResourceByPost(scope: TenantScope, db: Db, post: ParsedPost) {
+  const [link] = await postRows.selectFields(
+    scope,
+    db,
+    { resourceId: resourcePosts.resourceId },
+    {
+      where: and(eq(resourcePosts.platform, post.platform), eq(resourcePosts.postId, post.postId)),
+      limit: 1,
+    },
+  );
+  const resource = link && (await getResource(scope, db, link.resourceId));
+  return resource?.status === "published" ? resource : undefined;
+}
 
 // Links a parsed post to the resource. A post already linked anywhere in the workspace (this
 // resource or another) throws PostTakenError: the UNIQUE index decides, so racing adds cannot

@@ -51,6 +51,22 @@ export async function listPublishedResources(scope: TenantScope, db: Db) {
   return rows.map(({ gates, ...row }) => ({ ...row, locked: gates.length > 0 }));
 }
 
+// What to offer when a pasted post matches nothing (SPEC §7): the first featured published
+// resource in the profile's order, else the first published one; undefined when there is none.
+export async function getSuggestedResource(scope: TenantScope, db: Db) {
+  const [row] = await resourceRows.selectFields(
+    scope,
+    db,
+    { slug: resources.slug, title: resources.title },
+    {
+      where: eq(resources.status, "published"),
+      orderBy: [desc(resources.featured), asc(resources.sort), desc(resources.createdAt)],
+      limit: 1,
+    },
+  );
+  return row;
+}
+
 // Racing creates can pick the same free slug; the UNIQUE index rejects all but one, and the
 // others pick again.
 const ATTEMPTS = 5;

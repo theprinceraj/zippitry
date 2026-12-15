@@ -5,6 +5,9 @@ export type ParsedPost = { platform: PostPlatform; postId: string; url: string }
 
 export const POST_URL_MAX = 2048;
 
+// Ties a Turnstile token to the paste box: set by the widget, checked by the server.
+export const POST_MATCH_ACTION = "post-match";
+
 const HOSTS: Record<string, PostPlatform> = {
   "x.com": "x",
   "twitter.com": "x",

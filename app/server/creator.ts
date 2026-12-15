@@ -32,11 +32,15 @@ export async function creatorTenant(handle: string) {
   return { tenant, scope, db: ctx.db };
 }
 
-// A route `headers` that keeps the parent's (the root's Vary: Cookie) and adds the loader's
-// Cache-Control. A thrown 404/451 has no loader headers, so it is never cached.
-export const loaderCacheControl: HeadersFunction = ({ parentHeaders, loaderHeaders }) => {
+// A route `headers` that keeps the parent's (the root's Vary: Cookie) and adds the action's
+// Cache-Control, else the loader's. A thrown 404/451 has no loader headers, so it is never cached.
+export const loaderCacheControl: HeadersFunction = ({
+  parentHeaders,
+  loaderHeaders,
+  actionHeaders,
+}) => {
   const merged = new Headers(parentHeaders);
-  const cacheControl = loaderHeaders.get("Cache-Control");
+  const cacheControl = actionHeaders.get("Cache-Control") ?? loaderHeaders.get("Cache-Control");
   if (cacheControl) merged.set("Cache-Control", cacheControl);
   return merged;
 };
