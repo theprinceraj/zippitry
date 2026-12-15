@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { siteContext } from "~/lib/site";
 import { readOnlyMessage } from "~/lib/workspace";
 import { getDb } from "~/server/db/client";
+import { isRateLimited } from "~/server/rate-limit";
 import { getResource } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
 import { completeTrialUpload, removeTrialFile, startTrialUpload } from "~/server/uploads";
@@ -39,6 +40,10 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   const intent = field("intent");
   let result;
   if (intent === "start") {
+    if (await isRateLimited(env.UPLOAD_LIMITER, `upload:${tenant.id}`)) {
+      const error = "That is a lot of uploads at once. Wait a minute, then try again.";
+      return Response.json({ error }, { status: 429 });
+    }
     const size = field("size");
     result = await startTrialUpload(env, scope, db, resource.id, tenant.storageMode, {
       name: field("name"),
