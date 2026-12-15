@@ -5,10 +5,12 @@ import { z } from "zod";
 import { ResourceEditor } from "~/components/editor/resource-editor";
 import { draftOf, editGates } from "~/components/gates/edit";
 import { GatesPanel } from "~/components/gates/gates-panel";
+import { PostLinksPanel } from "~/components/post-links-panel";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Pill, type PillProps } from "~/components/ui/pill";
+import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
 import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
@@ -29,6 +31,13 @@ import {
   SlugTakenError,
   updateResource,
 } from "~/server/repo/resources";
+import {
+  addResourcePost,
+  listResourcePosts,
+  PostTakenError,
+  removeResourcePost,
+  removeResourcePosts,
+} from "~/server/repo/resource-posts";
 import type { TenantScope } from "~/server/repo/scope";
 import { requireWorkspace } from "~/server/session";
 
@@ -94,12 +103,13 @@ async function load({ context, request, params }: Route.LoaderArgs | Route.Actio
 }
 
 export async function loader(args: Route.LoaderArgs) {
-  const { tenant, resource } = await load(args);
+  const { tenant, scope, resource } = await load(args);
   return {
     values: valuesOf(resource),
     status: resource.status,
     coverKey: resource.coverKey,
     gates: resource.gates.map(draftOf),
+    posts: await listResourcePosts(scope, getDb(env.DB), resource.id),
     id: resource.id,
     blocks: resource.blocks,
     readOnly: readOnlyMessage(tenant.status, "its resources"),
@@ -148,6 +158,7 @@ export async function action(args: Route.ActionArgs) {
   };
   const intent = field("intent");
   if (intent === "delete") {
+    await removeResourcePosts(scope, db, resource.id);
     const row = await deleteResource(scope, db, resource.id);
     if (!row) throw notFound();
     if (row.coverKey) await deleteImage(env, row.coverKey);
@@ -174,6 +185,28 @@ export async function action(args: Route.ActionArgs) {
     const errors: Errors = {};
     const body = { saved: Boolean(gateEdit.gates), errors, values: valuesOf(resource), gateEdit };
     return data(body, { status: gateEdit.status });
+  }
+  if (intent === "add-post") {
+    const post = parsePostUrl(field("url"));
+    if (!post) {
+      const error = "Use the https:// link of a post on X, Instagram, TikTok or YouTube.";
+      return fail(400, { post: error }, valuesOf(resource));
+    }
+    try {
+      await addResourcePost(scope, db, resource.id, post);
+    } catch (error) {
+      if (!(error instanceof PostTakenError)) throw error;
+      return fail(
+        409,
+        { post: "That post is already linked in your workspace." },
+        valuesOf(resource),
+      );
+    }
+    return saved(resource);
+  }
+  if (intent === "remove-post") {
+    await removeResourcePost(scope, db, resource.id, field("post"));
+    return saved(resource);
   }
   if (intent === "remove-cover") return setCover(scope, resource, null);
   if (intent === "cover") {
@@ -414,6 +447,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             errors={gateEdit?.errors ?? {}}
             notice={gateEdit?.notice}
           />
+          <PostLinksPanel posts={loaderData.posts} error={errors.post} />
           <details>
             <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
             <Form method="post" className="mt-2 grid justify-items-start gap-2">
