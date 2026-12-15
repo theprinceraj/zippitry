@@ -442,6 +442,8 @@ export const leads = sqliteTable(
   (t) => [
     uniqueIndex("leads_tenant_resource_email_unique").on(t.tenantId, t.resourceId, t.email),
     index("leads_resource_idx").on(t.resourceId),
+    // Serves the leads page and the export, which read a workspace's leads by id.
+    index("leads_tenant_id_idx").on(t.tenantId, t.id),
     check("leads_origin", sql`(${t.resourceId} is null) <> (${t.resourceTitle} is null)`),
   ],
 );

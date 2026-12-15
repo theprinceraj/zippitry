@@ -21,6 +21,9 @@ export default [
   route("resources/:id/preview", "routes/resource-preview.tsx"),
   // app.<root> only: presigned uploads of the resource's files (POST, JSON).
   route("resources/:id/files", "routes/resource-files.ts"),
+  // app.<root> only: the workspace's leads, and all of them as a CSV download.
+  route("leads", "routes/leads.tsx"),
+  route("leads/export", "routes/leads-export.ts"),
   // <handle>.<root> only: a published resource's public page.
   route("r/:slug", "routes/public-resource.tsx"),
   // <handle>.<root> only: a file's download, as a redirect to a presigned URL.

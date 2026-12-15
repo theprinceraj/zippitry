@@ -1,0 +1,1 @@
+CREATE INDEX `leads_tenant_id_idx` ON `leads` (`tenant_id`,`id`);
