@@ -44,12 +44,21 @@ async function resource(
   opts: { publish?: boolean; summary?: string; coverKey?: string } = {},
 ) {
   const row = await createResource(scope, db, { title });
-  await setResourceBlocks(scope, db, row.id, [
-    paragraph("a", "Open words"),
-    // A gated custom block, and a gated paragraph whose child is hidden with it.
-    { id: "b", type: "prompt", props: { gated: true, text: `${SECRET} prompt` }, children: [] },
-    { ...paragraph("c", `${SECRET} parent`, { gated: true }), children: [paragraph("d", SECRET)] },
-  ]);
+  await setResourceBlocks(
+    scope,
+    db,
+    row.id,
+    [
+      paragraph("a", "Open words"),
+      // A gated custom block, and a gated paragraph whose child is hidden with it.
+      { id: "b", type: "prompt", props: { gated: true, text: `${SECRET} prompt` }, children: [] },
+      {
+        ...paragraph("c", `${SECRET} parent`, { gated: true }),
+        children: [paragraph("d", SECRET)],
+      },
+    ],
+    1,
+  );
   if (opts.summary || opts.coverKey) {
     await updateResource(scope, db, row.id, { summary: opts.summary, coverKey: opts.coverKey });
   }

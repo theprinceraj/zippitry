@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, lt } from "drizzle-orm";
 
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
@@ -170,9 +170,22 @@ export async function deleteResource(scope: TenantScope, db: Db, id: string) {
   return rows[0];
 }
 
-// The editor's autosave (SPEC §8). The write schema checks the block shape and size; undefined
-// when the resource is gone.
-export async function setResourceBlocks(scope: TenantScope, db: Db, id: string, blocks: Blocks) {
-  const [row] = await resourceRows.update(scope, db, { blocks }, eq(resources.id, id));
+// The editor's autosave (SPEC §8). The write schema checks the block shape and size. A save
+// applies only if `seq` is newer than the one that stored the current blocks, so an older save
+// that arrives late cannot overwrite a newer one (D1 is last-write-wins). Undefined when the
+// resource is gone or `seq` is stale.
+export async function setResourceBlocks(
+  scope: TenantScope,
+  db: Db,
+  id: string,
+  blocks: Blocks,
+  seq: number,
+) {
+  const [row] = await resourceRows.update(
+    scope,
+    db,
+    { blocks, blocksSeq: seq },
+    and(eq(resources.id, id), lt(resources.blocksSeq, seq)),
+  );
   return row;
 }

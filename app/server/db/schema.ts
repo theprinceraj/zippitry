@@ -314,6 +314,8 @@ export const resources = sqliteTable(
     coverKey: text("cover_key"),
     status: text("status", { enum: RESOURCE_STATUSES }).notNull().default("draft"),
     blocks: text("blocks", { mode: "json" }).$type<Blocks>().notNull().default([]),
+    // The sequence number of the autosave that stored `blocks`; an older save is refused.
+    blocksSeq: integer("blocks_seq").notNull().default(0),
     gates: text("gates", { mode: "json" }).$type<Gate[]>().notNull().default([]),
     featured: integer("featured", { mode: "boolean" }).notNull().default(false),
     sort: integer("sort").notNull().default(0),

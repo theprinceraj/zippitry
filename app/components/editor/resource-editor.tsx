@@ -13,6 +13,7 @@ import {
 import { useFetcher } from "react-router";
 
 import { Button } from "~/components/ui/button";
+import { SAVE_FIX_LINKS, SAVE_NO_RETRY } from "~/lib/autosave";
 import { BLOCKS_MAX_BYTES, type Blocks } from "~/server/db/schema";
 
 const BlockEditor = lazy(() => import("./block-editor.client"));
@@ -34,15 +35,24 @@ const useHydrated = () =>
     () => false,
   );
 
+// Wall-clock milliseconds, so saves from different tabs also order by time; bumped to stay
+// strictly increasing within this tab and above the stored number.
+const nextSeq = (last: { current: number }) => {
+  last.current = Math.max(Date.now(), last.current + 1);
+  return last.current;
+};
+
 const byteLength = (json: string) => new TextEncoder().encode(json).length;
 
 export function ResourceEditor({
   resourceId,
   initialBlocks,
+  initialSeq,
   readOnly,
 }: {
   resourceId: string;
   initialBlocks: Blocks;
+  initialSeq: number;
   readOnly: boolean;
 }) {
   const hydrated = useHydrated();
@@ -52,6 +62,10 @@ export function ResourceEditor({
   // The newest document, the one last sent, and the one the server last stored.
   const latest = useRef<string | null>(null);
   const sent = useRef<string | null>(null);
+  // The sequence number of the last save sent; each is larger, so the server can tell an older
+  // save that arrives late.
+  // It starts at the stored one, so a stored number ahead of this clock cannot lock the editor.
+  const seq = useRef(initialSeq);
   const stored = useRef<string | null>(null);
   const handled = useRef<SaveResult | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -64,7 +78,10 @@ export function ResourceEditor({
   const send = useCallback(
     (json: string) => {
       sent.current = json;
-      void submit({ intent: "save-blocks", blocks: json }, { method: "post" });
+      void submit(
+        { intent: "save-blocks", blocks: json, seq: String(nextSeq(seq)) },
+        { method: "post" },
+      );
     },
     [submit],
   );
@@ -95,8 +112,10 @@ export function ResourceEditor({
       const body = new FormData();
       body.append("intent", "save-blocks");
       body.append("blocks", json);
+      body.append("seq", String(nextSeq(seq)));
       const keepalive = byteLength(json) <= KEEPALIVE_MAX_BYTES;
-      fetch(`/resources/${resourceId}`, { method: "POST", body, keepalive }).catch(() => {});
+      // The `.data` URL answers with the action's data, not the whole rendered page.
+      fetch(`/resources/${resourceId}.data`, { method: "POST", body, keepalive }).catch(() => {});
     },
     [resourceId],
   );
@@ -127,6 +146,7 @@ export function ResourceEditor({
   };
 
   const error = tooLarge ? TOO_LARGE : busy ? null : failure;
+  const fix = error === null ? undefined : SAVE_FIX_LINKS[error];
   let status = "";
   if (dirty) status = "Saving…";
   else if (fetcher.data?.saved) status = "Saved";
@@ -141,7 +161,17 @@ export function ResourceEditor({
           ) : (
             <>
               <span className="text-danger">Couldn't save: {error}</span>
-              {!tooLarge && (
+              {fix && (
+                <a
+                  href={fix.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-ink underline"
+                >
+                  {fix.label}
+                </a>
+              )}
+              {!tooLarge && !SAVE_NO_RETRY.has(error) && (
                 <Button type="button" variant="ghost" size="sm" onClick={retry}>
                   Retry
                 </Button>
