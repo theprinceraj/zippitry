@@ -65,7 +65,3 @@ export async function removeResourcePost(
   );
   return row;
 }
-
-// Run before the resource itself is deleted: foreign keys have no cascades (SPEC §5).
-export const removeResourcePosts = (scope: TenantScope, db: Db, resourceId: string) =>
-  postRows.delete(scope, db, eq(resourcePosts.resourceId, resourceId));

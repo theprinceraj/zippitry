@@ -18,7 +18,8 @@ const HOSTS: Record<string, PostPlatform> = {
   "youtu.be": "youtube",
 };
 
-const NUMERIC_ID = /^\d{1,25}$/;
+// No leading zeros: "007" and "7" must not become two keys for one post.
+const NUMERIC_ID = /^[1-9]\d{0,24}$/;
 const SHORTCODE = /^[\w-]{5,40}$/;
 const VIDEO_ID = /^[\w-]{11}$/;
 const HANDLE = /^[\w.]{1,40}$/;
@@ -33,7 +34,9 @@ function postOf(platform: PostPlatform, host: string, url: URL) {
     // /<user>/status/<id>, /i/status/<id> and /i/web/status/<id>
     const at = s[s.length - 2] === "status" ? s.length - 1 : -1;
     const user = s[0];
-    const shape = (s.length === 3 && at === 2) || (s.length === 4 && s[1] === "web" && at === 3);
+    const shape =
+      (s.length === 3 && at === 2) ||
+      (s.length === 4 && user === "i" && s[1] === "web" && at === 3);
     if (!shape || !NUMERIC_ID.test(s[at]) || !(user === "i" || HANDLE.test(user))) return null;
     return { postId: s[at], url: `https://x.com/${user}/status/${s[at]}` };
   }
@@ -61,6 +64,8 @@ function postOf(platform: PostPlatform, host: string, url: URL) {
 // Strict: https only, a known host (`www.` allowed), no userinfo, no port, nothing but a post
 // path. Query and fragment are dropped (YouTube keeps `v`). The returned `url` is canonical.
 export function parsePostUrl(input: string): ParsedPost | null {
+  // The URL parser silently strips tabs and newlines, so a pasted line break would pass.
+  if (/[\t\r\n]/.test(input)) return null;
   const raw = input.trim();
   if (raw.length === 0 || raw.length > POST_URL_MAX) return null;
   // Checked on the raw text: the URL parser would drop a default port and normalise `\`.

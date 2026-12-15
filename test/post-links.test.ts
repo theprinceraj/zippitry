@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { getDb } from "~/server/db/client";
 import { resourcePosts, resources, tenants, users } from "~/server/db/schema";
-import { createResource } from "~/server/repo/resources";
+import { createResource, deleteResource } from "~/server/repo/resources";
 import { tenantScope } from "~/server/repo/scope";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
@@ -121,6 +121,17 @@ describe("/resources/:id post links", () => {
     expect(await db.select().from(resources).where(eq(resources.id, w.resource.id))).toHaveLength(
       0,
     );
+  });
+
+  it("deletes the resource and its post links in one step, only for the owning workspace", async () => {
+    const a = await workspace();
+    const b = await workspace();
+    await add(a.resource.id, a.cookie, X_POST);
+    expect(await deleteResource(tenantScope(b.tenantId), db, a.resource.id)).toBeUndefined();
+    expect(await rowsOf(a.tenantId)).toHaveLength(1);
+    const deleted = await deleteResource(tenantScope(a.tenantId), db, a.resource.id);
+    expect(deleted?.id).toBe(a.resource.id);
+    expect(await rowsOf(a.tenantId)).toHaveLength(0);
   });
 
   it("is read-only while the workspace is suspended", async () => {

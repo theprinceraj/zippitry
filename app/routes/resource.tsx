@@ -36,7 +36,6 @@ import {
   listResourcePosts,
   PostTakenError,
   removeResourcePost,
-  removeResourcePosts,
 } from "~/server/repo/resource-posts";
 import type { TenantScope } from "~/server/repo/scope";
 import { requireWorkspace } from "~/server/session";
@@ -158,7 +157,6 @@ export async function action(args: Route.ActionArgs) {
   };
   const intent = field("intent");
   if (intent === "delete") {
-    await removeResourcePosts(scope, db, resource.id);
     const row = await deleteResource(scope, db, resource.id);
     if (!row) throw notFound();
     if (row.coverKey) await deleteImage(env, row.coverKey);
@@ -447,13 +445,18 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             errors={gateEdit?.errors ?? {}}
             notice={gateEdit?.notice}
           />
-          <PostLinksPanel posts={loaderData.posts} error={errors.post} />
+          <PostLinksPanel
+            key={loaderData.posts.length}
+            posts={loaderData.posts}
+            error={errors.post}
+          />
           <details>
             <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
             <Form method="post" className="mt-2 grid justify-items-start gap-2">
               <input type="hidden" name="intent" value="delete" />
               <p className="text-sm text-muted">
-                This deletes the resource and its cover for good. It cannot be undone.
+                This deletes the resource, its cover and its post links for good. It cannot be
+                undone.
               </p>
               <Button type="submit" variant="secondary">
                 Yes, delete it

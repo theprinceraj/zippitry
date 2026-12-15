@@ -122,7 +122,7 @@ describe("parsePostUrl", () => {
   });
 
   it("trims surrounding whitespace", () => {
-    expect(parsePostUrl("  https://x.com/a/status/1\n")).toMatchObject({ postId: "1" });
+    expect(parsePostUrl("  https://x.com/a/status/1  ")).toMatchObject({ postId: "1" });
   });
 
   it("rejects anything that is not https", () => {
@@ -166,6 +166,13 @@ describe("parsePostUrl", () => {
       "https://x.com/shara/status/abc",
       "https://x.com/shara/status/1/photo/1",
       "https://x.com/shara/likes/1",
+      "https://x.com/shara/web/status/1",
+      "https://x.com/shara/status/0",
+      "https://x.com/shara/status/0123",
+      "https://tiktok.com/@shara/video/007",
+      "https://x.com/a/status/1\n",
+      "https://x.com/a/sta\ttus/1",
+      "https://x.com/a/status/1\r\n",
       "https://instagram.com/shara/",
       "https://instagram.com/stories/shara/123",
       "https://instagram.com/p/ab",
