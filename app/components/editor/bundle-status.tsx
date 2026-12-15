@@ -11,13 +11,18 @@ import type { BundleInfo, ResourceFile } from "./files-context";
 
 // Files often come and go a few at a time.
 const BUILD_DELAY_MS = 2000;
+// How often to look again while another tab prepares the zip.
+const POLL_MS = 30_000;
 
 export function BundleNote({
   bundle,
+  elsewhere = false,
   failure,
   onRetry,
 }: {
   bundle: BundleInfo;
+  // Being uploaded, but not by this tab.
+  elsewhere?: boolean;
   failure: string | null;
   onRetry: () => void;
 }) {
@@ -36,7 +41,9 @@ export function BundleNote({
     <p role="status" className="text-sm text-muted">
       {bundle.status === "ready"
         ? `Visitors can download all files as one zip (${formatBytes(bundle.size)}).`
-        : "Preparing “Download all”. Keep this page open."}
+        : elsewhere
+          ? "“Download all” was started in another tab or before a reload. Checking until it is ready; if it was cut off, it starts again within 15 minutes."
+          : "Preparing “Download all”. Keep this page open."}
     </p>
   );
 }
@@ -78,7 +85,19 @@ export function BundleStatus({
     return () => clearTimeout(timer);
   }, [due, build]);
 
+  const elsewhere = bundle.status === "building" && !building;
+  useEffect(() => {
+    if (!elsewhere) return undefined;
+    const timer = setInterval(() => void revalidate(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [elsewhere, revalidate]);
+
   return (
-    <BundleNote bundle={bundle} failure={failure?.message ?? null} onRetry={() => void build()} />
+    <BundleNote
+      elsewhere={elsewhere}
+      bundle={bundle}
+      failure={failure?.message ?? null}
+      onRetry={() => void build()}
+    />
   );
 }

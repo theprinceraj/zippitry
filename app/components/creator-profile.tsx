@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Card } from "~/components/ui/card";
 import { Pill } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
@@ -35,8 +37,15 @@ function LockIcon() {
   );
 }
 
-// `<handle>.<root>/` (SPEC §8): the profile card and the grid of published resources.
-export function CreatorProfile({ profile }: { profile: CreatorProfileData }) {
+// `<handle>.<root>/` (SPEC §8): the profile card, the paste box (`postMatch`, when available) and
+// the grid of published resources.
+export function CreatorProfile({
+  profile,
+  postMatch,
+}: {
+  profile: CreatorProfileData;
+  postMatch?: ReactNode;
+}) {
   const { handle, displayName, bio, avatarKey, socials, resources } = profile;
   const links = SOCIAL_LINKS.flatMap(({ key, label, url }) => {
     const h = socials[key];
@@ -83,6 +92,7 @@ export function CreatorProfile({ profile }: { profile: CreatorProfileData }) {
           </ul>
         )}
       </Card>
+      {postMatch}
       <section className="mt-8" aria-labelledby="resources-heading">
         <h2 id="resources-heading" className="font-display text-2xl text-ink">
           Resources

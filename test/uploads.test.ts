@@ -99,6 +99,26 @@ async function dueDeletions(tenantId: string, count: number) {
     .where(eq(tenants.id, tenantId));
 }
 
+// `count` uploads of `size` bytes abandoned over an hour ago.
+async function staleUploads(tenantId: string, resourceId: string, count: number, size = 10) {
+  const createdAt = new Date(Date.now() - UPLOAD_GRACE_MS - 1000);
+  for (let i = 0; i < count; i++) {
+    await db.insert(files).values({
+      tenantId,
+      resourceId,
+      objectKey: `tenants/${tenantId}/files/${i}/x.bin`,
+      name: "x.bin",
+      size,
+      mime: "text/plain",
+      createdAt,
+    });
+  }
+  await db
+    .update(tenants)
+    .set({ trialBytesUsed: count * size })
+    .where(eq(tenants.id, tenantId));
+}
+
 // What R2 does with a presigned PUT, without R2: recompute the signature over the headers the
 // request carries, with the URL's own date, and compare.
 async function signatureAccepts(signedUrl: string, headers: Record<string, string>) {
@@ -615,29 +635,40 @@ describe("stale upload sweep", () => {
 
   it("does at most its number of batches, deletions before new stale uploads", async () => {
     const { tenantId, resource } = await workspace();
-    const createdAt = new Date(Date.now() - UPLOAD_GRACE_MS - 1000);
-    for (let i = 0; i < DELETION_BATCH_SIZE + 1; i++) {
-      await db.insert(files).values({
-        tenantId,
-        resourceId: resource.id,
-        objectKey: `tenants/${tenantId}/files/${i}/x.bin`,
-        name: "x.bin",
-        size: 10,
-        mime: "text/plain",
-        createdAt,
-      });
-    }
+    await staleUploads(tenantId, resource.id, DELETION_BATCH_SIZE + 1);
     const left = async () => [
       (await db.select().from(files).where(eq(files.tenantId, tenantId))).length,
       (await db.select().from(fileDeletions).where(eq(fileDeletions.tenantId, tenantId))).length,
     ];
-    for (const expected of [
-      [1, DELETION_BATCH_SIZE],
-      [0, 1],
-      [0, 0],
-    ]) {
-      await sweepStaleTrialUploads(env, db, Date.now(), 1);
-      expect(await left()).toEqual(expected);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const event = "uploads: sweep is behind";
+    try {
+      for (const [expected, logged] of [
+        [[1, DELETION_BATCH_SIZE], [[{ event, queue: "stale uploads", batches: 1 }]]],
+        [[0, 1], [[{ event, queue: "due deletions", batches: 1 }]]],
+        [[0, 0], []],
+      ]) {
+        log.mockClear();
+        await sweepStaleTrialUploads(env, db, Date.now(), 1);
+        expect(await left()).toEqual(expected);
+        expect(log.mock.calls).toMatchObject(logged);
+      }
+    } finally {
+      log.mockRestore();
     }
+  });
+
+  it("frees a workspace's own abandoned uploads on its next start, whatever another left", async () => {
+    const a = await workspace();
+    const b = await workspace();
+    await staleUploads(a.tenantId, a.resource.id, DELETION_BATCH_SIZE + 1, 1);
+    await staleUploads(b.tenantId, b.resource.id, 1, 40 * MB);
+    expect((await start(b.resource.id, b.cookie, "next.bin", 30 * MB)).status).toBe(200);
+    expect(await bytesUsed(b.tenantId)).toBe(30 * MB);
+    // Only its own.
+    expect(await bytesUsed(a.tenantId)).toBe(DELETION_BATCH_SIZE + 1);
+    expect(await db.select().from(files).where(eq(files.tenantId, a.tenantId))).toHaveLength(
+      DELETION_BATCH_SIZE + 1,
+    );
   });
 });

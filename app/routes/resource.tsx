@@ -9,6 +9,7 @@ import {
 } from "react-router";
 import { z } from "zod";
 
+import { showsFileList } from "~/components/blocks/block-renderer";
 import { ResourceEditor } from "~/components/editor/resource-editor";
 import { draftOf, editGates } from "~/components/gates/edit";
 import { GatesPanel } from "~/components/gates/gates-panel";
@@ -27,6 +28,7 @@ import {
   SAVE_UNREACHABLE,
   SEQ_MAX_AHEAD_MS,
 } from "~/lib/autosave";
+import { pageBlocks } from "~/lib/blocks";
 import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
@@ -271,7 +273,10 @@ export async function action(args: Route.ActionArgs) {
       if (!current) return fail(404, { blocks: SAVE_GONE }, valuesOf(resource));
       return fail(409, { blocks: SAVE_STALE }, valuesOf(resource));
     }
-    return saved(row);
+    const shows = (blocks: Resource["blocks"]) => showsFileList(pageBlocks(blocks, true), true);
+    const errors: Errors = {};
+    const listChanged = shows(resource.blocks) !== shows(row.blocks);
+    return data({ saved: true, errors, values: valuesOf(row), gateEdit: null, listChanged });
   }
   // Only the metadata form saves: a missing or misspelled intent changes nothing.
   if (intent !== "save") return fail(400, { form: "Unknown action." }, valuesOf(resource));
@@ -324,12 +329,15 @@ export async function clientAction({ request, serverAction }: Route.ClientAction
   }
 }
 
-// Autosave changes only the blocks, which the editor already holds: reloading is wasted work.
+// Autosave changes only the blocks, which the editor already holds: reloading is wasted work,
+// except when the file list came or went, which decides whether a "Download all" zip is wanted.
 export function shouldRevalidate({
   formData,
+  actionResult,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) {
-  return formData?.get("intent") === "save-blocks" ? false : defaultShouldRevalidate;
+  if (formData?.get("intent") !== "save-blocks") return defaultShouldRevalidate;
+  return z.object({ listChanged: z.literal(true) }).safeParse(actionResult).success;
 }
 
 const statusTone: Record<ResourceStatus, PillProps["tone"]> = {
@@ -349,7 +357,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
   const { status, coverKey, readOnly } = loaderData;
   const gateEdit = actionData?.gateEdit;
   return (
-    <main className="mx-auto max-w-xl p-8">
+    <main className="mx-auto max-w-xl p-4 sm:p-8">
       <p className="flex justify-between gap-3 text-sm">
         <Link to="/" className="text-muted underline">
           Back to dashboard
@@ -358,7 +366,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
           Preview
         </Link>
       </p>
-      <Card className="mt-4">
+      <Card className="mt-4 max-sm:p-4">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="truncate text-2xl font-semibold">{loaderData.values.title}</h1>
           <Pill tone={statusTone[status]}>{status}</Pill>
@@ -375,7 +383,8 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             Saved.
           </p>
         )}
-        <fieldset disabled={readOnly !== null} className="mt-6 grid gap-6">
+        {/* Grid columns and fieldsets default to their content's width; these may shrink on phones. */}
+        <fieldset disabled={readOnly !== null} className="mt-6 grid min-w-0 grid-cols-1 gap-6">
           {status !== "suspended" && (
             <Form method="post">
               <input
@@ -388,7 +397,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
               </Button>
             </Form>
           )}
-          <section className="grid gap-2">
+          <section className="grid grid-cols-1 gap-2">
             {coverKey ? (
               <img
                 src={`/_img/${coverKey}`}

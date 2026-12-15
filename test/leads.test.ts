@@ -192,9 +192,14 @@ describe("/leads/export", () => {
       return prepare(query);
     });
     const res = await get("/leads/export", w.cookie);
-    await expect(res.text()).rejects.toThrow("D1 is down");
+    await expect(res.text()).rejects.toThrow("leads export broke off");
     expect(reads).toBe(2);
-    expect(logged).toHaveBeenCalledWith("Leads export broke off", expect.anything());
+    expect(logged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "leads export broke off",
+        requestId: res.headers.get("x-request-id"),
+      }),
+    );
     expect(JSON.stringify(logged.mock.calls)).not.toContain("@x.com");
   });
 

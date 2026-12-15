@@ -27,6 +27,8 @@ type ReadyFiles = Awaited<ReturnType<typeof listReadyFiles>>;
 
 // An upload unconfirmed for this long (a closed tab) no longer stops another one.
 export const BUNDLE_ABANDONED_MS = 15 * 60 * 1000;
+// The most a zip adds per file: its headers (76 bytes) and its name, twice, in UTF-8.
+const ENTRY_OVERHEAD = 2048;
 const NO_ROOM =
   "The zip does not fit in what is left of your 50 MB of trial storage. Visitors can still download the files one by one. Space from removed files can take an hour to free up.";
 const CHANGED = "Its files changed, or another tab is preparing the zip. Try again.";
@@ -55,6 +57,15 @@ export async function bundleInfo(
   return { status: building ? "building" : "wanted", size: 0 };
 }
 
+const dropAbandoned = (scope: TenantScope, db: Db, resourceId: string) =>
+  queueAbandonedBundle(
+    scope,
+    db,
+    resourceId,
+    new Date(Date.now() - BUNDLE_ABANDONED_MS),
+    UPLOAD_GRACE_MS,
+  );
+
 // The files to zip, each with a presigned GET. Refused before the browser downloads anything when
 // the zip cannot fit: it is stored uncompressed, so it is larger than its files together.
 export async function bundleSources(
@@ -68,6 +79,7 @@ export async function bundleSources(
   if ((await bundleInfo(scope, db, tenant, resource, files)).status !== "wanted") {
     return failure(409, CHANGED);
   }
+  await dropAbandoned(scope, db, resource.id);
   await processDueDeletions(env, scope, db);
   const used = (await getTenant(scope, { db, kv: env.KV }))?.trialBytesUsed ?? 0;
   const total = files.reduce((sum, file) => sum + file.size, 0);
@@ -92,8 +104,10 @@ export async function startBundle(
   fileIds: string[],
   size: number,
 ) {
+  let total = 0;
   const wanted = async () => {
     const files = await listReadyFiles(scope, db, resource.id);
+    total = files.reduce((sum, file) => sum + file.size, 0);
     const ids = new Set(fileIds);
     return (
       files.length === ids.size &&
@@ -102,8 +116,10 @@ export async function startBundle(
     );
   };
   if (!(await wanted())) return failure(409, CHANGED);
-  const abandoned = new Date(Date.now() - BUNDLE_ABANDONED_MS);
-  await queueAbandonedBundle(scope, db, resource.id, abandoned, UPLOAD_GRACE_MS);
+  if (!(size >= total && size <= total + fileIds.length * ENTRY_OVERHEAD)) {
+    return failure(400, "The zip has an unexpected size. Try again.");
+  }
+  await dropAbandoned(scope, db, resource.id);
   const request = { name: `${resource.slug}.zip`, size, mime: "application/zip" };
   const started = await startTrialUpload(
     env,

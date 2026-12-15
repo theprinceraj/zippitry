@@ -23,6 +23,8 @@ export function entryNames(names: string[]): string[] {
         // oxlint-disable-next-line no-control-regex -- control characters are what it removes
         .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, "_")
         .replace(/[. ]+$/, "")
+        // Device names on Windows, with any extension.
+        .replace(/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[\d¹²³]) *(?=\.|$)/i, "_$&")
         // fflate keys a plain object by name, where this one would set the prototype.
         .replace(/^__proto__$/, "_proto_") || "file";
     const dot = safe.lastIndexOf(".");

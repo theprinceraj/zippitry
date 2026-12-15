@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, lt, lte, or, type SQL, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { fileDeletions, fileInsertSchema, files, fileUpdateSchema, tenants } from "../db/schema";
-import { type PlatformScope, type Scope, scopeTenantId, type TenantScope } from "./scope";
+import { type Scope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 export const fileRows = scopedTable(files, {
@@ -249,13 +249,15 @@ export const queueResourceFileDeletions = (
   graceMs: number,
 ) => queueDeletions(scope, db, graceMs, eq(files.resourceId, resourceId));
 
-// The daily cron: one batch of uploads still `uploading` `graceMs` after they were signed.
-export function queueStaleUploads(scope: PlatformScope, db: Db, now: number, graceMs: number) {
+// One batch of the scope's uploads still `uploading` `graceMs` after they were signed.
+export function queueStaleUploads(scope: Scope, db: Db, now: number, graceMs: number) {
+  const tenantId = scopeTenantId(scope);
   const stale = db
     .select({ id: files.id })
     .from(files)
     .where(
       and(
+        tenantId === null ? undefined : eq(files.tenantId, tenantId),
         eq(files.status, "uploading"),
         eq(files.location, "trial"),
         lt(files.createdAt, new Date(now - graceMs)),

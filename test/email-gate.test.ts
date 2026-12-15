@@ -147,7 +147,8 @@ const expectNone = (text: string) => {
 describe("where Turnstile must not load", () => {
   it("stays off profiles, unlocked pages and the owner preview", async () => {
     const { handle, resourceId, userId } = await setup();
-    expectNone(await (await visit(handle, "/")).text());
+    // The profile's paste box has the public site key; its script waits for the visitor.
+    expect(await (await visit(handle, "/")).text()).not.toContain("challenges.cloudflare.com");
 
     mockSiteverify(pass(handle));
     const cookie = (await unlock(handle)).headers.get("Set-Cookie")!.split(";")[0];
