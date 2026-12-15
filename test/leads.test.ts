@@ -71,10 +71,10 @@ describe("listLeads", () => {
     await deleteResource(w.scope, db, gone);
 
     const titles = async (resource?: string) =>
-      (await listLeads(w.scope, db, { resource, limit: 10 })).map((l) => l.title).toSorted();
-    expect(await titles()).toEqual(["Gone", "New name"]);
-    expect(await titles(kept)).toEqual(["New name"]);
-    expect(await titles(DELETED_RESOURCES)).toEqual(["Gone"]);
+      new Set((await listLeads(w.scope, db, { resource, limit: 10 })).map((l) => l.title));
+    expect(await titles()).toEqual(new Set(["Gone", "New name"]));
+    expect(await titles(kept)).toEqual(new Set(["New name"]));
+    expect(await titles(DELETED_RESOURCES)).toEqual(new Set(["Gone"]));
   });
 });
 
@@ -100,7 +100,9 @@ describe("/leads", () => {
       path = olderLink(html);
     }
     expect(sizes).toEqual([50, 50, 20]);
-    expect(seen).toEqual([...new Set(seen)].toSorted().toReversed());
+    expect(seen).toEqual(
+      Array.from({ length: 120 }, (_, i) => `p${String(119 - i).padStart(4, "0")}@x.com`),
+    );
     expect(seen).not.toContain("small@x.com");
     expect(emailsIn(await (await get("/leads", w.cookie)).text())).toContain("small@x.com");
   });
