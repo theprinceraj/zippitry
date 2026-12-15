@@ -74,6 +74,14 @@ describe("logError", () => {
     ["sent bearer s3cr3tvalue", "s3cr3t"],
     ['{"client_secret":"hunter2"}', "hunter2"],
     ["Cookie: __Host-session=hunter2", "hunter2"],
+    ["Cookie: theme=dark; zp_u=hunter2", "hunter2"],
+    ["set-cookie: a=b; Path=/, zp_u=hunter2; HttpOnly", "hunter2"],
+    ["Authorization: Token hunter2", "hunter2"],
+    ['{"authorization":"Token hunter2"}', "hunter2"],
+    ["body grant_type=authorization_code&code=hunter2&code_verifier=v&state=s", "hunter2"],
+    ["body grant_type=x&code=c&code_verifier=hunter2&state=s", "hunter2"],
+    ["body grant_type=x&code=c&state=hunter2", "hunter2"],
+    ["failed with code_verifier=hunter2", "hunter2"],
     ["https://user:hunter2@example.com/x", "hunter2"],
     ["GET /auth/x/callback?code=hunter2&state=s", "hunter2"],
     [`bad session ${"aB3_".repeat(11)}`, "aB3_"],
@@ -95,6 +103,30 @@ describe("logError", () => {
     logError("b", Object.assign(new Error("no"), { body: EMAIL }));
     expect(logged()).not.toContain("brien");
     expect(entries[0].error).toEqual({ name: "object", message: "" });
+  });
+
+  it.each<[string, PropertyDescriptor]>([
+    ["is not a string", { value: { secret: EMAIL } }],
+    ["is undefined", { value: undefined }],
+    ["cannot become a string", { value: { __proto__: null } }],
+    [
+      "throws when read",
+      {
+        get() {
+          throw new Error("no");
+        },
+      },
+    ],
+  ])("still logs the event and request id when an error's text %s", (_, descriptor) => {
+    for (const key of ["name", "message", "stack"]) {
+      entries = [];
+      const error = Object.defineProperty(new Error("x"), key, descriptor);
+      withRequestId("id-1", () => logError("odd error", error));
+      expect(entries).toEqual([
+        expect.objectContaining({ level: "error", event: "odd error", requestId: "id-1" }),
+      ]);
+      expect(logged()).not.toContain("brien");
+    }
   });
 
   it("stops at a cause that points back at itself", () => {

@@ -28,10 +28,15 @@ const HIDDEN = "[redacted]";
 const REDACTIONS: [RegExp, string][] = [
   // DrizzleQueryError quotes the bound values after the SQL; they run to the end of the message.
   [/\nparams:[\s\S]*/, `\nparams: ${HIDDEN}`],
+  // To the end of the line: these headers hold several values, or a scheme and then the value.
+  [/\b((?:set-)?cookie|(?:proxy-)?authorization)\b["']?\s*[:=][^\r\n]*/gi, `$1: ${HIDDEN}`],
   // JSON.parse quotes the text it could not read.
   [/"[\s\S]*"(?=(?:\.{3})? is not valid JSON)/, `"${HIDDEN}"`],
   // Query strings and fragments: presigned URLs, OAuth codes.
   [/([?#])[\w.~%+[\]-]+=[^\s"'<>]*/g, `$1${HIDDEN}`],
+  // Form bodies (`code=...&code_verifier=...`), and the OAuth fields on their own.
+  [/[\w.~%+[\]-]{1,100}=[^\s"'<>&]*(?:&[\w.~%+[\]-]{1,100}=[^\s"'<>&]*)+/g, HIDDEN],
+  [/\b(code|code_verifier|state)=[^\s"'<>&]+/g, `$1=${HIDDEN}`],
   [/:\/\/[^\s/@]+@/g, `://${HIDDEN}@`],
   [
     /[^\s"<>()[\],;:=/\\@]{1,64}(?:@|%40)[^\s"'<>()[\],;:=/\\@]{1,255}\.\p{L}[\p{L}\d-]+/giu,
@@ -39,24 +44,28 @@ const REDACTIONS: [RegExp, string][] = [
   ],
   [/\b(bearer|basic)\s+[\w.~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
   [
-    /((?:secret|token|password|api[_-]?key|access[_-]?key|authorization|cookie|signature)[\w-]*["']?\s*[:=]\s*["']?)[^\s"',;&]+/gi,
+    /((?:secret|token|password|api[_-]?key|access[_-]?key|signature)[\w-]*["']?\s*[:=]\s*["']?)[^\s"',;&]+/gi,
     `$1${HIDDEN}`,
   ],
   // Any other long run with a digit in it: keys, hashes, session tokens. Uuids are shorter.
   [/(?<![\w-])(?=[\w-]*\d)[\w-]{40,}/g, HIDDEN],
 ];
 
-function redact(text: string): string {
-  let out = text.slice(0, MAX_INPUT);
+// An error's name, message and stack can be set to anything, whatever their types say.
+const textOf = (value: unknown) => (typeof value === "string" ? value : "");
+
+function redact(text: unknown): string {
+  let out = textOf(text).slice(0, MAX_INPUT);
   for (const [pattern, replacement] of REDACTIONS) out = out.replace(pattern, replacement);
   return out.length > MAX_TEXT ? `${out.slice(0, MAX_TEXT)}…` : out;
 }
 
 // Only the "at ..." lines: a stack starts with the raw message, which may span lines itself.
 function frames(error: Error): string {
-  const stack = error.stack ?? "";
-  const start = stack.indexOf(error.message);
-  const lines = stack.slice(start < 0 ? 0 : start + error.message.length).split("\n");
+  const stack = textOf(error.stack);
+  const message = textOf(error.message);
+  const start = stack.indexOf(message);
+  const lines = stack.slice(start < 0 ? 0 : start + message.length).split("\n");
   return redact(lines.filter((line) => /^\s+at /.test(line)).join("\n"));
 }
 
@@ -86,13 +95,17 @@ export function logError(
   error?: unknown,
   context: Record<string, string | number | undefined> = {},
 ) {
-  const entry: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(context)) {
-    entry[key] = typeof value === "string" ? redact(value) : value;
+  const base = { level: "error", event, requestId: requestIds.getStore() };
+  let entry: Record<string, unknown> = {};
+  try {
+    for (const [key, value] of Object.entries(context)) {
+      entry[key] = typeof value === "string" ? redact(value) : value;
+    }
+    Object.assign(entry, base);
+    if (error !== undefined) entry.error = describe(error);
+  } catch {
+    // Logging must never be what breaks a request (an error whose `message` getter throws).
+    entry = { ...base, error: { name: "unreadable", message: "" } };
   }
-  entry.level = "error";
-  entry.event = event;
-  entry.requestId = requestIds.getStore();
-  if (error !== undefined) entry.error = describe(error);
   console.error(entry);
 }

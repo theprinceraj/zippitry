@@ -16,7 +16,7 @@ How to find an error in production or staging, and how errors become GitHub issu
 
 Two events mean nobody handled the error: `unhandled error` (a loader, action or render threw; the visitor saw the error page) and `request failed` (it escaped the router; the visitor got a plain 500).
 
-`logError` removes SQL values, emails, query strings, bearer tokens and long random strings. That is a safety net: when adding a call, still leave personal data and secrets out. Cloudflare adds its own invocation log per request, with the URL and the visitor's IP address, and redacts only what its rules recognise, so never put an email or a lasting secret in a URL. Sign-in callback URLs carry a one-time code, already spent when the log is read.
+`logError` removes SQL values, emails, query strings, bearer tokens and long random strings. That is a safety net: when adding a call, still leave personal data and secrets out. Cloudflare adds its own invocation log per request, with the URL and the visitor's IP address, and redacts only what its rules recognise, so never put an email or a lasting secret in a URL. Sign-in callback URLs carry a one-time code. It is normally spent by the time a log is read; after a refused callback (`bad_state`) it is not, but it cannot be used without our PKCE verifier, which is never logged.
 
 `error.stack` may point at lines of the built bundle instead of our source files; the function names still tell where it happened.
 
@@ -46,7 +46,7 @@ Use `zippitry-staging` for staging. The id is new on every request, so when you 
 
 ## Saved queries
 
-Save these once in the Query Builder with **Save Query**. They are shared by everyone on the Cloudflare account.
+The `$workers.*` names are the ones in Cloudflare's [invocation log fields](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-log-fields). Save these once in the Query Builder with **Save Query**. They are shared by everyone on the Cloudflare account.
 
 **`Zippitry errors by event`**
 
