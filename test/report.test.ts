@@ -40,13 +40,22 @@ const visit = (host: string, path = "/report", cookie = "") =>
 // Each post comes from its own address unless it names one, so only the limit's test meets it.
 let posts = 0;
 const nextIp = () => `198.51.100.${++posts}`;
-type Post = { reason?: string; details?: string; token?: string; path?: string; ip?: string };
+type Post = {
+  reason?: string;
+  details?: string;
+  token?: string;
+  path?: string;
+  ip?: string;
+  // The hidden field naming the resource.
+  target?: string;
+};
 function send(host: string, post: Post = {}, headers: Record<string, string> = {}) {
   const { reason = "malware", details = DETAILS, token = "token", path = "/report" } = post;
   const body = new FormData();
   body.append("reason", reason);
   body.append("details", details);
   if (token) body.append("cf-turnstile-response", token);
+  if (post.target) body.append("resource", post.target);
   const origin = `http://${host}.localhost`;
   return exports.default.fetch(`${origin}${path}`, {
     method: "POST",
@@ -54,6 +63,15 @@ function send(host: string, post: Post = {}, headers: Record<string, string> = {
     headers: { Origin: origin, "CF-Connecting-IP": post.ip ?? nextIp(), ...headers },
     redirect: "manual",
   });
+}
+
+const targetIn = (html: string) =>
+  html.match(/<input type="hidden" name="resource" value="([^"]+)"/)?.[1];
+// Opens the form for a resource, as a visitor does, and returns its hidden field.
+async function openForm(handle: string, slug = "guide") {
+  const target = targetIn(await (await visit(handle, `/report?resource=${slug}`)).text());
+  if (!target) throw new Error("the form names no resource");
+  return target;
 }
 
 // Answers siteverify; anything else fails the test. Returns the requests it saw.
@@ -180,7 +198,7 @@ describe("posting a report", () => {
     const { handle, tenantId, resourceId } = await setup();
     const requests = mockSiteverify(pass(handle));
     const res = await send(handle, {
-      path: "/report?resource=guide",
+      target: await openForm(handle),
       details: `  ${DETAILS}\r\nline two `,
     });
     expect(res.status).toBe(303);
@@ -207,23 +225,99 @@ describe("posting a report", () => {
     expect(await reportsOf(tenantId)).toHaveLength(1);
   });
 
-  it("reports the whole page without a slug, or with one not published here", async () => {
+  it("stays on the resource the form showed when its status or slug changes", async () => {
+    const { handle, scope, tenantId, resourceId } = await setup();
+    mockSiteverify(pass(handle));
+    const target = await openForm(handle);
+    const path = "/report?resource=guide";
+    const post = async () => {
+      expect((await send(handle, { target, path })).headers.get("Location")).toBe("/report?sent=1");
+    };
+    await setResourceStatus(scope, db, resourceId, "draft");
+    await post();
+    await updateResource(scope, db, resourceId, { slug: "moved" });
+    await post();
+    // Another resource takes the slug.
+    const taker = await createResource(scope, db, { title: "Guide" });
+    expect(taker.slug).toBe("guide");
+    await setResourceStatus(scope, db, taker.id, "published");
+    await post();
+    const rows = await reportsOf(tenantId);
+    expect(rows.map((row) => row.resourceId)).toEqual([resourceId, resourceId, resourceId]);
+  });
+
+  it("answers 409 when the resource was deleted, then takes a report of the page", async () => {
+    const { handle, scope, tenantId, resourceId } = await setup();
+    mockSiteverify(pass(handle));
+    const target = await openForm(handle);
+    await deleteResource(scope, db, resourceId);
+    // Its slug now names another resource, which the form must not switch to.
+    const taker = await createResource(scope, db, { title: "Guide" });
+    await setResourceStatus(scope, db, taker.id, "published");
+    const res = await send(handle, { target, path: "/report?resource=guide" });
+    const html = await expectRefused(res, 409, "This resource is no longer there.", tenantId);
+    expect(html).toContain("PRIVATE-DETAILS");
+    expect(html).toMatch(/<option value="malware" selected=""/);
+    expect(html).toContain("Report this page");
+    expect(targetIn(html)).toBeUndefined();
+    expect((await send(handle, { path: "/report?resource=guide" })).status).toBe(303);
+    expect(await reportsOf(tenantId)).toMatchObject([{ resourceId: null, resourceTitle: null }]);
+  });
+
+  it("treats every id it did not issue here alike, so drafts cannot be found", async () => {
     const mine = await setup();
     const other = await setup();
-    const theirs = await createResource(other.scope, db, { title: "Theirs" });
-    await setResourceStatus(other.scope, db, theirs.id, "published");
-    await createResource(mine.scope, db, { title: "Draft" });
+    const draft = await createResource(mine.scope, db, { title: "Draft" });
     mockSiteverify(pass(mine.handle));
-    for (const query of ["", "?resource=theirs", "?resource=draft", "?resource=nope"]) {
-      const res = await send(mine.handle, { path: `/report${query}`, details: " " });
-      expect(res.headers.get("Location")).toBe("/report?sent=1");
+    const issued = await openForm(mine.handle);
+    const sig = issued.split(".")[1];
+    const targets = [
+      undefined,
+      draft.id,
+      `${draft.id}.${sig}`,
+      `${crypto.randomUUID()}.${sig}`,
+      `${issued}.x`,
+      `${mine.resourceId}.!`,
+      // Issued, but for another workspace.
+      await openForm(other.handle),
+    ];
+    const answers = [];
+    for (const target of targets) {
+      const res = await send(mine.handle, { target, details: " " });
+      answers.push([res.status, res.headers.get("Location"), await res.text()]);
     }
+    expect(answers).toEqual(targets.map(() => [303, "/report?sent=1", ""]));
     const rows = await reportsOf(mine.tenantId);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(targets.length);
     for (const row of rows) {
       expect(row).toMatchObject({ resourceId: null, resourceTitle: null, details: null });
     }
     expect(await reportsOf(other.tenantId)).toEqual([]);
+  });
+
+  it("refuses a body over 64 KB, or of unknown size, unread", async () => {
+    const { handle, tenantId } = await setup();
+    const requests = mockSiteverify(pass(handle));
+    const res = await send(handle, { details: "x".repeat(64 * 1024) });
+    const html = await expectRefused(res, 413, "The report is too large.", tenantId);
+    expect(html).not.toContain("xxxxx");
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("reason=spam"));
+        controller.close();
+      },
+    });
+    const unsized = await exports.default.fetch(`http://${handle}.localhost/report`, {
+      method: "POST",
+      body,
+      headers: {
+        Origin: `http://${handle}.localhost`,
+        "CF-Connecting-IP": nextIp(),
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+    });
+    expect(unsized.status).toBe(413);
+    expect(requests).toEqual([]);
   });
 
   it("needs the page's own Origin", async () => {
@@ -252,6 +346,7 @@ describe("posting a report", () => {
     const long = await send(handle, { details: "x".repeat(REPORT_DETAILS_MAX + 1) });
     const html = await expectRefused(long, 400, "Use at most 1000 characters.", tenantId);
     expect(html).toMatch(/<option value="malware" selected=""/);
+    expect(html).not.toContain("x".repeat(REPORT_DETAILS_MAX + 1));
     expect(requests).toEqual([]);
   });
 
@@ -330,6 +425,21 @@ describe("without Turnstile keys", () => {
     expect(html).not.toContain('name="reason"');
     expect(html).not.toContain("challenges.cloudflare.com");
     await expectRefused(await send(handle), 503, "be sent right now", tenantId);
+  });
+});
+
+describe("without the signing key", () => {
+  const { COOKIE_HMAC_KEY } = env;
+  afterEach(() => {
+    Object.assign(env, { COOKIE_HMAC_KEY });
+  });
+
+  it("is always about the whole page, and says so", async () => {
+    const { handle } = await setup();
+    Object.assign(env, { COOKIE_HMAC_KEY: "" });
+    const html = await (await visit(handle, "/report?resource=guide")).text();
+    expect(html).toContain("Report this page");
+    expect(targetIn(html)).toBeUndefined();
   });
 });
 

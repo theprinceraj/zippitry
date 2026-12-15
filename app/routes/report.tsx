@@ -8,36 +8,36 @@ import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { REPORT_ACTION, REPORT_DETAILS_MAX, REPORT_REASON_LABELS } from "~/lib/report";
 import { siteContext } from "~/lib/site";
 import { creatorTenant } from "~/server/creator";
-import type { Db } from "~/server/db/client";
 import { reportDetailsSchema, reportReasonSchema } from "~/server/db/schema";
 import { clientNetwork, isRateLimited } from "~/server/rate-limit";
 import { saveReport } from "~/server/repo/reports";
-import { getPublishedResourceBySlug } from "~/server/repo/resources";
-import type { TenantScope } from "~/server/repo/scope";
+import { getPublishedResourceBySlug, getResource } from "~/server/repo/resources";
+import { readReportTarget, reportTarget } from "~/server/report-target";
 import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
 
 import type { Route } from "./+types/report";
 
 const notFound = () => new Response("Not Found", { status: 404 });
-
-// The resource named by `?resource=<slug>`. Undefined reports the whole page: a draft, suspended
-// or unknown slug looks the same as none.
-async function reportedResource(request: Request, scope: TenantScope, db: Db) {
-  const slug = new URL(request.url).searchParams.get("resource");
-  return slug ? getPublishedResourceBySlug(scope, db, slug) : undefined;
-}
+// Far above what the form sends, even with every character percent-encoded.
+const FORM_MAX_BYTES = 64 * 1024;
 
 // `<handle>.<root>/report` (SPEC §7, §8): anyone reports the creator's page or one resource to us.
+// `?resource=<slug>` names the resource. A draft, suspended or unknown slug looks the same as none:
+// the form is then about the whole page.
 export async function loader({ context, request }: Route.LoaderArgs) {
   const site = context.get(siteContext);
   if (site.kind !== "creator") throw notFound();
   const { tenant, scope, db } = await creatorTenant(site.handle);
-  const sent = new URL(request.url).searchParams.has("sent");
-  const resource = sent ? undefined : await reportedResource(request, scope, db);
+  const params = new URL(request.url).searchParams;
+  const sent = params.has("sent");
+  const slug = sent ? null : params.get("resource");
+  const resource = slug ? await getPublishedResourceBySlug(scope, db, slug) : undefined;
+  const target = resource ? await reportTarget(env, tenant.id, resource.id) : null;
   return {
     creatorName: tenant.displayName,
     handle: tenant.handle,
-    resource: resource ? { title: resource.title, href: `/r/${resource.slug}` } : null,
+    resource:
+      resource && target ? { title: resource.title, href: `/r/${resource.slug}`, target } : null,
     sent,
     // Public; Turnstile's script loads only when this is set (ADR-0004).
     siteKey: sent ? null : (turnstileKeys(env)?.siteKey ?? null),
@@ -50,6 +50,8 @@ type Failure = {
   // What was typed, to show again.
   reason?: string;
   details?: string;
+  // The form named no resource, or one that is gone: it is about the whole page from here on.
+  wholePage?: boolean;
 };
 
 const fail = (failure: Failure, status: number) => data(failure, { status });
@@ -62,12 +64,17 @@ export async function action({ context, request }: Route.ActionArgs) {
   if (request.headers.get("Origin") !== new URL(request.url).origin) {
     throw new Response("Forbidden", { status: 403 });
   }
-  const { scope, db } = await creatorTenant(site.handle);
+  const { tenant, scope, db } = await creatorTenant(site.handle);
   if (await isRateLimited(env.FORM_LIMITER, `report:${clientNetwork(request)}`)) {
     return fail(
       { error: "Too many reports from your network. Wait a minute, then try again." },
       429,
     );
+  }
+  // Refused unread; a body without a length could be any size.
+  const length = Number(request.headers.get("Content-Length") ?? Number.NaN);
+  if (!(length <= FORM_MAX_BYTES)) {
+    return fail({ error: "The report is too large. Shorten the details." }, 413);
   }
   let form: FormData;
   try {
@@ -79,9 +86,14 @@ export async function action({ context, request }: Route.ActionArgs) {
     const value = form.get(name);
     return typeof value === "string" ? value : "";
   };
-  const typed = { reason: text("reason"), details: text("details") };
-  const reason = reportReasonSchema.safeParse(typed.reason);
-  const details = reportDetailsSchema.safeParse(typed.details);
+  const reason = reportReasonSchema.safeParse(text("reason"));
+  const details = reportDetailsSchema.safeParse(text("details"));
+  const resourceId = await readReportTarget(env, tenant.id, text("resource"));
+  const typed = {
+    reason: reason.data,
+    details: text("details").slice(0, REPORT_DETAILS_MAX),
+    wholePage: resourceId === null,
+  };
   if (!reason.success || !details.success) {
     const errors = {
       reason: reason.success ? undefined : "Choose a reason.",
@@ -103,9 +115,14 @@ export async function action({ context, request }: Route.ActionArgs) {
     return fail({ error, ...typed }, 503);
   }
   try {
-    const resource = await reportedResource(request, scope, db);
+    // Any status: unpublishing a resource does not shake off a report of it.
+    if (resourceId && !(await getResource(scope, db, resourceId))) {
+      const error =
+        "This resource is no longer there. To report the whole page instead, press Send report.";
+      return fail({ error, ...typed, wholePage: true }, 409);
+    }
     await saveReport(scope, db, {
-      resourceId: resource?.id ?? null,
+      resourceId,
       reason: reason.data,
       details: details.data || null,
     });
@@ -141,7 +158,8 @@ const fieldClass =
   "w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export default function Report({ loaderData, actionData }: Route.ComponentProps) {
-  const { creatorName, handle, resource, sent, siteKey } = loaderData;
+  const { creatorName, handle, sent, siteKey } = loaderData;
+  const resource = actionData?.wholePage ? null : loaderData.resource;
   return (
     <main className="mx-auto max-w-xl px-4 py-8 sm:px-8">
       <header className="flex items-center justify-between gap-3">
@@ -170,7 +188,7 @@ export default function Report({ loaderData, actionData }: Route.ComponentProps)
             and the creator is not told.
           </p>
           {siteKey ? (
-            <ReportForm siteKey={siteKey} result={actionData} />
+            <ReportForm siteKey={siteKey} target={resource?.target} result={actionData} />
           ) : (
             <p className="mt-6 text-ink">
               Reports can&apos;t be sent right now. Please try again later.
@@ -182,14 +200,22 @@ export default function Report({ loaderData, actionData }: Route.ComponentProps)
   );
 }
 
-function ReportForm({ siteKey, result }: { siteKey: string; result?: Failure }) {
+function ReportForm({
+  siteKey,
+  target,
+  result,
+}: {
+  siteKey: string;
+  target?: string;
+  result?: Failure;
+}) {
   // Turnstile has issued a token that is still good.
   const [hasToken, setHasToken] = useState(false);
   const submitting = useNavigation().state === "submitting";
   const errors = result?.errors;
   return (
-    // Posts to this URL, so `?resource=` goes with it.
-    <Form method="post" className="mt-6 grid gap-4">
+    <Form method="post" className="mt-6 grid grid-cols-1 gap-4">
+      {target && <input type="hidden" name="resource" value={target} />}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="reason" className="text-sm font-medium text-ink">
           Reason

@@ -31,10 +31,13 @@ const keys = new Map<string, Promise<CryptoKey>>();
 let warned = false;
 
 // Fails closed: without a key of at least 32 bytes nothing is honoured or issued (logged once).
-function hmacKey(env: UnlockEnv): Promise<CryptoKey> | null {
+export function hmacKey(env: UnlockEnv): Promise<CryptoKey> | null {
   const secret = env.COOKIE_HMAC_KEY ?? "";
   if (encoder.encode(secret).length < MIN_KEY_BYTES) {
-    if (!warned) console.error("COOKIE_HMAC_KEY missing or under 32 bytes: unlocks are off");
+    if (!warned)
+      console.error(
+        "COOKIE_HMAC_KEY missing or under 32 bytes: unlocks are off, reports name no resource",
+      );
     warned = true;
     return null;
   }
@@ -52,7 +55,7 @@ function hmacKey(env: UnlockEnv): Promise<CryptoKey> | null {
   return key;
 }
 
-const toBase64url = (bytes: Uint8Array) =>
+export const toBase64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
@@ -61,7 +64,7 @@ const toBase64url = (bytes: Uint8Array) =>
 const encode = (payload: Payload) => toBase64url(encoder.encode(JSON.stringify(payload)));
 const signedBytes = (body: string) => encoder.encode(SIGNED_PREFIX + body);
 
-function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
+export function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]+$/.test(text)) throw new Error("not base64url");
   const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
   return Uint8Array.from(binary, (c) => c.charCodeAt(0));
