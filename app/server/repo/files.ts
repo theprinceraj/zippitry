@@ -1,8 +1,8 @@
-import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, lte, type SQL, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { fileInsertSchema, files, fileUpdateSchema, tenants } from "../db/schema";
-import { type PlatformScope, scopeTenantId, type TenantScope } from "./scope";
+import { fileDeletions, fileInsertSchema, files, fileUpdateSchema, tenants } from "../db/schema";
+import { type PlatformScope, type Scope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 const fileRows = scopedTable(files, {
@@ -50,9 +50,6 @@ export async function deleteFile(scope: TenantScope, db: Db, id: string) {
   return row;
 }
 
-export const deleteResourceFiles = (scope: TenantScope, db: Db, resourceId: string) =>
-  fileRows.delete(scope, db, eq(files.resourceId, resourceId));
-
 // Trial quota (SPEC §6.2). One conditional UPDATE, so racing uploads cannot overshoot: false
 // when the workspace is not on trial storage or `bytes` would take it past `quota`.
 export async function reserveTrialBytes(scope: TenantScope, db: Db, bytes: number, quota: number) {
@@ -84,35 +81,115 @@ function tenantIdOf(scope: TenantScope) {
   return id;
 }
 
-// The daily sweep (workers/app.ts): trial uploads still `uploading` from before `cutoff`, whose
-// browser never confirmed or removed them. One batch of up to `limit` rows: their tenants get
-// the reserved bytes back and the rows are deleted in one D1 transaction, so a racing remove
-// cannot release the same bytes twice. Returns the deleted rows, for their objects.
-export async function sweepStaleUploads(
-  _scope: PlatformScope,
+// D1 allows 100 bound parameters per query; releasing a batch binds each id twice.
+export const DELETION_BATCH_SIZE = 25;
+
+// Moves trial files to `file_deletions` in one D1 transaction: they leave the creator's list at
+// once, while their bytes stay reserved until the object is gone. `graceMs` counts from the
+// file's creation. `reserved` is the size to give back later, when it is not the row's.
+// Returns how many files moved.
+async function queueDeletions(
+  scope: Scope,
   db: Db,
-  cutoff: Date,
-  limit: number,
+  graceMs: number,
+  filter: SQL | undefined,
+  reserved?: number,
 ) {
-  const stale = await db
+  const tenantId = scopeTenantId(scope);
+  const where = and(
+    tenantId === null ? undefined : eq(files.tenantId, tenantId),
+    eq(files.location, "trial"),
+    filter,
+  );
+  const [, deleted] = await db.batch([
+    db.insert(fileDeletions).select(
+      db
+        .select({
+          id: files.id,
+          tenantId: files.tenantId,
+          objectKey: files.objectKey,
+          size: (reserved === undefined ? sql<number>`${files.size}` : sql<number>`${reserved}`).as(
+            "size",
+          ),
+          deleteAfter: sql<Date>`${files.createdAt} + ${graceMs}`.as("delete_after"),
+        })
+        .from(files)
+        .where(where),
+    ),
+    db.delete(files).where(where),
+  ]);
+  return deleted.meta.changes;
+}
+
+export const queueFileDeletion = (
+  scope: TenantScope,
+  db: Db,
+  id: string,
+  graceMs: number,
+  reserved?: number,
+) => queueDeletions(scope, db, graceMs, eq(files.id, id), reserved);
+
+export const queueResourceFileDeletions = (
+  scope: TenantScope,
+  db: Db,
+  resourceId: string,
+  graceMs: number,
+) => queueDeletions(scope, db, graceMs, eq(files.resourceId, resourceId));
+
+// The daily cron: one batch of uploads still `uploading` `graceMs` after they were signed.
+export function queueStaleUploads(scope: PlatformScope, db: Db, now: number, graceMs: number) {
+  const stale = db
     .select({ id: files.id })
     .from(files)
     .where(
-      and(eq(files.status, "uploading"), eq(files.location, "trial"), lt(files.createdAt, cutoff)),
+      and(
+        eq(files.status, "uploading"),
+        eq(files.location, "trial"),
+        lt(files.createdAt, new Date(now - graceMs)),
+      ),
     )
-    .limit(limit);
-  if (stale.length === 0) return [];
-  const ids = stale.map((row) => row.id);
-  // Re-checked inside the batch: a row confirmed or removed since the select is left alone.
-  const swept = and(inArray(files.id, ids), eq(files.status, "uploading"));
-  const [, rows] = await db.batch([
+    .orderBy(asc(files.id))
+    .limit(DELETION_BATCH_SIZE);
+  return queueDeletions(scope, db, graceMs, inArray(files.id, stale));
+}
+
+// One batch of deletions due at `now`, by id, after the id `after`.
+export function listDueDeletions(scope: Scope, db: Db, now: number, after: string) {
+  const tenantId = scopeTenantId(scope);
+  return db
+    .select({ id: fileDeletions.id, objectKey: fileDeletions.objectKey })
+    .from(fileDeletions)
+    .where(
+      and(
+        tenantId === null ? undefined : eq(fileDeletions.tenantId, tenantId),
+        lte(fileDeletions.deleteAfter, new Date(now)),
+        gt(fileDeletions.id, after),
+      ),
+    )
+    .orderBy(asc(fileDeletions.id))
+    .limit(DELETION_BATCH_SIZE);
+}
+
+// After their objects are gone: gives the bytes back and drops the records in one D1
+// transaction, so of two racing runs only the one that still finds a record releases it.
+export async function finishDeletions(scope: Scope, db: Db, ids: string[]) {
+  const tenantId = scopeTenantId(scope);
+  const done = and(
+    tenantId === null ? undefined : eq(fileDeletions.tenantId, tenantId),
+    inArray(fileDeletions.id, ids),
+  );
+  await db.batch([
     db
       .update(tenants)
       .set({
-        trialBytesUsed: sql`max(0, ${tenants.trialBytesUsed} - coalesce((select sum(${files.size}) from ${files} where ${files.tenantId} = ${tenants.id} and ${swept}), 0))`,
+        trialBytesUsed: sql`max(0, ${tenants.trialBytesUsed} - coalesce((select sum(${fileDeletions.size}) from ${fileDeletions} where ${fileDeletions.tenantId} = ${tenants.id} and ${done}), 0))`,
       })
-      .where(inArray(tenants.id, db.select({ id: files.tenantId }).from(files).where(swept))),
-    db.delete(files).where(swept).returning(),
+      .where(
+        inArray(
+          tenants.id,
+          db.select({ id: fileDeletions.tenantId }).from(fileDeletions).where(done),
+        ),
+      ),
+    db.delete(fileDeletions).where(done),
   ]);
-  return rows;
 }

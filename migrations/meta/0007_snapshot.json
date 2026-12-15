@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a7078840-bcbf-4678-89fc-ae077f68c43e",
+  "id": "967254ff-b6e1-454e-94f6-b4e92c1a25b3",
   "prevId": "9bb75c31-7f2b-4023-aad5-2cb7bcbb6c0c",
   "tables": {
     "auth_accounts": {
@@ -90,6 +90,72 @@
           "value": "\"auth_accounts\".\"provider\" in ('x', 'google')"
         }
       }
+    },
+    "file_deletions": {
+      "name": "file_deletions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "object_key": {
+          "name": "object_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "size": {
+          "name": "size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "delete_after": {
+          "name": "delete_after",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "file_deletions_tenant_due_idx": {
+          "name": "file_deletions_tenant_due_idx",
+          "columns": ["tenant_id", "delete_after"],
+          "isUnique": false
+        },
+        "file_deletions_due_idx": {
+          "name": "file_deletions_due_idx",
+          "columns": ["delete_after"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "file_deletions_tenant_id_tenants_id_fk": {
+          "name": "file_deletions_tenant_id_tenants_id_fk",
+          "tableFrom": "file_deletions",
+          "tableTo": "tenants",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "files": {
       "name": "files",

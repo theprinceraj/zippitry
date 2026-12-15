@@ -83,7 +83,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
       await revalidate();
     } catch (error) {
       update(key, { error: messageOf(error) });
-      // Gives the reserved quota back; a confirm that found the file too large already did.
+      // Cancels it, so its reserved quota is given back once the URL is dead (SPEC §6.2).
       if (fileId) await post(resourceId, { intent: "remove", fileId }).catch(() => {});
     }
   }

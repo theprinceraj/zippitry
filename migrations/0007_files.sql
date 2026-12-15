@@ -1,3 +1,14 @@
+CREATE TABLE `file_deletions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`tenant_id` text NOT NULL,
+	`object_key` text NOT NULL,
+	`size` integer NOT NULL,
+	`delete_after` integer NOT NULL,
+	FOREIGN KEY (`tenant_id`) REFERENCES `tenants`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE INDEX `file_deletions_tenant_due_idx` ON `file_deletions` (`tenant_id`,`delete_after`);--> statement-breakpoint
+CREATE INDEX `file_deletions_due_idx` ON `file_deletions` (`delete_after`);--> statement-breakpoint
 CREATE TABLE `files` (
 	`id` text PRIMARY KEY NOT NULL,
 	`tenant_id` text NOT NULL,

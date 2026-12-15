@@ -401,6 +401,26 @@ export const files = sqliteTable(
   ],
 );
 
+// Trial objects to delete once their presigned PUT can no longer write them (SPEC §6.2). `size`
+// stays counted in `tenants.trial_bytes_used` until then. No resource_id, so a row outlives its
+// resource; `id` is the removed file's id, so a file is queued once.
+export const fileDeletions = sqliteTable(
+  "file_deletions",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    objectKey: text("object_key").notNull(),
+    size: integer("size").notNull(),
+    deleteAfter: integer("delete_after", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("file_deletions_tenant_due_idx").on(t.tenantId, t.deleteAfter),
+    index("file_deletions_due_idx").on(t.deleteAfter),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.

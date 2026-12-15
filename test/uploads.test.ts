@@ -2,21 +2,22 @@ import { AwsClient } from "aws4fetch";
 import { createScheduledController } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getDb } from "~/server/db/client";
-import { files, tenants, users } from "~/server/db/schema";
+import { fileDeletions, files, tenants, users } from "~/server/db/schema";
 import { createResource } from "~/server/repo/resources";
-import { sweepStaleUploads } from "~/server/repo/files";
-import { PLATFORM_SCOPE, tenantScope } from "~/server/repo/scope";
+import { DELETION_BATCH_SIZE } from "~/server/repo/files";
+import { tenantScope } from "~/server/repo/scope";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 import {
   cleanFileName,
   NOT_CONFIGURED,
-  STALE_UPLOAD_MS,
   startTrialUpload,
+  sweepStaleTrialUploads,
   TRIAL_QUOTA_BYTES,
+  UPLOAD_GRACE_MS,
   UPLOAD_URL_TTL_SECONDS,
 } from "~/server/uploads";
 import worker from "../workers/app";
@@ -64,6 +65,20 @@ const start = (id: string, cookie: string, name: string, size: number, mime = "t
 const bytesUsed = async (tenantId: string) =>
   (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0].trialBytesUsed;
 const fileRow = async (id: string) => (await db.select().from(files).where(eq(files.id, id)))[0];
+const age = (id: string, ms: number) =>
+  db
+    .update(files)
+    .set({ createdAt: new Date(Date.now() - ms) })
+    .where(eq(files.id, id));
+
+const deletionRow = async (id: string) =>
+  (await db.select().from(fileDeletions).where(eq(fileDeletions.id, id)))[0];
+const makeDue = (id: string) =>
+  db
+    .update(fileDeletions)
+    .set({ deleteAfter: new Date(0) })
+    .where(eq(fileDeletions.id, id));
+
 // What R2 does with a presigned PUT, without R2: recompute the signature over the headers the
 // request carries, with the URL's own date, and compare.
 async function signatureAccepts(signedUrl: string, headers: Record<string, string>) {
@@ -183,6 +198,7 @@ describe("POST /resources/:id/files start", () => {
       ["x".repeat(201), 10],
       ["setup.EXE", 10],
       ["run.sh", 10],
+      [".exe", 10],
       ["setup.exe.", 10],
       ["setup.exe . .", 10],
       ["page.HTA", 10],
@@ -267,43 +283,122 @@ describe("POST /resources/:id/files complete", () => {
     });
     expect(res.status).toBe(413);
     expect(await fileRow(second.json.fileId!)).toBeUndefined();
+    expect(await bytesUsed(tenantId)).toBe(41 * MB);
+    await makeDue(second.json.fileId!);
+    await sweepStaleTrialUploads(env, db);
     expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
     expect(await bytesUsed(tenantId)).toBe(40 * MB);
     expect(await fileRow(first.json.fileId!)).toMatchObject({ status: "uploading" });
   });
 });
 
-describe("POST /resources/:id/files remove", () => {
-  it("deletes the row and object and gives the bytes back", async () => {
+async function deleteResourcePage(id: string, cookie: string) {
+  const body = new FormData();
+  body.append("intent", "delete");
+  const res = await exports.default.fetch(`${APP}/resources/${id}`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { Cookie: cookie },
+    body,
+  });
+  expect(res.status).toBe(302);
+}
+
+describe("removing files", () => {
+  it("keeps the bytes reserved while the URL could still write, then deletes the object", async () => {
+    for (const via of ["remove", "resource delete"]) {
+      const { tenantId, cookie, resource } = await workspace();
+      const { json } = await start(resource.id, cookie, "a.txt", 500);
+      const fileId = json.fileId!;
+      const key = (await fileRow(fileId)).objectKey;
+      if (via === "remove") {
+        await post(resource.id, cookie, { intent: "remove", fileId });
+      } else await deleteResourcePage(resource.id, cookie);
+      // Gone for the creator at once, but a PUT to the still-valid URL lands and stays counted.
+      expect(await fileRow(fileId)).toBeUndefined();
+      await putObject(key, 500);
+      await sweepStaleTrialUploads(env, db);
+      expect(await bytesUsed(tenantId)).toBe(500);
+      expect(await env.TRIAL_BUCKET.head(key)).not.toBeNull();
+
+      await sweepStaleTrialUploads(env, db, Date.now() + UPLOAD_GRACE_MS);
+      expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
+      expect(await bytesUsed(tenantId)).toBe(0);
+      expect(await deletionRow(fileId)).toBeUndefined();
+    }
+  });
+
+  it("removes a file older than the window at once", async () => {
     const { tenantId, cookie, resource } = await workspace();
     const { json } = await start(resource.id, cookie, "a.txt", 500);
-    const key = (await fileRow(json.fileId!)).objectKey;
+    const fileId = json.fileId!;
+    const key = (await fileRow(fileId)).objectKey;
     await putObject(key, 500);
-    await post(resource.id, cookie, { intent: "complete", fileId: json.fileId! });
-    expect(
-      (await post(resource.id, cookie, { intent: "remove", fileId: json.fileId! })).status,
-    ).toBe(200);
-    expect(await fileRow(json.fileId!)).toBeUndefined();
+    await post(resource.id, cookie, { intent: "complete", fileId });
+    await age(fileId, UPLOAD_GRACE_MS + 1000);
+    expect((await post(resource.id, cookie, { intent: "remove", fileId })).status).toBe(200);
     expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
     expect(await bytesUsed(tenantId)).toBe(0);
   });
 
-  it("goes with its resource when the resource is deleted", async () => {
+  it("frees due space on the tenant's next start, and only once when the cron races it", async () => {
+    const { tenantId, cookie, resource } = await workspace();
+    const kept = await start(resource.id, cookie, "kept.bin", 10 * MB);
+    const gone = await start(resource.id, cookie, "gone.bin", 40 * MB);
+    await post(resource.id, cookie, { intent: "remove", fileId: gone.json.fileId! });
+    const early = await start(resource.id, cookie, "next.bin", 5 * MB);
+    expect(early.status).toBe(413);
+    await makeDue(gone.json.fileId!);
+
+    // Hold both runs at the R2 delete, so each has read the record before either finishes it.
+    let waiting = 0;
+    const release: (() => void)[] = [];
+    const gate = new Promise<void>((resolve) => {
+      release.push(resolve);
+    });
+    const bucketDelete = vi.spyOn(env.TRIAL_BUCKET, "delete").mockImplementation(async () => {
+      if (++waiting === 2) release[0]();
+      await gate;
+    });
+    try {
+      const request = { name: "next.bin", size: 5 * MB, mime: "" };
+      const [started] = await Promise.all([
+        startTrialUpload(env, tenantScope(tenantId), db, resource.id, "trial", request),
+        sweepStaleTrialUploads(env, db),
+      ]);
+      expect(started.ok).toBe(true);
+      expect(waiting).toBe(2);
+    } finally {
+      bucketDelete.mockRestore();
+    }
+    expect(await bytesUsed(tenantId)).toBe(15 * MB);
+    expect(await fileRow(kept.json.fileId!)).toBeDefined();
+  });
+
+  it("retries a failed R2 delete, keeping the bytes reserved until it works", async () => {
     const { tenantId, cookie, resource } = await workspace();
     const { json } = await start(resource.id, cookie, "a.txt", 500);
-    const key = (await fileRow(json.fileId!)).objectKey;
+    const fileId = json.fileId!;
+    const key = (await fileRow(fileId)).objectKey;
     await putObject(key, 500);
-    const body = new FormData();
-    body.append("intent", "delete");
-    const res = await exports.default.fetch(`${APP}/resources/${resource.id}`, {
-      method: "POST",
-      redirect: "manual",
-      headers: { Cookie: cookie },
-      body,
-    });
-    expect(res.status).toBe(302);
-    expect(await fileRow(json.fileId!)).toBeUndefined();
+    await post(resource.id, cookie, { intent: "remove", fileId });
+    await makeDue(fileId);
+    const bucketDelete = vi
+      .spyOn(env.TRIAL_BUCKET, "delete")
+      .mockRejectedValue(new Error("R2 down"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(sweepStaleTrialUploads(env, db)).rejects.toThrow("deletion batches failed");
+      expect(log).toHaveBeenCalled();
+    } finally {
+      bucketDelete.mockRestore();
+      log.mockRestore();
+    }
+    expect(await deletionRow(fileId)).toBeDefined();
+    expect(await bytesUsed(tenantId)).toBe(500);
+    await sweepStaleTrialUploads(env, db);
     expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
+    expect(await deletionRow(fileId)).toBeUndefined();
     expect(await bytesUsed(tenantId)).toBe(0);
   });
 });
@@ -338,12 +433,6 @@ describe("POST /resources/:id/files access", () => {
   });
 });
 
-const age = (id: string, ms: number) =>
-  db
-    .update(files)
-    .set({ createdAt: new Date(Date.now() - ms) })
-    .where(eq(files.id, id));
-
 describe("stale upload sweep", () => {
   it("deletes uploads never confirmed, with their objects, and gives the bytes back", async () => {
     const { tenantId, cookie, resource } = await workspace();
@@ -355,8 +444,8 @@ describe("stale upload sweep", () => {
     await putObject(staleKey, 1000);
     await putObject(readyKey, 30);
     await post(resource.id, cookie, { intent: "complete", fileId: ready.json.fileId! });
-    await age(stale.json.fileId!, STALE_UPLOAD_MS + 1000);
-    await age(ready.json.fileId!, STALE_UPLOAD_MS + 1000);
+    await age(stale.json.fileId!, UPLOAD_GRACE_MS + 1000);
+    await age(ready.json.fileId!, UPLOAD_GRACE_MS + 1000);
     expect(await bytesUsed(tenantId)).toBe(1230);
 
     await worker.scheduled(
@@ -371,24 +460,40 @@ describe("stale upload sweep", () => {
     expect(await bytesUsed(tenantId)).toBe(230);
   });
 
-  it("works in batches across tenants", async () => {
+  it("clears more than 100 stale uploads across tenants at the real batch size", async () => {
     const a = await workspace();
     const b = await workspace();
-    const ids: string[] = [];
-    for (const w of [a, a, b]) {
-      const { json } = await start(w.resource.id, w.cookie, "x.bin", 100);
-      await age(json.fileId!, STALE_UPLOAD_MS + 1000);
-      ids.push(json.fileId!);
+    const createdAt = new Date(Date.now() - UPLOAD_GRACE_MS - 1000);
+    for (const [w, count] of [
+      [a, 110],
+      [b, 2 * DELETION_BATCH_SIZE],
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        await db.insert(files).values({
+          tenantId: w.tenantId,
+          resourceId: w.resource.id,
+          objectKey: `tenants/${w.tenantId}/files/${i}/x.bin`,
+          name: "x.bin",
+          size: 10,
+          mime: "text/plain",
+          createdAt,
+        });
+      }
+      // 7 bytes belong to something else and stay.
+      await db
+        .update(tenants)
+        .set({ trialBytesUsed: count * 10 + 7 })
+        .where(eq(tenants.id, w.tenantId));
     }
-    const cutoff = new Date(Date.now() - STALE_UPLOAD_MS);
-    let swept = 0;
-    for (let batch = await sweepStaleUploads(PLATFORM_SCOPE, db, cutoff, 2); batch.length > 0;) {
-      expect(batch.length).toBeLessThanOrEqual(2);
-      swept += batch.filter((row) => ids.includes(row.id)).length;
-      batch = await sweepStaleUploads(PLATFORM_SCOPE, db, cutoff, 2);
+    await putObject(`tenants/${a.tenantId}/files/109/x.bin`, 10);
+    await sweepStaleTrialUploads(env, db);
+    for (const { tenantId } of [a, b]) {
+      expect(await db.select().from(files).where(eq(files.tenantId, tenantId))).toEqual([]);
+      expect(
+        await db.select().from(fileDeletions).where(eq(fileDeletions.tenantId, tenantId)),
+      ).toEqual([]);
+      expect(await bytesUsed(tenantId)).toBe(7);
     }
-    expect(swept).toBe(3);
-    expect(await bytesUsed(a.tenantId)).toBe(0);
-    expect(await bytesUsed(b.tenantId)).toBe(0);
+    expect(await env.TRIAL_BUCKET.head(`tenants/${a.tenantId}/files/109/x.bin`)).toBeNull();
   });
 });

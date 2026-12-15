@@ -67,7 +67,8 @@ export default {
   },
 
   // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
-  // of soft-deleted users (SPEC §10), and trial uploads never confirmed (SPEC §6.2).
+  // of soft-deleted users (SPEC §10), and trial uploads never confirmed or
+  // removed earlier (SPEC §6.2).
   async scheduled(controller, env) {
     const db = getDb(env.DB);
     // Each sweep runs even if the other fails; the first failure is rethrown so the run shows

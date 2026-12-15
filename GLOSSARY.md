@@ -84,9 +84,15 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 
 ## Reservation
 - Definition: the declared size of an upload, added to `tenants.trial_bytes_used` when its URL is signed, before any byte arrives.
-- Boundary: replaced by the real size once a HEAD confirms the upload; given back when the upload is removed or fails, or by the daily sweep an hour after signing if it was never confirmed.
+- Boundary: replaced by the real size once a HEAD confirms the upload; given back when the pending deletion of a removed, failed or never confirmed upload is carried out.
 - Avoid: "usage" for reserved bytes that never arrived.
 - Resolved ambiguity: `trial_bytes_used` counts reservations and confirmed files together (decided 2026-12-15, #30).
+
+## Pending deletion
+- Definition: a removed trial file whose R2 object is still to be deleted; a row in `file_deletions`.
+- Boundary: the creator no longer sees the file, but its bytes stay reserved until the object is gone, at the earliest an hour after the upload was signed.
+- Avoid: "soft delete" (the file cannot come back), "trash".
+- Resolved ambiguity: "removed" means gone from the creator's list, not yet gone from storage (decided 2026-12-15, #30).
 
 ## Connect Cloudflare
 - Definition: the one-time Cloudflare OAuth flow that creates the creator's bucket, CORS and bucket-scoped R2 keys, after which the OAuth token is discarded.
