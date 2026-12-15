@@ -308,8 +308,8 @@ describe("POST /resources/:id/files for a multipart upload", () => {
     const sent = mockR2("<CompleteMultipartUploadResult/>");
     expect((await post({ ...complete, etags: '["a1"]' })).status).toBe(400);
     expect(sent).toHaveLength(0);
-    // R2 said yes, but no object is there.
-    expect((await post(complete)).status).toBe(409);
+    // R2 said yes, but no object is there yet.
+    expect((await post(complete)).status).toBe(502);
     expect(sent[0].url.pathname).toBe(`/zippitry-trial-local/${file.objectKey}`);
 
     await env.TRIAL_BUCKET.put(file.objectKey, "joined");
@@ -336,6 +336,7 @@ describe("POST /resources/:id/files for a multipart upload", () => {
     for (const [code, status] of [
       ["InternalError", 200],
       ["SlowDown", 503],
+      ["TooManyRequests", 429],
       ["Unknown", 500],
     ] as const) {
       mockR2(s3Error(code), status);
@@ -371,10 +372,47 @@ describe("POST /resources/:id/files for a multipart upload", () => {
         return new Response("<CompleteMultipartUploadResult/>");
       });
       const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
-      expect((await post(complete)).status).toBe(409);
+      expect((await post(complete)).status).toBe(racer === "complete" ? 200 : 409);
       const kept = await env.TRIAL_BUCKET.head(file.objectKey);
       expect(racerStatus).toBe(200);
       expect(kept !== null).toBe(racer === "complete");
+    }
+  });
+
+  it("lets two overlapping completes both succeed, so the file stays", async () => {
+    quiet();
+    // The browser lost the first answer and tried again: a single PUT, then parts, where R2
+    // refuses or no longer knows the second join.
+    for (const second of [null, "InvalidPart", "NoSuchUpload"]) {
+      const { tenantId, file, post } = await uploading(second ? SIZE : 6);
+      await env.TRIAL_BUCKET.put(file.objectKey, "joined");
+      // The reservation, and 5 bytes of another file.
+      const used = { trialBytesUsed: file.size + 5 };
+      await db.update(tenants).set(used).where(eq(tenants.id, tenantId));
+      let joins = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        ++joins === 1
+          ? new Response("<CompleteMultipartUploadResult/>")
+          : new Response(s3Error(second ?? ""), { status: 400 }),
+      );
+      // Both have read the row as uploading before either confirms it.
+      const object = await env.TRIAL_BUCKET.head(file.objectKey);
+      let waiting = 0;
+      vi.spyOn(env.TRIAL_BUCKET, "head").mockImplementation(async () => {
+        waiting++;
+        await vi.waitUntil(() => waiting === 2);
+        return object;
+      });
+      const parts = { uploadId: "up-1", etags: ETAGS };
+      const complete = { intent: "complete", fileId: file.id, ...(second ? parts : {}) };
+      const answers = await Promise.all([post(complete), post(complete)]);
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect(answers[1].json).toEqual(answers[0].json);
+      vi.restoreAllMocks();
+      quiet();
+      expect(await fileRow(file.id)).toMatchObject({ status: "ready", size: 6 });
+      expect(await env.TRIAL_BUCKET.head(file.objectKey)).not.toBeNull();
+      expect(await bytesUsed(tenantId)).toBe(6 + 5);
     }
   });
 

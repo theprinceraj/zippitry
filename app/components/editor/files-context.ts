@@ -3,9 +3,13 @@
 import { createContext } from "react";
 
 export type ResourceFile = { id: string; name: string; size: number };
+// The "Download all" zip: not wanted, still to be built, being uploaded, or ready (with its size).
+export type BundleInfo = { status: "none" | "wanted" | "building" | "ready"; size: number };
 
 export const ResourceFilesContext = createContext<{
   resourceId: string;
   files: ResourceFile[];
   hasGates: boolean;
+  // Told when an upload starts (1) and when it ends, however it ends (-1).
+  onUpload: (change: 1 | -1) => void;
 } | null>(null);

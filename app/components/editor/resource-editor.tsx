@@ -15,7 +15,8 @@ import { useFetcher } from "react-router";
 import { Button } from "~/components/ui/button";
 import { SAVE_FIX_LINKS, SAVE_NO_RETRY } from "~/lib/autosave";
 import { BLOCKS_MAX_BYTES, type Blocks } from "~/server/db/schema";
-import { type ResourceFile, ResourceFilesContext } from "./files-context";
+import { BundleStatus } from "./bundle-status";
+import { type BundleInfo, type ResourceFile, ResourceFilesContext } from "./files-context";
 
 const BlockEditor = lazy(() => import("./block-editor.client"));
 
@@ -50,6 +51,7 @@ export function ResourceEditor({
   initialBlocks,
   initialSeq,
   files,
+  bundle,
   hasGates,
   readOnly,
 }: {
@@ -57,10 +59,13 @@ export function ResourceEditor({
   initialBlocks: Blocks;
   initialSeq: number;
   files: ResourceFile[];
+  bundle: BundleInfo;
   hasGates: boolean;
   readOnly: boolean;
 }) {
   const hydrated = useHydrated();
+  const [uploads, setUploads] = useState(0);
+  const onUpload = useCallback((change: number) => setUploads((n) => n + change), []);
   const fetcher = useFetcher<SaveResult>();
   const { submit } = fetcher;
   const busy = fetcher.state !== "idle";
@@ -187,7 +192,7 @@ export function ResourceEditor({
       </div>
       <div className="min-h-48 rounded-md border border-border-strong bg-surface py-3">
         {hydrated ? (
-          <ResourceFilesContext value={{ resourceId, files, hasGates }}>
+          <ResourceFilesContext value={{ resourceId, files, hasGates, onUpload }}>
             <Suspense fallback={<p className="px-4 text-sm text-muted">Loading editor…</p>}>
               <BlockEditor initialBlocks={initialBlocks} editable={!readOnly} onChange={onChange} />
             </Suspense>
@@ -196,6 +201,7 @@ export function ResourceEditor({
           <p className="px-4 text-sm text-muted">Loading editor…</p>
         )}
       </div>
+      <BundleStatus resourceId={resourceId} files={files} bundle={bundle} uploading={uploads > 0} />
     </section>
   );
 }

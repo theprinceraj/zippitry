@@ -94,7 +94,12 @@ export function parseEtags(json: string, size: number): string[] | null {
 }
 
 // S3 error codes worth sending the same request again for; they can come with a 200.
-const TRANSIENT_CODES = new Set(["InternalError", "ServiceUnavailable", "SlowDown"]);
+const TRANSIENT_CODES = new Set([
+  "InternalError",
+  "ServiceUnavailable",
+  "SlowDown",
+  "TooManyRequests",
+]);
 
 // Joins the parts into the object: `retry` when R2 failed in a way that may pass. An upload R2 no longer knows counts as done: an earlier
 // complete may have worked without its answer arriving, and the caller's HEAD tells.
@@ -125,7 +130,9 @@ export async function completeMultipart(
   }
   if (res.ok || res.code === "NoSuchUpload") return "done";
   logError("multipart: complete failed", undefined, { status: res.status, code: res.code });
-  return res.status >= 500 || TRANSIENT_CODES.has(res.code ?? "") ? "retry" : "failed";
+  return res.status >= 500 || res.status === 429 || TRANSIENT_CODES.has(res.code ?? "")
+    ? "retry"
+    : "failed";
 }
 
 // Drops the parts sent so far. A failure is only logged, because R2 aborts the upload itself later.

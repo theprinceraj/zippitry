@@ -21,10 +21,10 @@ const started = z.union([
   z.object({ fileId: z.string(), uploadId: z.string(), partSize: z.number().positive() }),
 ]);
 const signedPart = z.object({ url: z.string() });
-const FALLBACK = "Something went wrong. Try again.";
+export const FALLBACK = "Something went wrong. Try again.";
 
 // A 4xx answer is final; a network error or a 5xx may pass.
-async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
+export async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
   const body = new FormData();
   for (const [name, value] of Object.entries(fields)) body.append(name, value);
   const res = await fetch(`/resources/${resourceId}/files`, { method: "POST", body });
@@ -65,7 +65,7 @@ function put(
   });
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : FALLBACK);
+export const messageOf = (error: unknown) => (error instanceof Error ? error.message : FALLBACK);
 
 // Who can get the files, when that may surprise the creator: a public list ignores the gates, and
 // a gated one on a resource without gates can never be unlocked.
@@ -89,7 +89,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const inputId = useId();
   if (!ctx) return null;
-  const { resourceId, files } = ctx;
+  const { resourceId, files, onUpload } = ctx;
 
   const update = (key: string, change: Partial<Upload>) =>
     setUploads((all) => all.map((u) => (u.key === key ? { ...u, ...change } : u)));
@@ -97,6 +97,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
   async function upload(file: File) {
     const key = crypto.randomUUID();
     setUploads((all) => [...all, { key, name: file.name, loaded: 0, total: file.size }]);
+    onUpload(1);
     let fileId: string | undefined;
     let multipart: Record<string, string> = {};
     try {
@@ -139,6 +140,8 @@ export function FileUploader({ editable }: { editable: boolean }) {
       if (fileId) {
         await post(resourceId, { intent: "remove", fileId, ...multipart }).catch(() => {});
       }
+    } finally {
+      onUpload(-1);
     }
   }
 
