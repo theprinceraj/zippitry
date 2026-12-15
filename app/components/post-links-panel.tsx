@@ -17,7 +17,7 @@ export type PostLink = { id: string; platform: PostPlatform; url: string };
 // so it works without JS.
 export function PostLinksPanel({ posts, error }: { posts: PostLink[]; error?: string }) {
   return (
-    <section aria-labelledby="posts-heading" className="grid gap-3">
+    <section aria-labelledby="posts-heading" className="grid grid-cols-1 gap-3">
       <h2 id="posts-heading" className="text-lg font-semibold">
         Post links
       </h2>
@@ -26,7 +26,7 @@ export function PostLinksPanel({ posts, error }: { posts: PostLink[]; error?: st
         pastes a post link lands on this resource.
       </p>
       {posts.length > 0 && (
-        <ul className="grid gap-2">
+        <ul className="grid grid-cols-1 gap-2">
           {posts.map((post) => (
             <li key={post.id} className="flex items-center justify-between gap-3 text-sm">
               <span className="min-w-0 truncate">
