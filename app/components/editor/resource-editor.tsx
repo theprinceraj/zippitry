@@ -157,7 +157,7 @@ export function ResourceEditor({
   else if (fetcher.data?.saved) status = "Saved";
 
   return (
-    <section className="grid gap-2">
+    <section className="grid grid-cols-1 gap-2">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-medium text-ink">Content</h2>
         <p role="status" className="flex items-center gap-2 text-sm text-muted">

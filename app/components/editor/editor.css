@@ -105,3 +105,11 @@
 .bn-root :is(.bn-ak-toolbar, .bn-color-picker-dropdown) {
   overflow: auto;
 }
+
+/* On phones the text needs the room: BlockNote pads both sides by 54px, but only the left one
+ * holds its drag handle. */
+@media (width < 40rem) {
+  .bn-root .bn-editor {
+    padding-inline-end: 12px;
+  }
+}
