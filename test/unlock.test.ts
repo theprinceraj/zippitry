@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
 import { getDb } from "~/server/db/client";
+import { uuidv7 } from "~/server/db/ids";
 import { users } from "~/server/db/schema";
 import { createResource, setResourceBlocks, setResourceStatus } from "~/server/repo/resources";
 import { tenantScope } from "~/server/repo/scope";
@@ -46,9 +47,36 @@ const visit = (handle: string, path: string, cookie?: string) =>
     headers: cookie ? { Cookie: cookie } : {},
   });
 
+// Ids as the database makes them.
+const T1 = uuidv7();
+const T2 = uuidv7();
+const R1 = uuidv7();
+const R2 = uuidv7();
+
+// Signs any body the way unlockCookie does (or without the prefix), to test what readUnlocks
+// accepts from a validly signed cookie.
+const b64 = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("=", "")
+    .replaceAll("+", "-")
+    .replaceAll("/", "_");
+
+async function signed(payload: unknown, prefix = "zp_u.v1.") {
+  const body = b64(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.COOKIE_HMAC_KEY),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(prefix + body));
+  return `zp_u=${body}.${b64(new Uint8Array(sig))}`;
+}
+
 describe("zp_u cookie", () => {
   it("is host-only, HttpOnly, Secure, Lax, for 30 days, and round-trips", async () => {
-    const setCookie = await unlockCookie(env, "t1", [], "r1");
+    const setCookie = await unlockCookie(env, T1, [], R1);
     expect(setCookie).toMatch(/^zp_u=[\w-]+\.[\w-]{43}; /);
     const attrs = setCookie!.split("; ").slice(1);
     expect(attrs).toEqual([
@@ -60,30 +88,37 @@ describe("zp_u cookie", () => {
     ]);
     expect(UNLOCK_MAX_AGE).toBe(30 * 24 * 60 * 60);
     expect(setCookie).not.toMatch(/domain/i);
-    expect([...(await readUnlocks(withCookie(pair(setCookie)), env, "t1"))]).toEqual(["r1"]);
+    expect([...(await readUnlocks(withCookie(pair(setCookie)), env, T1))]).toEqual([R1]);
   });
 
   it("adds to the existing ids, newest last, keeping only the newest 50", async () => {
+    const all = Array.from({ length: MAX_UNLOCKS + 5 }, () => uuidv7());
     let ids = new Set<string>();
-    for (let i = 0; i < MAX_UNLOCKS + 5; i++) {
-      const setCookie = await unlockCookie(env, "t1", ids, `r${i}`);
-      expect(pair(setCookie).length).toBeLessThan(4096);
-      ids = await readUnlocks(withCookie(pair(setCookie)), env, "t1");
+    for (const id of all) {
+      const setCookie = await unlockCookie(env, T1, ids, id);
+      expect(pair(setCookie).length).toBeLessThan(4000);
+      ids = await readUnlocks(withCookie(pair(setCookie)), env, T1);
     }
     expect(ids.size).toBe(MAX_UNLOCKS);
-    expect([...ids][0]).toBe("r5");
-    expect(ids.has(`r${MAX_UNLOCKS + 4}`)).toBe(true);
+    expect([...ids][0]).toBe(all[5]);
+    expect(ids.has(all.at(-1)!)).toBe(true);
     // Unlocking one again moves it to the newest end instead of duplicating it.
-    const again = await unlockCookie(env, "t1", ids, "r5");
-    const reread = [...(await readUnlocks(withCookie(pair(again)), env, "t1"))];
+    const again = await unlockCookie(env, T1, ids, all[5]);
+    const reread = [...(await readUnlocks(withCookie(pair(again)), env, T1))];
     expect(reread).toHaveLength(MAX_UNLOCKS);
-    expect(reread.at(-1)).toBe("r5");
+    expect(reread.at(-1)).toBe(all[5]);
+  });
+
+  it("refuses to issue a cookie for an id that is not a uuid", async () => {
+    await expect(unlockCookie(env, T1, [], "r1")).rejects.toThrow(/uuid/i);
+    await expect(unlockCookie(env, "t1", [], R1)).rejects.toThrow(/uuid/i);
+    await expect(unlockCookie(env, T1, ["x".repeat(200)], R1)).rejects.toThrow(/uuid/i);
   });
 
   it("rejects a tampered payload or signature", async () => {
-    const value = pair(await unlockCookie(env, "t1", [], "r1")).slice("zp_u=".length);
+    const value = pair(await unlockCookie(env, T1, [], R1)).slice("zp_u=".length);
     const [body, sig] = value.split(".");
-    const forged = btoa(JSON.stringify({ t: "t1", r: ["r1", "r2"], exp: 4e9 }))
+    const forged = btoa(JSON.stringify({ t: T1, r: [R1, R2], exp: 4e9 }))
       .replaceAll("=", "")
       .replaceAll("+", "-")
       .replaceAll("/", "_");
@@ -96,31 +131,73 @@ describe("zp_u cookie", () => {
       "garbage",
       `${body}.${sig}`.padEnd(5000, "A"),
     ]) {
-      expect((await readUnlocks(withCookie(`zp_u=${bad}`), env, "t1")).size).toBe(0);
+      expect((await readUnlocks(withCookie(`zp_u=${bad}`), env, T1)).size).toBe(0);
     }
   });
 
-  it("rejects an expired cookie", async () => {
+  it("reads only the first of two zp_u values in one header", async () => {
+    const one = pair(await unlockCookie(env, T1, [], R1));
+    const two = pair(await unlockCookie(env, T1, [], R2));
+    expect([...(await readUnlocks(withCookie(`${one}; ${two}`), env, T1))]).toEqual([R1]);
+    expect([...(await readUnlocks(withCookie(`${two}; ${one}`), env, T1))]).toEqual([R2]);
+    // A bad first value is not rescued by a good second one.
+    expect((await readUnlocks(withCookie(`zp_u=garbage; ${one}`), env, T1)).size).toBe(0);
+  });
+
+  it("rejects a validly signed payload of the wrong shape", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 60;
+    expect(
+      (await readUnlocks(withCookie(await signed({ t: T1, r: [R1], exp })), env, T1)).size,
+    ).toBe(1);
+    for (const payload of [
+      { t: T1, r: R1, exp },
+      { t: T1, r: { 0: R1 }, exp },
+      { t: T1, r: [1, 2], exp },
+      { t: T1, r: [R1, null], exp },
+      { t: T1, r: [R1, "r2"], exp },
+      { t: T1, r: [R1, "x".repeat(36)], exp },
+      { t: "t1", r: [R1], exp },
+      { t: T1, r: [R1], exp: String(exp) },
+      { t: T1, r: Array.from({ length: MAX_UNLOCKS + 1 }, () => uuidv7()), exp },
+      [T1, [R1], exp],
+      "text",
+    ]) {
+      expect((await readUnlocks(withCookie(await signed(payload)), env, T1)).size).toBe(0);
+    }
+  });
+
+  it("rejects a MAC made without the zp_u.v1. prefix", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 60;
+    for (const prefix of ["", "zp_u.v2.", "other."]) {
+      const cookie = await signed({ t: T1, r: [R1], exp }, prefix);
+      expect((await readUnlocks(withCookie(cookie), env, T1)).size).toBe(0);
+    }
+  });
+
+  it("rejects an expired cookie, from exp itself on", async () => {
     const issued = Date.now() - 31 * DAY;
-    const cookie = pair(await unlockCookie(env, "t1", [], "r1", issued));
-    expect((await readUnlocks(withCookie(cookie), env, "t1", issued + 29 * DAY)).size).toBe(1);
-    expect((await readUnlocks(withCookie(cookie), env, "t1")).size).toBe(0);
+    const cookie = pair(await unlockCookie(env, T1, [], R1, issued));
+    expect((await readUnlocks(withCookie(cookie), env, T1, issued + 29 * DAY)).size).toBe(1);
+    expect((await readUnlocks(withCookie(cookie), env, T1)).size).toBe(0);
+    const expMs = (Math.floor(issued / 1000) + UNLOCK_MAX_AGE) * 1000;
+    expect((await readUnlocks(withCookie(cookie), env, T1, expMs - 1)).size).toBe(1);
+    expect((await readUnlocks(withCookie(cookie), env, T1, expMs)).size).toBe(0);
   });
 
   it("ignores another tenant's cookie and one signed with another key", async () => {
-    const cookie = pair(await unlockCookie(env, "tB", [], "r1"));
-    expect((await readUnlocks(withCookie(cookie), env, "tA")).size).toBe(0);
+    const cookie = pair(await unlockCookie(env, T2, [], R1));
+    expect((await readUnlocks(withCookie(cookie), env, T1)).size).toBe(0);
     const otherKey = { COOKIE_HMAC_KEY: "another-environment-key-0123456789abcdef" };
-    const foreign = pair(await unlockCookie(otherKey, "tA", [], "r1"));
-    expect((await readUnlocks(withCookie(foreign), env, "tA")).size).toBe(0);
+    const foreign = pair(await unlockCookie(otherKey, T1, [], R1));
+    expect((await readUnlocks(withCookie(foreign), env, T1)).size).toBe(0);
   });
 
   it("fails closed without a key of 32 bytes, logging once", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const cookie = withCookie(pair(await unlockCookie(env, "t1", [], "r1")));
+    const cookie = withCookie(pair(await unlockCookie(env, T1, [], R1)));
     for (const bad of [{}, { COOKIE_HMAC_KEY: "" }, { COOKIE_HMAC_KEY: "x".repeat(31) }]) {
-      expect(await unlockCookie(bad, "t1", [], "r1")).toBeNull();
-      expect((await readUnlocks(cookie, bad, "t1")).size).toBe(0);
+      expect(await unlockCookie(bad, T1, [], R1)).toBeNull();
+      expect((await readUnlocks(cookie, bad, T1)).size).toBe(0);
     }
     expect(log.mock.calls.length).toBeLessThanOrEqual(1);
     log.mockRestore();
@@ -161,6 +238,7 @@ describe("gated blocks on <handle>.<root>/r/:slug", () => {
     expect(html).not.toContain("data-locked");
     const data = await visit(handle, "/r/my-guide.data", cookie);
     expect(data.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(data.headers.get("Vary")).toContain("Cookie");
     expect(await data.text()).toContain(`${SECRET} prompt`);
   });
 

@@ -10,7 +10,8 @@ const unavailable = () => new Response("Unavailable", { status: 451 });
 
 // Creator pages are the same for every visitor (no session), so browsers may keep them for a
 // minute; Vary: Cookie from the root still separates the theme and zp_u cookies' variants. The
-// one exception, a resource page its zp_u cookie unlocks, is sent `private, no-store` instead. 60 s matches the handle cache, so edits show within the lag SPEC §4 already allows.
+// one exception, a resource page its zp_u cookie unlocks, is sent `private, no-store` instead.
+// 60 s matches the handle cache, so edits show within the lag SPEC §4 already allows.
 export const CREATOR_CACHE_CONTROL = "public, max-age=60";
 
 // `<handle>.<root>` pages (SPEC §4, §8): anonymous, so no session lookup. The handle lookup

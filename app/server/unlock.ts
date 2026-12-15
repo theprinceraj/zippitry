@@ -1,7 +1,8 @@
 // The unlock cookie on `<handle>.<root>` (SPEC §7): `zp_u` = base64url(JSON { t, r, exp }) "."
-// base64url(HMAC-SHA-256). `t` binds it to one tenant, so a cookie from another creator's subdomain
-// fails even though every subdomain shares the key; host-only (no Domain) keeps browsers from
-// sending it elsewhere in the first place.
+// base64url(HMAC-SHA-256 over "zp_u.v1." + the first part). `t` binds it to one tenant, so a
+// cookie from another creator's subdomain fails even though every subdomain shares the key;
+// host-only (no Domain) keeps browsers from sending it elsewhere in the first place. The prefix
+// keeps a MAC made for any other token under COOKIE_HMAC_KEY from passing as an unlock.
 import { z } from "zod";
 
 import { readCookie } from "./session";
@@ -17,12 +18,11 @@ declare global {
 
 export const UNLOCK_COOKIE = "zp_u";
 export const UNLOCK_MAX_AGE = 30 * 24 * 60 * 60;
-// The newest ids are kept; 50 uuids stay near 2.6 KB, under the 4 KB browsers allow per cookie.
+// The newest ids are kept; 50 uuids stay near 2.7 KB, under the 4 KB browsers allow per cookie.
 export const MAX_UNLOCKS = 50;
 const MAX_VALUE_LENGTH = 4000;
-// The signature takes 43 characters plus the dot.
-const MAX_BODY_LENGTH = MAX_VALUE_LENGTH - 44;
 const MIN_KEY_BYTES = 32;
+const SIGNED_PREFIX = "zp_u.v1.";
 
 type UnlockEnv = { COOKIE_HMAC_KEY?: string };
 
@@ -59,6 +59,7 @@ const toBase64url = (bytes: Uint8Array) =>
     .replace(/=+$/, "");
 
 const encode = (payload: Payload) => toBase64url(encoder.encode(JSON.stringify(payload)));
+const signedBytes = (body: string) => encoder.encode(SIGNED_PREFIX + body);
 
 function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]+$/.test(text)) throw new Error("not base64url");
@@ -66,9 +67,10 @@ function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(binary, (c) => c.charCodeAt(0));
 }
 
+// Tenant and resource ids are uuids (app/server/db/ids.ts), which also fixes the cookie's size.
 const payloadSchema = z.object({
-  t: z.string(),
-  r: z.array(z.string()).max(MAX_UNLOCKS),
+  t: z.uuid(),
+  r: z.array(z.uuid()).max(MAX_UNLOCKS),
   exp: z.number(),
 });
 type Payload = z.infer<typeof payloadSchema>;
@@ -92,7 +94,7 @@ export async function readUnlocks(
       "HMAC",
       await key,
       fromBase64url(sig),
-      encoder.encode(body),
+      signedBytes(body),
     );
     if (!valid) return new Set();
     const parsed = payloadSchema.safeParse(
@@ -119,15 +121,14 @@ export async function unlockCookie(
   if (!key) return null;
   const ids = [...existing].filter((id) => id !== addId);
   ids.push(addId);
-  const payload: Payload = {
+  // Throws for a non-uuid id: readUnlocks would refuse the whole cookie.
+  const payload = payloadSchema.parse({
     t: tenantId,
     r: ids.slice(-MAX_UNLOCKS),
     exp: Math.floor(now / 1000) + UNLOCK_MAX_AGE,
-  };
-  // Unusually long ids: drop the oldest until the value fits (readUnlocks refuses longer ones).
-  while (payload.r.length > 1 && encode(payload).length > MAX_BODY_LENGTH) payload.r.shift();
+  });
   const body = encode(payload);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await key, encoder.encode(body)));
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await key, signedBytes(body)));
   const value = `${body}.${toBase64url(sig)}`;
   return `${UNLOCK_COOKIE}=${value}; Max-Age=${UNLOCK_MAX_AGE}; Path=/; HttpOnly; Secure; SameSite=Lax`;
 }
