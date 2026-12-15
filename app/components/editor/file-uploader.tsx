@@ -147,11 +147,11 @@ export function FileUploader({ editable }: { editable: boolean }) {
   }
 
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       {files.length === 0 && uploads.length === 0 && (
         <p className="text-sm text-muted">No files yet.</p>
       )}
-      <ul className="grid gap-1">
+      <ul className="grid grid-cols-1 gap-1">
         {files.map((file) => (
           <li key={file.id} className="flex items-center justify-between gap-2 text-sm text-ink">
             <span className="truncate">
