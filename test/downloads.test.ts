@@ -86,11 +86,13 @@ const visit = (handle: string, path: string, cookie?: string, method = "GET") =>
     headers: cookie ? { Cookie: cookie } : {},
   });
 
-// Status, body and headers of a refusal; every one must look the same.
+// Status, body and headers of a refusal; every one must look the same. Only the request id, random
+// for each request, differs.
 async function refusal(res: Response) {
   expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   expect(res.headers.get("Location")).toBeNull();
-  return { status: res.status, body: await res.text(), headers: [...res.headers] };
+  const headers = [...res.headers].filter(([name]) => name !== "x-request-id");
+  return { status: res.status, body: await res.text(), headers };
 }
 
 describe("GET /d/:fileId", () => {
