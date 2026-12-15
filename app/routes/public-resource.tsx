@@ -48,7 +48,10 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   };
   // The gate modal's steps, only while locked: each gate's label and the link it opens.
   const steps = unlocked ? [] : gateSteps(resource.gates);
-  const hasEmail = steps.some((step) => step.type === "email");
+  const keys = turnstileKeys(env);
+  const needsTurnstile =
+    steps.some((step) => step.type === "email") &&
+    steps.every((step) => isStepAvailable(step, keys !== null));
   // Absolute URLs for link previews, from the request origin (the root domain is config).
   const origin = new URL(request.url).origin;
   const imageKey = resource.coverKey ?? tenant.avatarKey;
@@ -58,8 +61,9 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       url: `${origin}/r/${resource.slug}`,
       image: imageKey ? `${origin}/_img/${imageKey}` : null,
       steps,
-      // Public; Turnstile's script loads only when this is set (ADR-0004).
-      siteKey: hasEmail ? (turnstileKeys(env)?.siteKey ?? null) : null,
+      // Public; Turnstile's script loads only when this is set (ADR-0004), so not on a resource
+      // that another step keeps locked.
+      siteKey: needsTurnstile ? (keys?.siteKey ?? null) : null,
     },
     // Unlocked HTML is this visitor's alone: no shared or browser cache may keep it.
     { headers: { "Cache-Control": unlocked ? "private, no-store" : CREATOR_CACHE_CONTROL } },

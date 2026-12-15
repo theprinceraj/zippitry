@@ -422,6 +422,7 @@ export const fileDeletions = sqliteTable(
 );
 
 // Emails given at a resource's email gate: personal data, never logged. Unverified (SPEC §7).
+// They outlive their resource: deleting it clears `resourceId` and saves its title.
 export const leads = sqliteTable(
   "leads",
   {
@@ -429,17 +430,19 @@ export const leads = sqliteTable(
     tenantId: text("tenant_id")
       .notNull()
       .references(() => tenants.id),
-    resourceId: text("resource_id")
-      .notNull()
-      .references(() => resources.id),
+    // NULL once the resource is deleted; `resourceTitle` is NULL until then.
+    resourceId: text("resource_id").references(() => resources.id),
+    resourceTitle: text("resource_title"),
     email: text("email").notNull(),
     createdAt: createdAt(),
   },
-  // The unique index leads with tenant_id; the resource_id index serves the foreign key when a
+  // The unique index leads with tenant_id, and NULLs repeat in it, so deleted resources may share
+  // an email. The resource_id index serves the foreign key when a
   // resource is deleted.
   (t) => [
     uniqueIndex("leads_tenant_resource_email_unique").on(t.tenantId, t.resourceId, t.email),
     index("leads_resource_idx").on(t.resourceId),
+    check("leads_origin", sql`(${t.resourceId} is null) <> (${t.resourceTitle} is null)`),
   ],
 );
 

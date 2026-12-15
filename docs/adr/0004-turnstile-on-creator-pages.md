@@ -11,7 +11,7 @@ No third-party script runs on `<handle>.<root>`: visitors arrive in in-app brows
 The owner approved a narrow exception.
 
 - The only script allowed is `https://challenges.cloudflare.com/turnstile/v0/api.js` (query parameters such as `render=explicit` are fine), loaded from that URL directly.
-- It loads only where one of those three forms is shown. For the email gate that is `/r/:slug` while the page is locked and has an email step. Profiles without such a form, unlocked pages, the owner preview and resources without an email gate never load it, and tests assert that.
+- It loads only where one of those three forms is shown. For the email gate that is `/r/:slug` while the page is locked, has an email step and can be unlocked. Profiles without such a form, unlocked pages, the owner preview and resources without an email gate never load it, and tests assert that.
 - The server verifies every token with siteverify and checks `success`, hostname and action. Without both keys the form is off: it fails closed.
 - Any other third-party script, or Turnstile on another form, needs a new ADR.
 
@@ -19,4 +19,4 @@ The owner approved a narrow exception.
 
 - A visitor on a page with one of these forms makes a request to Cloudflare, which already serves the page.
 - These forms need JavaScript and fail where the script is blocked; they say so. Honor gates alone keep working without it.
-- After a client-side unlock the script stays in memory until the visitor leaves the page; the unlocked page itself does not load it.
+- The script can outlast client-side navigation: after an unlock, or a move to another page of the site without a full load, it stays in memory until the next full page load. The pages themselves do not load it.

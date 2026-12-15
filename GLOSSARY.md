@@ -56,9 +56,9 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 
 ## Lead
 - Definition: an email address a visitor gave at a resource's email gate; a row in `leads`, owned by the workspace.
-- Boundary: one per address per resource; unverified, and not an account or a newsletter subscription.
+- Boundary: one per address per existing resource; unverified, and not an account or a newsletter subscription.
 - Avoid: "subscriber", "signup", "contact".
-- Resolved ambiguity: deleting a resource deletes its leads (decided 2026-12-15, #26).
+- Resolved ambiguity: deleting a resource keeps its leads, detached and with the resource's title at that moment (owner's decision, 2026-12-15, #26).
 
 ## Lock badge
 - Definition: the "Locked" marker on a resource card on a creator's profile, shown when the resource has at least one gate.

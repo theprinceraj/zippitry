@@ -26,7 +26,7 @@ export function GateModal({
   result,
 }: {
   steps: GateStep[];
-  // Turnstile's public key; null when the steps have no email or the keys are not set.
+  // Turnstile's public key; null when no step needs it, or when the resource cannot be unlocked.
   siteKey: string | null;
   creatorName: string;
   result?: { error: string };

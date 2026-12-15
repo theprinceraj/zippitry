@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "7f73a7ea-83bb-40ea-bc4c-94082ed613aa",
+  "id": "506827a6-6075-4ac6-ba27-21dfd78c9442",
   "prevId": "967254ff-b6e1-454e-94f6-b4e92c1a25b3",
   "tables": {
     "auth_accounts": {
@@ -307,7 +307,14 @@
           "name": "resource_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "resource_title": {
+          "name": "resource_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "email": {
@@ -360,7 +367,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "checkConstraints": {}
+      "checkConstraints": {
+        "leads_origin": {
+          "name": "leads_origin",
+          "value": "(\"leads\".\"resource_id\" is null) <> (\"leads\".\"resource_title\" is null)"
+        }
+      }
     },
     "resource_posts": {
       "name": "resource_posts",

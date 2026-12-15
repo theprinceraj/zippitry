@@ -18,7 +18,8 @@ const isDuplicate = (error: unknown) => {
 
 // Stores an email given at the resource's email gate. One already stored there is left as it is,
 // and the caller is not told: the visitor must not learn who submitted before. The caller has
-// checked that the resource belongs to the scope.
+// checked that the resource belongs to the scope. Throws if the resource was deleted meanwhile (the
+// foreign key refuses the row), so no unlock is granted for a lead that was not kept.
 export async function saveLead(scope: TenantScope, db: Db, resourceId: string, email: string) {
   try {
     await leadRows.insert(scope, db, { resourceId, email });

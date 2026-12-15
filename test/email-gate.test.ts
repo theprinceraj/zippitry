@@ -45,7 +45,8 @@ async function setup(gates: Gate[] = [FOLLOW, { type: "email" }]) {
   return { handle, scope, tenantId: tenant.id, resourceId: row.id, userId: user.id };
 }
 
-const leadsOf = (tenantId: string) => db.select().from(leads).where(eq(leads.tenantId, tenantId));
+const leadsOf = (tenantId: string) =>
+  db.select().from(leads).where(eq(leads.tenantId, tenantId)).orderBy(leads.email);
 
 const visit = (handle: string, path = "/r/guide", cookie = "") =>
   exports.default.fetch(`http://${handle}.localhost${path}`, { headers: { Cookie: cookie } });
@@ -264,6 +265,10 @@ describe("posting the email step", () => {
       },
       () => new Response("Bad gateway", { status: 502 }),
       () => Response.json({ success: false, "error-codes": ["internal-error"] }),
+      // Valid JSON, but not siteverify's answer.
+      () => Response.json({ success: "true" }),
+      () => Response.json(null),
+      () => Response.json([pass(handle)]),
       () => Response.json({ success: false, "error-codes": ["invalid-input-secret"] }),
     ]) {
       const requests = mockSiteverifyWith(answer);
@@ -288,6 +293,32 @@ describe("posting the email step", () => {
     expect(log.join("\n")).toContain("saving a lead failed");
   });
 
+  it("gives up on a siteverify that does not answer in time", async () => {
+    const { handle, tenantId } = await setup();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(10));
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("timed out")));
+        }),
+    );
+    await expectLocked(await unlock(handle), 503, "The bot check could not run.", tenantId);
+    expect(spy).toHaveBeenCalledWith(10_000);
+  });
+
+  it("grants no unlock when the resource is deleted before the lead is stored", async () => {
+    const { handle, scope, tenantId, resourceId } = await setup();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      await deleteResource(scope, db, resourceId);
+      return Response.json(pass(handle));
+    });
+    const res = await unlock(handle, {}, "/r/guide.data");
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Set-Cookie")).toBeNull();
+    expect(await leadsOf(tenantId)).toEqual([]);
+  });
+
   it("keeps 409 for a broken like link next to an email step", async () => {
     const { handle, tenantId, resourceId } = await setup();
     const requests = mockSiteverify(pass(handle));
@@ -299,6 +330,8 @@ describe("posting the email step", () => {
       .run();
     await expectLocked(await unlock(handle), 409, "be unlocked yet.", tenantId);
     expect(requests).toEqual([]);
+    // Nor does the page load Turnstile for a resource that cannot be unlocked.
+    expectNone(await (await visit(handle)).text());
   });
 });
 
@@ -357,12 +390,42 @@ describe("leads", () => {
     expect(await leadsOf(b.tenantId)).toHaveLength(1);
   });
 
-  it("go with their resource, and only that one", async () => {
+  it("outlive their resource, detached, with its title at deletion", async () => {
     const a = await setup();
     const second = await createResource(a.scope, db, { title: "Second" });
     await saveLead(a.scope, db, a.resourceId, EMAIL);
+    await saveLead(a.scope, db, a.resourceId, "other@example.org");
     await saveLead(a.scope, db, second.id, EMAIL);
+    await updateResource(a.scope, db, a.resourceId, { title: "Renamed" });
     expect(await deleteResource(a.scope, db, a.resourceId)).toMatchObject({ id: a.resourceId });
-    expect(await leadsOf(a.tenantId)).toMatchObject([{ resourceId: second.id }]);
+    const rows = await leadsOf(a.tenantId);
+    expect(rows.filter((row) => row.resourceId === null)).toMatchObject([
+      { email: "other@example.org", resourceTitle: "Renamed" },
+      { email: EMAIL, resourceTitle: "Renamed" },
+    ]);
+    expect(rows.filter((row) => row.resourceId !== null)).toMatchObject([
+      { email: EMAIL, resourceId: second.id, resourceTitle: null },
+    ]);
+  });
+
+  it("may repeat an email across deleted resources, even with the same title", async () => {
+    const a = await setup();
+    const second = await createResource(a.scope, db, { title: "Guide" });
+    for (const id of [a.resourceId, second.id]) {
+      await saveLead(a.scope, db, id, EMAIL);
+      expect(await deleteResource(a.scope, db, id)).toMatchObject({ id });
+    }
+    const kept = { email: EMAIL, resourceId: null, resourceTitle: "Guide" };
+    expect(await leadsOf(a.tenantId)).toMatchObject([kept, kept]);
+  });
+
+  it("are untouched by another workspace's delete", async () => {
+    const a = await setup();
+    const b = await setup();
+    await saveLead(a.scope, db, a.resourceId, EMAIL);
+    const before = await leadsOf(a.tenantId);
+    expect(await deleteResource(b.scope, db, a.resourceId)).toBeUndefined();
+    expect(await leadsOf(a.tenantId)).toEqual(before);
+    expect(before).toMatchObject([{ resourceId: a.resourceId, resourceTitle: null }]);
   });
 });

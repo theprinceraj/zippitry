@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, like, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, lt, sql } from "drizzle-orm";
 
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
@@ -154,13 +154,21 @@ export async function setResourceStatus(
   return row;
 }
 
-// A hard delete (resources have no deleted_at); returns the deleted row, or undefined. The
-// post links and leads go in the same batch (one transaction): foreign keys have no cascades (SPEC §5).
+// A hard delete (resources have no deleted_at); returns the deleted row, or undefined. In the
+// same batch (one transaction; foreign keys have no cascades, SPEC §5) its post links go too, and
+// its leads are kept, detached, with the title it has now.
 export async function deleteResource(scope: TenantScope, db: Db, id: string) {
   const tenantId = scopeTenantId(scope);
   if (tenantId === null) throw new TypeError("delete needs a tenant scope");
+  const title = db
+    .select({ title: resources.title })
+    .from(resources)
+    .where(and(eq(resources.tenantId, tenantId), eq(resources.id, id)));
   const [, , rows] = await db.batch([
-    db.delete(leads).where(and(eq(leads.tenantId, tenantId), eq(leads.resourceId, id))),
+    db
+      .update(leads)
+      .set({ resourceId: null, resourceTitle: sql`(${title})` })
+      .where(and(eq(leads.tenantId, tenantId), eq(leads.resourceId, id))),
     db
       .delete(resourcePosts)
       .where(and(eq(resourcePosts.tenantId, tenantId), eq(resourcePosts.resourceId, id))),
