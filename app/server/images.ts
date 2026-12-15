@@ -4,6 +4,7 @@
 import type { Site } from "~/lib/site";
 
 import { creatorTenant } from "./creator";
+import { logError } from "./log";
 
 export const IMAGE_MAX_BYTES = 1024 * 1024;
 
@@ -77,7 +78,7 @@ export async function deleteImage(env: Pick<Env, "IMAGES_BUCKET">, key: string) 
   try {
     await env.IMAGES_BUCKET.delete(key);
   } catch (error) {
-    console.error("images: delete failed", error);
+    logError("images: delete failed", error);
   }
 }
 

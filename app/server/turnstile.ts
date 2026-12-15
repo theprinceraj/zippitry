@@ -2,6 +2,8 @@
 // before we act on it. TURNSTILE_SITE_KEY is public; TURNSTILE_SECRET_KEY never leaves the server.
 import { z } from "zod";
 
+import { logError } from "./log";
+
 declare global {
   namespace Cloudflare {
     interface Env {
@@ -61,14 +63,19 @@ export async function verifyTurnstile(
     if (!result.success) {
       const codes = result["error-codes"] ?? [];
       if (codes.length > 0 && codes.every((code) => TOKEN_ERRORS.includes(code))) return "failed";
-      console.error("Turnstile siteverify refused", res.status, codes.join(" "));
+      logError("turnstile siteverify refused", undefined, {
+        status: res.status,
+        codes: codes.join(" "),
+      });
       return "unavailable";
     }
     // Test keys always answer hostname example.com and no action.
     if (TEST_KEY.test(keys.secret)) return "ok";
     return result.hostname === hostname && result.action === action ? "ok" : "failed";
   } catch (error) {
-    console.error("Turnstile siteverify failed", error instanceof Error ? error.name : "");
+    logError("turnstile siteverify failed", undefined, {
+      name: error instanceof Error ? error.name : "unknown",
+    });
     return "unavailable";
   }
 }

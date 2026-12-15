@@ -199,7 +199,13 @@ describe("dashboard sessions", () => {
       expect(res.headers.get("Location")).toBe("/login");
       // The cookie is kept: the session may still be valid once D1 answers again.
       expect(res.headers.get("Set-Cookie")).toBeNull();
-      expect(log).toHaveBeenCalledWith("session lookup failed", failure);
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: "session lookup failed",
+          requestId: res.headers.get("x-request-id"),
+          error: expect.objectContaining({ message: "D1 is down" }) as unknown,
+        }),
+      );
     } finally {
       prepare.mockRestore();
       log.mockRestore();
@@ -252,8 +258,14 @@ describe("scheduled session sweep", () => {
           createScheduledController({ scheduledTime: Date.now(), cron: "0 3 * * *" }),
           env,
         ),
-      ).rejects.toBe(failure);
-      expect(log).toHaveBeenCalledWith("session sweep failed", failure);
+      ).rejects.toThrow("session sweep failed");
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: "session sweep failed",
+          requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+          error: expect.objectContaining({ message: "D1 down" }) as unknown,
+        }),
+      );
     } finally {
       prepare.mockRestore();
       log.mockRestore();
