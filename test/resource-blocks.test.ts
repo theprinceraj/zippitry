@@ -1,9 +1,17 @@
 import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
+import { UNSAFE_ErrorResponseImpl as ErrorResponseImpl } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { BLOCKS_MAX_DEPTH, normalizeLegacyBlocks } from "~/lib/blocks";
-import { clientAction, SAVE_UNREACHABLE } from "~/routes/resource";
+import {
+  SAVE_GONE,
+  SAVE_ONBOARDING,
+  SAVE_SIGNED_OUT,
+  SAVE_STALE,
+  SAVE_UNREACHABLE,
+} from "~/lib/autosave";
+import { clientAction } from "~/routes/resource";
 import { getDb } from "~/server/db/client";
 import {
   type Block,
@@ -114,11 +122,12 @@ async function workspace() {
   return { tenantId: tenant.id, scope, cookie, resource };
 }
 
-const save = (id: string, cookie: string, blocks: string) => {
+const save = (id: string, cookie: string, blocks: string, seq = 1, path = "") => {
   const body = new FormData();
   body.append("intent", "save-blocks");
   body.append("blocks", blocks);
-  return exports.default.fetch(`${APP}/resources/${id}`, {
+  body.append("seq", String(seq));
+  return exports.default.fetch(`${APP}/resources/${id}${path}`, {
     method: "POST",
     redirect: "manual",
     headers: { Cookie: cookie },
@@ -143,6 +152,40 @@ describe("save-blocks", () => {
     expect(await page.text()).toContain("Loading editor…");
   });
 
+  it("refuses a save older than the stored one and keeps the newer document", async () => {
+    const { cookie, resource, scope } = await workspace();
+    const newer = [paragraph("new", "newer")];
+    const older = [paragraph("old", "older")];
+    expect((await save(resource.id, cookie, JSON.stringify(newer), 20)).status).toBe(200);
+    // The older save arrives late, and an equal number is not newer either.
+    for (const seq of [10, 20]) {
+      const res = await save(resource.id, cookie, JSON.stringify(older), seq);
+      expect(res.status).toBe(409);
+      expect(await res.text()).toContain(SAVE_STALE);
+    }
+    expect(await blocksOf(resource.id)).toEqual(newer);
+    expect(await setResourceBlocks(scope, db, resource.id, older, 5)).toBeUndefined();
+    expect(await blocksOf(resource.id)).toEqual(newer);
+    expect((await save(resource.id, cookie, JSON.stringify(older), 21)).status).toBe(200);
+    expect(await blocksOf(resource.id)).toEqual(older);
+  });
+
+  it("refuses a save without a valid sequence number", async () => {
+    const { cookie, resource } = await workspace();
+    for (const seq of [0, -1, 1.5, Number.NaN]) {
+      expect((await save(resource.id, cookie, JSON.stringify(doc), seq)).status).toBe(400);
+    }
+    expect(await blocksOf(resource.id)).toEqual([]);
+  });
+
+  it("answers the unmount flush's .data URL with data, not the rendered page", async () => {
+    const { cookie, resource } = await workspace();
+    const res = await save(resource.id, cookie, JSON.stringify(doc), 1, ".data");
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain("<html");
+    expect(await blocksOf(resource.id)).toEqual(doc);
+  });
+
   it("refuses junk with 400 and oversize content with 413, saving nothing", async () => {
     const { cookie, resource } = await workspace();
     for (const bad of ["", "not json", "{}", JSON.stringify([{ type: "paragraph" }])]) {
@@ -162,7 +205,7 @@ describe("save-blocks", () => {
     expect((await save(other.resource.id, mine.cookie, JSON.stringify(doc))).status).toBe(404);
     expect(await blocksOf(other.resource.id)).toEqual([]);
     // The repo function is scoped too.
-    expect(await setResourceBlocks(mine.scope, db, other.resource.id, doc)).toBeUndefined();
+    expect(await setResourceBlocks(mine.scope, db, other.resource.id, doc, 1)).toBeUndefined();
     expect(await blocksOf(other.resource.id)).toEqual([]);
   });
 
@@ -181,6 +224,16 @@ describe("save-blocks", () => {
 });
 
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+const failed = (message: string) => ({
+  saved: false,
+  errors: { blocks: message },
+  values: null,
+  gateEdit: null,
+});
+
+const routed404 = () => Promise.reject(new ErrorResponseImpl(404, "Not Found", null));
+const redirectTo = (path: string) => () =>
+  Promise.reject(new Response(null, { status: 302, headers: { Location: path } }));
 const args = (intent: string, serverAction: () => Promise<unknown>) => {
   const body = new FormData();
   body.append("intent", intent);
@@ -190,15 +243,12 @@ const args = (intent: string, serverAction: () => Promise<unknown>) => {
   return { request, serverAction } as unknown as Parameters<typeof clientAction>[0];
 };
 
-describe("save-blocks in the browser", () => {
-  const unreachable = {
-    saved: false,
-    errors: { blocks: SAVE_UNREACHABLE },
-    values: null,
-    gateEdit: null,
-  };
+const to = (path: string) => clientAction(args("save-blocks", redirectTo(path)));
 
-  it("answers a resource deleted mid-session with a failed save, not a thrown 404", async () => {
+describe("save-blocks in the browser", () => {
+  const unreachable = failed(SAVE_UNREACHABLE);
+
+  it("answers a resource deleted mid-session with its own message, not a thrown 404", async () => {
     const { cookie, resource } = await workspace();
     await db.delete(resources).where(eq(resources.id, resource.id));
     // The router throws when the action answers with a thrown 404.
@@ -207,7 +257,18 @@ describe("save-blocks in the browser", () => {
       expect(res.status).toBe(404);
       throw res;
     };
-    expect(await clientAction(args("save-blocks", serverAction))).toEqual(unreachable);
+    expect(await clientAction(args("save-blocks", serverAction))).toEqual(failed(SAVE_GONE));
+    // The router's own error response for a thrown 404.
+    expect(await clientAction(args("save-blocks", routed404))).toEqual(failed(SAVE_GONE));
+  });
+
+  it("tells a signed-out or not-onboarded creator, not that the server is unreachable", async () => {
+    expect(await to("/login?redirectTo=%2Fresources%2Fx")).toEqual(failed(SAVE_SIGNED_OUT));
+    expect(await to("/onboarding")).toEqual(failed(SAVE_ONBOARDING));
+    // A real expired session on the server redirects to /login.
+    const res = await save("x", "zp_s=expired", "[]");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toContain("/login");
   });
 
   it("answers network failures with a failed save and leaves other intents alone", async () => {

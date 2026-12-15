@@ -1,5 +1,12 @@
 import { env } from "cloudflare:workers";
-import { data, Form, Link, redirect, type ShouldRevalidateFunctionArgs } from "react-router";
+import {
+  data,
+  Form,
+  isRouteErrorResponse,
+  Link,
+  redirect,
+  type ShouldRevalidateFunctionArgs,
+} from "react-router";
 import { z } from "zod";
 
 import { ResourceEditor } from "~/components/editor/resource-editor";
@@ -10,6 +17,13 @@ import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Pill, type PillProps } from "~/components/ui/pill";
+import {
+  SAVE_GONE,
+  SAVE_ONBOARDING,
+  SAVE_SIGNED_OUT,
+  SAVE_STALE,
+  SAVE_UNREACHABLE,
+} from "~/lib/autosave";
 import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
@@ -230,9 +244,19 @@ export async function action(args: Route.ActionArgs) {
     if (!parsed.success) {
       return fail(400, { blocks: "The content is not valid editor content." }, valuesOf(resource));
     }
-    const row = await setResourceBlocks(scope, db, resource.id, parsed.data);
+    // The editor numbers its saves; a missing or malformed number is not a save.
+    const seq = Number(field("seq"));
+    if (!Number.isSafeInteger(seq) || seq < 1) {
+      return fail(400, { blocks: "The save is missing its sequence number." }, valuesOf(resource));
+    }
+    const row = await setResourceBlocks(scope, db, resource.id, parsed.data, seq);
     // Answered, not thrown: a thrown response would replace the editor with the error page.
-    if (!row) return fail(404, { blocks: "This resource no longer exists." }, valuesOf(resource));
+    if (!row) {
+      // Gone since it was read, or a newer save is already stored.
+      const current = await getResource(scope, db, resource.id);
+      if (!current) return fail(404, { blocks: SAVE_GONE }, valuesOf(resource));
+      return fail(409, { blocks: SAVE_STALE }, valuesOf(resource));
+    }
     return saved(row);
   }
   // Only the metadata form saves: a missing or misspelled intent changes nothing.
@@ -262,7 +286,11 @@ export async function action(args: Route.ActionArgs) {
   return saved(row);
 }
 
-export const SAVE_UNREACHABLE = "Couldn't reach the server.";
+// A redirect during autosave is a session that ended or a workspace not set up yet.
+const redirectMessage = (response: Response) =>
+  new URL(response.headers.get("Location") ?? "/", "http://x").pathname === "/onboarding"
+    ? SAVE_ONBOARDING
+    : SAVE_SIGNED_OUT;
 
 // Autosave failures (network errors, thrown 404s, a signed-out redirect) come back as a failed
 // save, so the editor keeps its content instead of the page switching to the error boundary.
@@ -270,8 +298,14 @@ export async function clientAction({ request, serverAction }: Route.ClientAction
   if ((await request.clone().formData()).get("intent") !== "save-blocks") return serverAction();
   try {
     return await serverAction();
-  } catch {
-    const errors: Errors = { blocks: SAVE_UNREACHABLE };
+  } catch (error) {
+    let message = SAVE_UNREACHABLE;
+    if (isRouteErrorResponse(error) && error.status === 404) message = SAVE_GONE;
+    else if (error instanceof Response) {
+      if (error.status === 404) message = SAVE_GONE;
+      else if (error.status >= 300 && error.status < 400) message = redirectMessage(error);
+    }
+    const errors: Errors = { blocks: message };
     return { saved: false, errors, values: null, gateEdit: null };
   }
 }

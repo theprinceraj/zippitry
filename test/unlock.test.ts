@@ -24,16 +24,22 @@ async function creator() {
 
 async function gatedResource(scope: ReturnType<typeof tenantScope>, title: string) {
   const row = await createResource(scope, db, { title });
-  await setResourceBlocks(scope, db, row.id, [
-    {
-      id: "a",
-      type: "paragraph",
-      props: {},
-      content: [{ type: "text" as const, text: "Open words", styles: {} }],
-      children: [],
-    },
-    { id: "b", type: "prompt", props: { gated: true, text: `${SECRET} prompt` }, children: [] },
-  ]);
+  await setResourceBlocks(
+    scope,
+    db,
+    row.id,
+    [
+      {
+        id: "a",
+        type: "paragraph",
+        props: {},
+        content: [{ type: "text" as const, text: "Open words", styles: {} }],
+        children: [],
+      },
+      { id: "b", type: "prompt", props: { gated: true, text: `${SECRET} prompt` }, children: [] },
+    ],
+    1,
+  );
   await setResourceStatus(scope, db, row.id, "published");
   return row;
 }
