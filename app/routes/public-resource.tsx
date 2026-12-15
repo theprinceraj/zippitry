@@ -169,5 +169,12 @@ export default function PublicResource({ loaderData, actionData, params }: Route
     />
   );
   // Keyed by slug: another resource starts with fresh steps and no reveal. The gate is inside it.
-  return <ResourceView key={params.slug} view={view} gate={gate} />;
+  return (
+    <ResourceView
+      key={params.slug}
+      view={view}
+      gate={gate}
+      reportHref={`/report?resource=${params.slug}`}
+    />
+  );
 }

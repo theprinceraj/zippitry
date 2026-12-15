@@ -22,15 +22,18 @@ export type ResourceViewData = {
 };
 
 // `<handle>.<root>/r/:slug` (SPEC §8), and the owner's preview of it on the dashboard.
-// `gate` is the gate modal, shown below the blocks while the resource is locked.
+// `gate` is the gate modal, shown below the blocks while the resource is locked. `reportHref` is
+// the report form for this resource; the preview has none.
 export function ResourceView({
   view,
   preview,
   gate,
+  reportHref,
 }: {
   view: ResourceViewData;
   preview?: boolean;
   gate?: ReactNode;
+  reportHref?: string;
 }) {
   const { creator, profileHref, title, summary, coverKey, blocks, files, bundle, unlocked } = view;
   // Shown locked first and unlocked now (the gate modal's post, then revalidation): reveal the
@@ -84,6 +87,14 @@ export function ResourceView({
         </div>
         {gate}
       </article>
+      {reportHref && (
+        <footer className="mt-12 text-center">
+          {/* A plain link: the form's Turnstile script stays out of this page (ADR-0004). */}
+          <a href={reportHref} rel="nofollow" className="text-xs text-muted underline">
+            Report this resource
+          </a>
+        </footer>
+      )}
     </main>
   );
 }
