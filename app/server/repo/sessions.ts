@@ -77,7 +77,7 @@ export async function deleteStaleSessions(db: Db, now = Date.now(), batchSize = 
   do {
     const result = await db.delete(sessions).where(inArray(sessions.id, stale));
     deleted = result.meta.changes;
-  } while (deleted >= batchSize);
+  } while (deleted > 0 && deleted >= batchSize);
 }
 
 export async function deleteSession(db: Db, token: string) {
