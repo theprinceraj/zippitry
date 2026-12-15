@@ -7,6 +7,7 @@ import { cleanDisplayName } from "../lib/profile";
 import type { Db } from "./db/client";
 import { uuidv7 } from "./db/ids";
 import { FILE_NAME_MAX } from "./db/schema";
+import { logError } from "./log";
 import {
   confirmTrialFile,
   DELETION_BATCH_SIZE,
@@ -42,7 +43,7 @@ export const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
 // file keeps its reservation, and an unconfirmed upload is not swept.
 export const UPLOAD_GRACE_MS = 60 * 60 * 1000;
 // D1 allows 1,000 queries per Worker invocation (a db.batch counts as one). A deletion batch
-// takes 2, a batch of stale uploads 1, so a request spends at most 4 on deletions, the cron 300.
+// takes 2, a batch of stale uploads 1, so a request spends at most 5 on them, the cron 300.
 export const REQUEST_BATCHES = 2;
 export const CRON_BATCHES = 100;
 export const DELETE_RETRY_MS = 60 * 60 * 1000;
@@ -106,7 +107,7 @@ function trialSigner(env: TrialEnv) {
   } = env;
   if (!bucket || !account || !accessKeyId || !secretAccessKey) {
     if (!warned) {
-      console.error(
+      logError(
         "uploads: TRIAL_BUCKET_NAME, TRIAL_R2_ACCOUNT_ID, TRIAL_R2_ACCESS_KEY_ID or TRIAL_R2_SECRET_ACCESS_KEY missing: uploads and downloads are off",
       );
     }
@@ -143,7 +144,7 @@ const objectKey = (scope: TenantScope, fileId: string, name: string) =>
 // Deletes the objects of removed files that are due, then their records, releasing the bytes
 // (SPEC §6.2), in at most `batches` batches; the rest waits for the next run. The object goes
 // first: when R2 fails, the records stay and are tried again an hour later. Returns the number
-// of batches R2 refused.
+// of batches R2 refused, and whether the last one allowed was full, so more may be due.
 async function processDueDeletions(
   env: TrialEnv,
   scope: Scope,
@@ -154,20 +155,20 @@ async function processDueDeletions(
   let failed = 0;
   for (let i = 0; i < batches; i++) {
     const due = await listDueDeletions(scope, db, now);
-    if (due.length === 0) break;
+    if (due.length === 0) return { failed, behind: false };
     const ids = due.map((row) => row.id);
     try {
       await env.TRIAL_BUCKET.delete(due.map((row) => row.objectKey));
     } catch (error) {
-      console.error("uploads: delete failed, kept for a later run", error);
+      logError("uploads: delete failed, kept for a later run", error);
       failed++;
       await postponeDeletions(scope, db, ids, now + DELETE_RETRY_MS);
       continue;
     }
     await finishDeletions(scope, db, ids);
-    if (due.length < DELETION_BATCH_SIZE) break;
+    if (due.length < DELETION_BATCH_SIZE) return { failed, behind: false };
   }
-  return failed;
+  return { failed, behind: true };
 }
 
 export type UploadRequest = { name: string; size: number; mime: string };
@@ -214,7 +215,9 @@ export async function startTrialUpload(
     headers: { "Content-Length": String(request.size), "Content-Type": mime },
     aws: { signQuery: true, allHeaders: true },
   });
-  // Space from files removed earlier may be free by now.
+  // Space from uploads abandoned or files removed earlier may be free by now. The workspace's own
+  // are queued here, so another's backlog in the daily sweep cannot keep them reserved.
+  await queueStaleUploads(scope, db, Date.now(), UPLOAD_GRACE_MS);
   await processDueDeletions(env, scope, db);
   const row = await reserveTrialFile(
     scope,
@@ -313,17 +316,21 @@ export async function removeResourceFiles(
 // The daily sweep (workers/app.ts, SPEC §6.2): carries out due deletions, then queues uploads never
 // confirmed or removed (a closed tab), whose objects go on the next run or the workspace's next
 // upload. At most `batches` batches of each, deletions first, so a backlog of one cannot hold up
-// the other. Throws when R2 refused any, so the cron run shows as failed.
+// the other; a queue that used up its batches is logged. Throws when R2 refused any, so the cron run shows as failed.
 export async function sweepStaleTrialUploads(
   env: TrialEnv,
   db: Db,
   now = Date.now(),
   batches = CRON_BATCHES,
 ) {
-  const failed = await processDueDeletions(env, PLATFORM_SCOPE, db, batches, now);
-  for (let i = 0; i < batches; i++) {
-    const queued = await queueStaleUploads(PLATFORM_SCOPE, db, now, UPLOAD_GRACE_MS);
-    if (queued < DELETION_BATCH_SIZE) break;
+  const { failed, behind } = await processDueDeletions(env, PLATFORM_SCOPE, db, batches, now);
+  if (behind) logError("uploads: sweep is behind", undefined, { queue: "due deletions", batches });
+  let queued = DELETION_BATCH_SIZE;
+  for (let i = 0; i < batches && queued >= DELETION_BATCH_SIZE; i++) {
+    queued = await queueStaleUploads(PLATFORM_SCOPE, db, now, UPLOAD_GRACE_MS);
+  }
+  if (queued >= DELETION_BATCH_SIZE) {
+    logError("uploads: sweep is behind", undefined, { queue: "stale uploads", batches });
   }
   if (failed > 0) throw new Error(`uploads: ${failed} deletion batches failed`);
 }

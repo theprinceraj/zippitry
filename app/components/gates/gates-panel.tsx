@@ -30,7 +30,7 @@ export type GatesPanelProps = { drafts: GateDraft[]; errors: GateErrors; notice?
 export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
   const full = drafts.length >= GATES_MAX;
   return (
-    <section aria-labelledby="gates-heading" className="grid gap-3">
+    <section aria-labelledby="gates-heading" className="grid grid-cols-1 gap-3">
       <h2 id="gates-heading" className="text-lg font-semibold">
         Gates
       </h2>
@@ -45,7 +45,7 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
           {notice}
         </p>
       )}
-      <Form method="post" key={JSON.stringify(drafts)} className="grid gap-3">
+      <Form method="post" key={JSON.stringify(drafts)} className="grid grid-cols-1 gap-3">
         <input type="hidden" name="intent" value="save-gates" />
         <input type="hidden" name="gate-count" value={drafts.length} />
         {/* First in the form, so pressing Enter in a field saves instead of moving a step. */}
@@ -55,11 +55,14 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
         {drafts.length === 0 ? (
           <p className="text-sm text-muted">No gates yet.</p>
         ) : (
-          <ol className="grid gap-3">
+          <ol className="grid grid-cols-1 gap-3">
             {drafts.map((draft, i) => {
               const field = fieldOf(draft.kind);
               return (
-                <li key={i} className="grid gap-2 rounded-md border border-border-strong p-3">
+                <li
+                  key={i}
+                  className="grid grid-cols-1 gap-2 rounded-md border border-border-strong p-3"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-medium">
                       {`Step ${i + 1}: ${GATE_LABELS[draft.kind]}`}
@@ -85,7 +88,7 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
                       it is theirs.
                     </p>
                   )}
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       type="submit"
                       name="op"

@@ -5,10 +5,10 @@
   "scripts": {
     "build": "react-router build",
     "dev": "react-router dev",
-    "typecheck": "wrangler types && react-router typegen && tsc -b",
+    "typecheck": "npm run cf-typegen && react-router typegen && tsc -b",
     "preview": "npm run build && vite preview",
-    "cf-typegen": "wrangler types",
-    "postinstall": "wrangler types",
+    "cf-typegen": "wrangler types --env-file=scripts/types.env",
+    "postinstall": "npm run cf-typegen",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test",
     "lint": "oxlint --type-aware --deny-warnings",
     "format": "oxfmt",
