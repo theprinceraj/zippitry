@@ -3,8 +3,14 @@ import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
 import type { Db } from "../db/client";
-import { type Blocks, resourceInsertSchema, resources, resourceUpdateSchema } from "../db/schema";
-import type { TenantScope } from "./scope";
+import {
+  type Blocks,
+  resourceInsertSchema,
+  resourcePosts,
+  resources,
+  resourceUpdateSchema,
+} from "../db/schema";
+import { scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 const resourceRows = scopedTable(resources, {
@@ -147,10 +153,21 @@ export async function setResourceStatus(
   return row;
 }
 
-// A hard delete (resources have no deleted_at); returns the deleted row, or undefined.
+// A hard delete (resources have no deleted_at); returns the deleted row, or undefined. The
+// post links go in the same batch (one transaction): foreign keys have no cascades (SPEC §5).
 export async function deleteResource(scope: TenantScope, db: Db, id: string) {
-  const [row] = await resourceRows.delete(scope, db, eq(resources.id, id));
-  return row;
+  const tenantId = scopeTenantId(scope);
+  if (tenantId === null) throw new TypeError("delete needs a tenant scope");
+  const [, rows] = await db.batch([
+    db
+      .delete(resourcePosts)
+      .where(and(eq(resourcePosts.tenantId, tenantId), eq(resourcePosts.resourceId, id))),
+    db
+      .delete(resources)
+      .where(and(eq(resources.tenantId, tenantId), eq(resources.id, id)))
+      .returning(),
+  ]);
+  return rows[0];
 }
 
 // The editor's autosave (SPEC §8). The write schema checks the block shape and size; undefined

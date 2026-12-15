@@ -331,6 +331,39 @@ export const resources = sqliteTable(
   ],
 );
 
+// What we know about a linked post, filled in later by a preview fetch; unused until then.
+export const postPreviewSchema = z.object({
+  title: z.string().max(300).optional(),
+  thumbnailUrl: z.url().max(2048).optional(),
+});
+export type PostPreview = z.infer<typeof postPreviewSchema>;
+
+export const resourcePosts = sqliteTable(
+  "resource_posts",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    resourceId: text("resource_id")
+      .notNull()
+      .references(() => resources.id),
+    platform: text("platform", { enum: SOCIAL_PLATFORMS }).notNull(),
+    postId: text("post_id").notNull(),
+    // The canonical URL (app/lib/post-url.ts), not the text the creator pasted.
+    url: text("url").notNull(),
+    preview: text("preview", { mode: "json" }).$type<PostPreview>(),
+    createdAt: createdAt(),
+  },
+  // One post links to one resource per workspace; the index leads with tenant_id, and the
+  // resource_id index serves the editor's list.
+  (t) => [
+    uniqueIndex("resource_posts_tenant_platform_post_unique").on(t.tenantId, t.platform, t.postId),
+    index("resource_posts_resource_idx").on(t.resourceId),
+    check("resource_posts_platform", oneOf(t.platform, SOCIAL_PLATFORMS)),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.
@@ -368,4 +401,10 @@ export const resourceUpdateSchema = createUpdateSchema(resources, {
   ...resourceOverrides,
   title: resourceTitle.optional(),
   slug: slug.optional(),
+});
+export const resourcePostInsertSchema = createInsertSchema(resourcePosts, {
+  preview: postPreviewSchema.nullable().optional(),
+});
+export const resourcePostUpdateSchema = createUpdateSchema(resourcePosts, {
+  preview: postPreviewSchema.nullable().optional(),
 });
