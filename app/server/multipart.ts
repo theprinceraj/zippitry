@@ -4,6 +4,8 @@
 // 7 days.
 import type { AwsClient } from "aws4fetch";
 
+import { logError } from "./log";
+
 export type Signer = { client: AwsClient; objectUrl: (key: string) => URL };
 
 // Files above this go up in parts.
@@ -117,12 +119,12 @@ export async function completeMultipart(
         body: `<CompleteMultipartUpload>${parts.join("")}</CompleteMultipartUpload>`,
       },
     );
-  } catch {
-    console.error("multipart: complete failed (R2 unreachable)");
+  } catch (error) {
+    logError("multipart: complete failed", error);
     return "retry";
   }
   if (res.ok || res.code === "NoSuchUpload") return "done";
-  console.error(`multipart: complete failed (${res.status} ${res.code})`);
+  logError("multipart: complete failed", undefined, { status: res.status, code: res.code });
   return res.status >= 500 || TRANSIENT_CODES.has(res.code ?? "") ? "retry" : "failed";
 }
 
@@ -131,8 +133,8 @@ export async function abortMultipart(signer: Signer, key: string, uploadId: stri
   try {
     const res = await send(signer, key, { uploadId }, { method: "DELETE" });
     if (res.ok || res.code === "NoSuchUpload") return;
-    console.error(`multipart: abort failed (${res.status} ${res.code})`);
-  } catch {
-    console.error("multipart: abort failed (R2 unreachable)");
+    logError("multipart: abort failed", undefined, { status: res.status, code: res.code });
+  } catch (error) {
+    logError("multipart: abort failed", error);
   }
 }

@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { siteContext } from "~/lib/site";
 import { readOnlyMessage } from "~/lib/workspace";
 import { getDb } from "~/server/db/client";
+import { isRateLimited } from "~/server/rate-limit";
 import { getResource } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
 import {
@@ -49,6 +50,10 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   const uploadId = field("uploadId");
   let result;
   if (intent === "start") {
+    if (await isRateLimited(env.UPLOAD_LIMITER, `upload:${tenant.id}`)) {
+      const error = "That is a lot of uploads at once. Wait a minute, then try again.";
+      return Response.json({ error }, { status: 429 });
+    }
     const size = field("size");
     result = await startTrialUpload(env, scope, db, resource.id, tenant.storageMode, {
       name: field("name"),
@@ -56,6 +61,8 @@ export async function action({ context, request, params }: Route.ActionArgs) {
       mime: field("mime"),
     });
   } else if (intent === "part") {
+    // Not rate limited: a fast connection can need hundreds of parts a minute, and only an upload
+    // that a limited `start` recorded has any.
     const part = field("partNumber");
     const partNumber = /^\d{1,5}$/.test(part) ? Number(part) : Number.NaN;
     const fileId = field("fileId");

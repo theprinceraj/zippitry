@@ -3,6 +3,7 @@ import { createRequestHandler, RouterContextProvider } from "react-router";
 import { routeHost, siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { serveImage } from "~/server/images";
+import { logError, newRequestId, withRequestId } from "~/server/log";
 import { deleteStaleSessions } from "~/server/repo/sessions";
 import {
   isCrossOriginMutation,
@@ -18,70 +19,96 @@ const requestHandler = createRequestHandler(
   import.meta.env.MODE,
 );
 
+async function handle(request: Request, env: Env): Promise<Response> {
+  // CSRF (SPEC §10), for every host and route.
+  if (isCrossOriginMutation(request)) {
+    return new Response("Forbidden", { status: 403 });
+  }
+
+  const url = new URL(request.url);
+  const route = routeHost(url.hostname, env.ROOT_DOMAIN);
+
+  if (route.kind === "redirect") {
+    url.hostname = route.to;
+    return Response.redirect(url.toString(), 301);
+  }
+  if (route.kind === "not-found") {
+    return new Response("Not Found", { status: 404 });
+  }
+  // Avatars and covers on every host (creator pages, OG crawlers), without a session lookup.
+  // A creator host serves only its own workspace's.
+  if (url.pathname.startsWith("/_img/")) return serveImage(request, env, route.site);
+
+  const context = new RouterContextProvider();
+  context.set(siteContext, route.site);
+  if (route.site.kind !== "dashboard") return requestHandler(request, context);
+
+  // Sessions live only on app.<root>: resolve the user and workspace once, before any loader runs.
+  // If D1 fails, the visitor is treated as signed out (keeping the cookie) instead of every
+  // dashboard URL answering 500.
+  let session: Awaited<ReturnType<typeof loadSession>>;
+  try {
+    session = await loadSession(getDb(env.DB), request);
+  } catch (error) {
+    logError("session lookup failed", error);
+    session = { user: null, tenant: null, setCookie: null };
+  }
+  context.set(userContext, session.user);
+  context.set(tenantContext, session.tenant);
+  const response = await requestHandler(request, context);
+  // A route that set the session cookie itself (sign-in, sign-out) wins over the refresh.
+  const routeSetsSession = response.headers
+    .getSetCookie()
+    .some((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  if (!session.setCookie || routeSetsSession) return response;
+  const refreshed = new Response(response.body, response);
+  refreshed.headers.append("Set-Cookie", session.setCookie);
+  return refreshed;
+}
+
 export default {
-  async fetch(request, env) {
-    // CSRF (SPEC §10), for every host and route.
-    if (isCrossOriginMutation(request)) {
-      return new Response("Forbidden", { status: 403 });
-    }
-
-    const url = new URL(request.url);
-    const route = routeHost(url.hostname, env.ROOT_DOMAIN);
-
-    if (route.kind === "redirect") {
-      url.hostname = route.to;
-      return Response.redirect(url.toString(), 301);
-    }
-    if (route.kind === "not-found") {
-      return new Response("Not Found", { status: 404 });
-    }
-    // Avatars and covers on every host (creator pages, OG crawlers), without a session lookup.
-    // A creator host serves only its own workspace's.
-    if (url.pathname.startsWith("/_img/")) return serveImage(request, env, route.site);
-
-    const context = new RouterContextProvider();
-    context.set(siteContext, route.site);
-    if (route.site.kind !== "dashboard") return requestHandler(request, context);
-
-    // Sessions live only on app.<root>: resolve the user and workspace once, before any loader runs.
-    // If D1 fails, the visitor is treated as signed out (keeping the cookie) instead of every
-    // dashboard URL answering 500.
-    let session: Awaited<ReturnType<typeof loadSession>>;
-    try {
-      session = await loadSession(getDb(env.DB), request);
-    } catch (error) {
-      console.error("session lookup failed", error);
-      session = { user: null, tenant: null, setCookie: null };
-    }
-    context.set(userContext, session.user);
-    context.set(tenantContext, session.tenant);
-    const response = await requestHandler(request, context);
-    // A route that set the session cookie itself (sign-in, sign-out) wins over the refresh.
-    const routeSetsSession = response.headers
-      .getSetCookie()
-      .some((c) => c.startsWith(`${SESSION_COOKIE}=`));
-    if (!session.setCookie || routeSetsSession) return response;
-    const refreshed = new Response(response.body, response);
-    refreshed.headers.append("Set-Cookie", session.setCookie);
-    return refreshed;
+  // Every answer names its request in `x-request-id`, the `requestId` of anything logged meanwhile
+  // (docs/runbooks/errors.md). A cached page repeats the id of the request that rendered it, which
+  // is harmless: the id says nothing about the visitor, and error answers are not cached publicly.
+  fetch(request, env) {
+    const requestId = newRequestId(request);
+    return withRequestId(requestId, async () => {
+      let response: Response;
+      try {
+        response = await handle(request, env);
+      } catch (error) {
+        logError("request failed", error);
+        response = new Response("Internal Server Error", {
+          status: 500,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
+      // A copy, because some responses (Response.redirect) have immutable headers.
+      const identified = new Response(response.body, response);
+      identified.headers.set("x-request-id", requestId);
+      return identified;
+    });
   },
 
   // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
   // of soft-deleted users (SPEC §10), and trial uploads never confirmed or
   // removed earlier (SPEC §6.2).
-  async scheduled(controller, env) {
-    const db = getDb(env.DB);
-    // Each sweep runs even if the other fails; the first failure is rethrown so the run shows
-    // as failed.
-    const results = await Promise.allSettled([
-      deleteStaleSessions(db, controller.scheduledTime),
-      sweepStaleTrialUploads(env, db, controller.scheduledTime),
-    ]);
-    const labels = ["session sweep failed", "upload sweep failed"];
-    results.forEach((result, i) => {
-      if (result.status === "rejected") console.error(labels[i], result.reason);
+  scheduled(controller, env) {
+    return withRequestId(newRequestId(), async () => {
+      const db = getDb(env.DB);
+      // Each sweep runs even if the other fails; the first failure is thrown so the run shows
+      // as failed.
+      const results = await Promise.allSettled([
+        deleteStaleSessions(db, controller.scheduledTime),
+        sweepStaleTrialUploads(env, db, controller.scheduledTime),
+      ]);
+      const labels = ["session sweep failed", "upload sweep failed"];
+      results.forEach((result, i) => {
+        if (result.status === "rejected") logError(labels[i], result.reason);
+      });
+      const failed = results.findIndex((result) => result.status === "rejected");
+      // Not the error itself: Cloudflare records what is thrown here unredacted.
+      if (failed >= 0) throw new Error(labels[failed]);
     });
-    const failed = results.find((result) => result.status === "rejected");
-    if (failed) throw failed.reason;
   },
 } satisfies ExportedHandler<Env>;

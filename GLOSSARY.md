@@ -60,6 +60,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "subscriber", "signup", "contact".
 - Resolved ambiguity: deleting a resource keeps its leads, detached and with the resource's title at that moment (owner's decision, 2026-12-15, #26).
 
+## Report
+- Definition: a visitor's anonymous message to us that a creator's page or one of its resources breaks the rules; a row in `reports`, sent from `<handle>.<root>/report`.
+- Boundary: for admins only. The creator is not told about it, and nothing that identifies the visitor is stored.
+- Avoid: "flag", "complaint", "ticket".
+- Resolved ambiguity: deleting a resource keeps its reports, detached and with the resource's title at that moment, as with leads (#42).
+
 ## Lock badge
 - Definition: the "Locked" marker on a resource card on a creator's profile, shown when the resource has at least one gate.
 - Boundary: says the resource has gates, not whether this visitor has unlocked it; the profile is the same for every visitor.

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getDb } from "~/server/db/client";
-import { files, users } from "~/server/db/schema";
+import { files, tenants, users } from "~/server/db/schema";
 import {
   abortMultipart,
   completeMultipart,
@@ -21,7 +21,12 @@ import { createResource } from "~/server/repo/resources";
 import { tenantScope } from "~/server/repo/scope";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
-import { signUpload } from "~/server/uploads";
+import {
+  signAndReserve,
+  signUpload,
+  sweepStaleTrialUploads,
+  UPLOAD_GRACE_MS,
+} from "~/server/uploads";
 
 const db = getDb(env.DB);
 const APP = "http://app.localhost";
@@ -165,7 +170,13 @@ describe("completing and aborting", () => {
     const log = quiet();
     mockR2(s3Error("InternalError"), 200);
     expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe("retry");
-    expect(log).toHaveBeenCalledWith("multipart: complete failed (200 InternalError)");
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "multipart: complete failed",
+        status: 200,
+        code: "InternalError",
+      }),
+    );
     // Already completed, or aborted: the HEAD after it decides.
     mockR2(s3Error("NoSuchUpload"), 404);
     expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe("done");
@@ -218,9 +229,58 @@ async function uploading(size = SIZE) {
     const json: { url?: string; file?: unknown; error?: string } = await res.json();
     return { status: res.status, json };
   };
-  return { file, post };
+  return { tenantId: tenant.id, scope, resource, file, post };
 }
 const fileRow = async (id: string) => (await db.select().from(files).where(eq(files.id, id)))[0];
+
+const bytesUsed = async (tenantId: string) =>
+  (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0].trialBytesUsed;
+
+const request = (resourceId: string) => {
+  const id = crypto.randomUUID();
+  return { id, resourceId, objectKey: `k/${id}`, name: "big.zip", size: SIZE, mime: "a/b" };
+};
+
+describe("reserving a multipart upload", () => {
+  it("reserves nothing when R2 does not create the upload", async () => {
+    const { tenantId, scope, resource } = await uploading();
+    const row = request(resource.id);
+    mockR2(s3Error("InternalError"), 500);
+    await expect(signAndReserve(signer, scope, db, row, SIZE)).rejects.toThrow("create failed");
+    expect(await fileRow(row.id)).toBeUndefined();
+    expect(await bytesUsed(tenantId)).toBe(0);
+  });
+
+  it("aborts the upload when the reservation is refused or fails, and only then", async () => {
+    const { tenantId, scope, resource } = await uploading();
+    const sent = mockR2(CREATED);
+    const methods = () => sent.splice(0).map((r) => r.method);
+    const refused = request(resource.id);
+    expect(await signAndReserve(signer, scope, db, refused, SIZE - 1)).toBeNull();
+    expect(sent[1].url.searchParams.get("uploadId")).toBe("up-1");
+    expect(methods()).toEqual(["POST", "DELETE"]);
+    // The resource was deleted meanwhile, so the insert fails.
+    const orphan = request(crypto.randomUUID());
+    await expect(signAndReserve(signer, scope, db, orphan, SIZE)).rejects.toThrow("FOREIGN KEY");
+    expect(methods()).toEqual(["POST", "DELETE"]);
+    expect(await bytesUsed(tenantId)).toBe(0);
+
+    const row = request(resource.id);
+    expect(await signAndReserve(signer, scope, db, row, SIZE)).toMatchObject({ uploadId: "up-1" });
+    expect(methods()).toEqual(["POST"]);
+    expect(await bytesUsed(tenantId)).toBe(SIZE);
+
+    // Abandoned: the sweep queues it, deletes what a late complete may have written, and gives
+    // the bytes back.
+    const later = Date.now() + UPLOAD_GRACE_MS + 1000;
+    await env.TRIAL_BUCKET.put(row.objectKey, "joined");
+    await sweepStaleTrialUploads(env, db, later);
+    expect(await fileRow(row.id)).toBeUndefined();
+    await sweepStaleTrialUploads(env, db, later);
+    expect(await env.TRIAL_BUCKET.head(row.objectKey)).toBeNull();
+    expect(await bytesUsed(tenantId)).toBe(0);
+  });
+});
 
 describe("POST /resources/:id/files for a multipart upload", () => {
   it("signs parts for the key of the tenant's own file", async () => {
@@ -230,6 +290,9 @@ describe("POST /resources/:id/files for a multipart upload", () => {
     expect(status).toBe(200);
     expect(new URL(json.url!).pathname).toBe(`/zippitry-trial-local/${file.objectKey}`);
     expect(json.url).not.toContain("test-secret-access-key");
+    // Only `start` is rate limited: a long upload must never run into the limit.
+    vi.spyOn(env.UPLOAD_LIMITER, "limit").mockResolvedValue({ success: false });
+    expect((await post(part)).status).toBe(200);
     for (const bad of [{ partNumber: "6" }, { partNumber: "1e0" }, { uploadId: "a b" }]) {
       expect((await post({ ...part, ...bad })).status).toBe(400);
     }
