@@ -1,0 +1,282 @@
+import { AwsClient } from "aws4fetch";
+import { env, exports } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { getDb } from "~/server/db/client";
+import { files, users } from "~/server/db/schema";
+import {
+  abortMultipart,
+  completeMultipart,
+  createMultipart,
+  MULTIPART_THRESHOLD_BYTES,
+  parseEtags,
+  PART_SIZE_BYTES,
+  PART_URL_TTL_SECONDS,
+  partCount,
+  signPart,
+} from "~/server/multipart";
+import { createFile } from "~/server/repo/files";
+import { createResource } from "~/server/repo/resources";
+import { tenantScope } from "~/server/repo/scope";
+import { createTenant } from "~/server/repo/tenants";
+import { startSession } from "~/server/session";
+import { signUpload } from "~/server/uploads";
+
+const db = getDb(env.DB);
+const APP = "http://app.localhost";
+const MB = 1024 * 1024;
+const SIZE = 150 * MB; // five parts: four of 32 MiB and one of 22 MiB
+const ETAGS = JSON.stringify(["a1", "b2", "c3", "d4", "e5"].map((etag) => `"${etag}"`));
+
+const client = new AwsClient({
+  accessKeyId: "test-access-key-id",
+  secretAccessKey: "test-secret-access-key",
+  service: "s3",
+  region: "auto",
+});
+const signer = { client, objectUrl: (key: string) => new URL(`https://r2.test/bucket/${key}`) };
+
+const CREATED =
+  "<InitiateMultipartUploadResult><UploadId>up-1</UploadId></InitiateMultipartUploadResult>";
+const s3Error = (code: string) => `<?xml version="1.0"?>\n<Error><Code>${code}</Code></Error>`;
+
+// Stands in for R2's S3 API: answers every request the same and records it.
+function mockR2(body: string | null, status = 200) {
+  const sent: { method: string; url: URL; headers: Headers; body: string }[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    sent.push({
+      method: request.method,
+      url: new URL(request.url),
+      headers: request.headers,
+      body: await request.text(),
+    });
+    return new Response(body, { status });
+  });
+  return sent;
+}
+const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
+afterEach(() => vi.restoreAllMocks());
+
+describe("signUpload", () => {
+  it("starts a multipart upload only above 100 MB", async () => {
+    const sent = mockR2(CREATED);
+    const single = await signUpload(signer, "k", MULTIPART_THRESHOLD_BYTES, "video/mp4");
+    expect(single).toHaveProperty("url");
+    expect(sent).toHaveLength(0);
+
+    const parts = await signUpload(signer, "k", MULTIPART_THRESHOLD_BYTES + 1, "video/mp4");
+    expect(parts).toEqual({ uploadId: "up-1", partSize: PART_SIZE_BYTES });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].method).toBe("POST");
+    expect(sent[0].url.href).toBe("https://r2.test/bucket/k?uploads=");
+    expect(sent[0].headers.get("Content-Type")).toBe("video/mp4");
+    expect(sent[0].headers.get("Authorization")).toContain("AWS4-HMAC-SHA256");
+  });
+
+  it("fits R2's part limits at the 2 GB file limit", () => {
+    expect(PART_SIZE_BYTES).toBeGreaterThanOrEqual(5 * MB);
+    expect(partCount(2 * 1024 * MB)).toBeLessThanOrEqual(10_000);
+  });
+
+  it("throws, without the signed URL, when R2 gives no usable upload ID", async () => {
+    for (const [body, status] of [
+      [s3Error("AccessDenied"), 403],
+      ["<UploadId>a&lt;b</UploadId>", 200],
+      ["", 200],
+    ] as const) {
+      mockR2(body, status);
+      await expect(createMultipart(signer, "k", "a/b")).rejects.toThrow(
+        /^multipart: create failed \(\d+ [\w ]+\)$/,
+      );
+    }
+  });
+});
+
+describe("signPart", () => {
+  it("signs the host, the part's exact length, its number and the upload ID", async () => {
+    for (const [partNumber, length] of [
+      [1, PART_SIZE_BYTES],
+      [5, 22 * MB],
+    ]) {
+      const signed = new URL((await signPart(signer, "k", "up/+=1", SIZE, partNumber))!);
+      const q = signed.searchParams;
+      expect(q.get("partNumber")).toBe(String(partNumber));
+      expect(q.get("uploadId")).toBe("up/+=1");
+      expect(q.get("X-Amz-Expires")).toBe(String(PART_URL_TTL_SECONDS));
+      expect(q.get("X-Amz-SignedHeaders")).toBe("content-length;host");
+
+      // As R2 does: sign again what the request carries and compare.
+      const resign = async (contentLength: number, change: Record<string, string> = {}) => {
+        const url = signer.objectUrl("k");
+        for (const name of ["partNumber", "uploadId", "X-Amz-Expires"]) {
+          url.searchParams.set(name, change[name] ?? q.get(name)!);
+        }
+        const again = await client.sign(url, {
+          method: "PUT",
+          headers: { "Content-Length": String(contentLength) },
+          aws: { signQuery: true, allHeaders: true, datetime: q.get("X-Amz-Date")! },
+        });
+        return new URL(again.url).searchParams.get("X-Amz-Signature");
+      };
+      const signature = q.get("X-Amz-Signature");
+      expect(await resign(length)).toBe(signature);
+      expect(await resign(length + 1)).not.toBe(signature);
+      expect(await resign(length, { partNumber: "2" })).not.toBe(signature);
+      expect(await resign(length, { uploadId: "other" })).not.toBe(signature);
+    }
+  });
+
+  it("refuses a part the file does not have", async () => {
+    for (const partNumber of [0, 6, 1.5, Number.NaN]) {
+      expect(await signPart(signer, "k", "up-1", SIZE, partNumber)).toBeNull();
+    }
+  });
+});
+
+describe("completing and aborting", () => {
+  it("accepts only one plain ETag for every part", () => {
+    expect(parseEtags(ETAGS, SIZE)).toEqual(["a1", "b2", "c3", "d4", "e5"]);
+    for (const bad of [
+      "",
+      "{}",
+      "[1,2,3,4,5]",
+      '["a","b","c","d"]',
+      '["a","b","c","d","e","f"]',
+      '["a","b","c","d",""]',
+      '["a","b","c","d","</ETag>"]',
+      JSON.stringify(["a", "b", "c", "d", "e".repeat(129)]),
+      `${ETAGS}${" ".repeat(1000)}`,
+    ]) {
+      expect(parseEtags(bad, SIZE)).toBeNull();
+    }
+  });
+
+  it("sends the numbered ETags, and takes an error inside a 200 as a failure", async () => {
+    const sent = mockR2("<CompleteMultipartUploadResult/>");
+    expect(await completeMultipart(signer, "k", "up-1", ["a1", "b2"])).toBe(true);
+    expect(sent[0].method).toBe("POST");
+    expect(sent[0].url.href).toBe("https://r2.test/bucket/k?uploadId=up-1");
+    expect(sent[0].body).toBe(
+      '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"a1"</ETag></Part>' +
+        '<Part><PartNumber>2</PartNumber><ETag>"b2"</ETag></Part></CompleteMultipartUpload>',
+    );
+    const log = quiet();
+    mockR2(s3Error("InternalError"), 200);
+    expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe(false);
+    expect(log).toHaveBeenCalledWith("multipart: complete failed (200 InternalError)");
+    // Already completed, or aborted: the HEAD after it decides.
+    mockR2(s3Error("NoSuchUpload"), 404);
+    expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe(true);
+  });
+
+  it("aborts, taking an unknown upload as done and only logging a failure", async () => {
+    const log = quiet();
+    const sent = mockR2(null, 204);
+    await abortMultipart(signer, "k", "up-1");
+    expect(sent[0].method).toBe("DELETE");
+    expect(sent[0].url.href).toBe("https://r2.test/bucket/k?uploadId=up-1");
+    mockR2(s3Error("NoSuchUpload"), 404);
+    await abortMultipart(signer, "k", "up-1");
+    expect(log).not.toHaveBeenCalled();
+    mockR2(s3Error("InternalError"), 500);
+    await abortMultipart(signer, "k", "up-1");
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("down"));
+    await abortMultipart(signer, "k", "up-1");
+    expect(log).toHaveBeenCalledTimes(2);
+  });
+});
+
+// A workspace with an upload of `size` bytes in progress. Inserted directly: the trial quota
+// refuses a `start` this large.
+async function uploading(size = SIZE) {
+  const [user] = await db.insert(users).values({ name: "Creator" }).returning();
+  const tenant = await createTenant(
+    { db, kv: env.KV },
+    { ownerUserId: user.id, handle: `m-${user.id.slice(-12)}`, displayName: "C" },
+  );
+  const cookie = (await startSession(db, user.id)).split(";")[0];
+  const scope = tenantScope(tenant.id);
+  const resource = await createResource(scope, db, { title: "My Guide" });
+  const file = await createFile(scope, db, {
+    resourceId: resource.id,
+    location: "trial",
+    objectKey: `tenants/${tenant.id}/files/x/big.zip`,
+    name: "big.zip",
+    size,
+    mime: "application/zip",
+  });
+  const post = async (fields: Record<string, string>) => {
+    const body = new FormData();
+    for (const [name, value] of Object.entries(fields)) body.append(name, value);
+    const res = await exports.default.fetch(`${APP}/resources/${resource.id}/files`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body,
+    });
+    const json: { url?: string; file?: unknown; error?: string } = await res.json();
+    return { status: res.status, json };
+  };
+  return { file, post };
+}
+const fileRow = async (id: string) => (await db.select().from(files).where(eq(files.id, id)))[0];
+
+describe("POST /resources/:id/files for a multipart upload", () => {
+  it("signs parts for the key of the tenant's own file", async () => {
+    const { file, post } = await uploading();
+    const part = { intent: "part", fileId: file.id, uploadId: "up-1", partNumber: "2" };
+    const { status, json } = await post(part);
+    expect(status).toBe(200);
+    expect(new URL(json.url!).pathname).toBe(`/zippitry-trial-local/${file.objectKey}`);
+    expect(json.url).not.toContain("test-secret-access-key");
+    for (const bad of [{ partNumber: "6" }, { partNumber: "1e0" }, { uploadId: "a b" }]) {
+      expect((await post({ ...part, ...bad })).status).toBe(400);
+    }
+    const other = await uploading();
+    expect((await other.post(part)).status).toBe(404);
+    const small = await uploading(10);
+    expect((await small.post({ ...part, fileId: small.file.id })).status).toBe(400);
+  });
+
+  it("joins the parts, then confirms the file by HEAD", async () => {
+    const { file, post } = await uploading();
+    const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+    const sent = mockR2("<CompleteMultipartUploadResult/>");
+    expect((await post({ ...complete, etags: '["a1"]' })).status).toBe(400);
+    expect(sent).toHaveLength(0);
+    // R2 said yes, but no object is there.
+    expect((await post(complete)).status).toBe(409);
+    expect(sent[0].url.pathname).toBe(`/zippitry-trial-local/${file.objectKey}`);
+
+    await env.TRIAL_BUCKET.put(file.objectKey, "joined");
+    expect(await post(complete)).toEqual({
+      status: 200,
+      json: { file: { id: file.id, name: "big.zip", size: 6 } },
+    });
+    expect(await fileRow(file.id)).toMatchObject({ status: "ready", size: 6 });
+  });
+
+  it("leaves the file unconfirmed when R2 cannot join the parts", async () => {
+    quiet();
+    const { file, post } = await uploading();
+    mockR2(s3Error("InvalidPart"), 400);
+    const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+    expect((await post(complete)).status).toBe(409);
+    expect(await fileRow(file.id)).toMatchObject({ status: "uploading" });
+  });
+
+  it("aborts the upload when the file is removed, even if R2 refuses", async () => {
+    quiet();
+    for (const status of [204, 500]) {
+      const { file, post } = await uploading();
+      const sent = mockR2(null, status);
+      const res = await post({ intent: "remove", fileId: file.id, uploadId: "up-1" });
+      expect(res.status).toBe(200);
+      expect(sent.map((r) => [r.method, r.url.searchParams.get("uploadId")])).toEqual([
+        ["DELETE", "up-1"],
+      ]);
+      expect(await fileRow(file.id)).toBeUndefined();
+    }
+  });
+});

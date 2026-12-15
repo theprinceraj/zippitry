@@ -8,6 +8,17 @@ import type { Db } from "./db/client";
 import { uuidv7 } from "./db/ids";
 import { FILE_NAME_MAX } from "./db/schema";
 import {
+  abortMultipart,
+  completeMultipart,
+  createMultipart,
+  isUploadId,
+  MULTIPART_THRESHOLD_BYTES,
+  parseEtags,
+  PART_SIZE_BYTES,
+  type Signer,
+  signPart,
+} from "./multipart";
+import {
   createFile,
   deleteFile,
   DELETION_BATCH_SIZE,
@@ -164,7 +175,30 @@ async function processDueDeletions(env: TrialEnv, scope: Scope, db: Db, now = Da
 }
 
 export type UploadRequest = { name: string; size: number; mime: string };
-type StartedUpload = { ok: true; fileId: string; url: string; headers: Record<string, string> };
+type SignedUpload =
+  | { url: string; headers: Record<string, string> }
+  | { uploadId: string; partSize: number };
+type StartedUpload = { ok: true; fileId: string } & SignedUpload;
+
+// How the browser sends a file of `size` bytes: one PUT, or parts above the multipart threshold.
+export async function signUpload(
+  signer: Signer,
+  key: string,
+  size: number,
+  mime: string,
+): Promise<SignedUpload> {
+  if (size > MULTIPART_THRESHOLD_BYTES) {
+    return { uploadId: await createMultipart(signer, key, mime), partSize: PART_SIZE_BYTES };
+  }
+  const url = signer.objectUrl(key);
+  url.searchParams.set("X-Amz-Expires", String(UPLOAD_URL_TTL_SECONDS));
+  const signed = await signer.client.sign(url, {
+    method: "PUT",
+    headers: { "Content-Length": String(size), "Content-Type": mime },
+    aws: { signQuery: true, allHeaders: true },
+  });
+  return { url: signed.url, headers: { "Content-Type": mime } };
+}
 
 // Reserves the declared size against the quota, records the file as `uploading` and signs a PUT
 // for exactly that size and type: R2 refuses a body of another length, so the reservation is the
@@ -215,14 +249,7 @@ export async function startTrialUpload(
       size: request.size,
       mime,
     });
-    const url = signer.objectUrl(key);
-    url.searchParams.set("X-Amz-Expires", String(UPLOAD_URL_TTL_SECONDS));
-    const signed = await signer.client.sign(url, {
-      method: "PUT",
-      headers: { "Content-Length": String(request.size), "Content-Type": mime },
-      aws: { signQuery: true, allHeaders: true },
-    });
-    return { ok: true, fileId, url: signed.url, headers: { "Content-Type": mime } };
+    return { ok: true, fileId, ...(await signUpload(signer, key, request.size, mime)) };
   } catch (error) {
     await deleteFile(scope, db, fileId);
     await releaseTrialBytes(scope, db, request.size);
@@ -233,18 +260,54 @@ export async function startTrialUpload(
 type FileRow = NonNullable<Awaited<ReturnType<typeof getFile>>>;
 const publicFile = (row: FileRow) => ({ id: row.id, name: row.name, size: row.size });
 
-// After the browser's PUT: a HEAD gives the real size, which replaces the reservation. An object
-// past the quota is removed like any other file (SPEC §6.2).
+// Signs the PUT of one part of a multipart upload, asked for just before the part is sent so a
+// slow upload does not outlive its URLs. The key comes from the file's row, never the browser.
+export async function signTrialPart(
+  env: TrialEnv,
+  scope: TenantScope,
+  db: Db,
+  resourceId: string,
+  fileId: string,
+  uploadId: string,
+  partNumber: number,
+): Promise<{ ok: true; url: string } | Failure> {
+  const file = await getFile(scope, db, fileId);
+  if (!file || file.resourceId !== resourceId || file.status !== "uploading") {
+    return failure(404, "This upload no longer exists.");
+  }
+  if (file.size <= MULTIPART_THRESHOLD_BYTES || !isUploadId(uploadId)) {
+    return failure(400, "This file is not uploaded in parts.");
+  }
+  const signer = trialSigner(env);
+  if (!signer) return failure(503, NOT_CONFIGURED);
+  const url = await signPart(signer, file.objectKey, uploadId, file.size, partNumber);
+  return url ? { ok: true, url } : failure(400, "This file has no such part.");
+}
+
+// After the browser's PUT, or its parts, which are joined first: a HEAD gives the real size, which
+// replaces the reservation. An object past the quota is removed like any other file (SPEC §6.2).
 export async function completeTrialUpload(
   env: TrialEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
   fileId: string,
+  parts?: { uploadId: string; etags: string },
 ): Promise<{ ok: true; file: ReturnType<typeof publicFile> } | Failure> {
   const file = await getFile(scope, db, fileId);
   if (!file || file.resourceId !== resourceId) return failure(404, "This upload no longer exists.");
   if (file.status === "ready") return { ok: true, file: publicFile(file) };
+  if (parts) {
+    const etags = parseEtags(parts.etags, file.size);
+    if (file.size <= MULTIPART_THRESHOLD_BYTES || !isUploadId(parts.uploadId) || !etags) {
+      return failure(400, "The list of uploaded parts is not valid. Try uploading the file again.");
+    }
+    const signer = trialSigner(env);
+    if (!signer) return failure(503, NOT_CONFIGURED);
+    if (!(await completeMultipart(signer, file.objectKey, parts.uploadId, etags))) {
+      return failure(409, "Storage could not put the file together. Try uploading it again.");
+    }
+  }
   const head = await env.TRIAL_BUCKET.head(file.objectKey);
   if (!head) return failure(409, "The file did not reach storage. Try uploading it again.");
   // Only the first confirm moves the row to ready, so the quota is adjusted once.
@@ -292,16 +355,22 @@ export async function trialDownloadUrl(
 }
 
 // Cancels an upload or removes an uploaded file. It leaves the list at once; its object and its
-// quota share go once the upload URL can no longer write it, which may be now.
+// quota share go once the upload URL can no longer write it, which may be now. `uploadId` is given
+// for an unfinished multipart upload, whose parts are dropped.
 export async function removeTrialFile(
   env: TrialEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
   fileId: string,
+  uploadId?: string,
 ): Promise<{ ok: true } | Failure> {
   const file = await getFile(scope, db, fileId);
   if (!file || file.resourceId !== resourceId) return failure(404, "This file no longer exists.");
+  if (uploadId && isUploadId(uploadId) && file.status === "uploading") {
+    const signer = trialSigner(env);
+    if (signer) await abortMultipart(signer, file.objectKey, uploadId);
+  }
   await queueFileDeletion(scope, db, fileId, UPLOAD_GRACE_MS);
   await processDueDeletions(env, scope, db);
   return { ok: true };
