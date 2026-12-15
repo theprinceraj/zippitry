@@ -90,7 +90,7 @@ describe("gateStep", () => {
       { type: "like", platform: "youtube", url: "https://youtu.be/xyz" },
       { type: "like", platform: "x", url: "https://x.com/maker" },
     ];
-    const hrefs = gates.map((gate) => gateStep(gate).href);
+    const hrefs = gates.map((gate) => gateStep(gate)).map((step) => "href" in step && step.href);
     expect(hrefs).toEqual([
       "https://x.com/intent/follow?screen_name=maker",
       "https://x.com/intent/like?tweet_id=12345",
@@ -112,8 +112,8 @@ describe("gateStep", () => {
       "Subscribe on YouTube",
     ]);
     expect(gateStep({ type: "email" })).toEqual({
+      type: "email",
       label: "Enter your email address",
-      href: null,
     });
   });
 });
@@ -122,7 +122,7 @@ describe("gateStep on a broken stored link", () => {
   it("gives no link instead of throwing or passing it on", () => {
     for (const platform of ["x", "instagram", "tiktok", "youtube"] as const) {
       for (const url of ["not a url", "", "javascript:alert(1)", "http://x.com/a/status/1"]) {
-        expect(gateStep({ type: "like", platform, url }).href).toBeNull();
+        expect(gateStep({ type: "like", platform, url })).toMatchObject({ href: null });
       }
     }
   });
@@ -293,17 +293,6 @@ describe("the gate modal on /r/:slug", () => {
     await updateTenant(scope, ctx, { status: "suspended" });
     const res = await unlock(handle, "guide");
     expect(res.status).toBe(451);
-    expect(res.headers.get("Set-Cookie")).toBeNull();
-  });
-
-  it("leaves a resource with an email step locked until email gates exist", async () => {
-    const { handle, scope } = await creator();
-    await resource(scope, "Guide", [HONOR[0], { type: "email" }]);
-    const html = await (await visit(handle, "/r/guide")).text();
-    expect(html).toContain("Not available yet");
-    expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>Unlock</);
-    const res = await unlock(handle, "guide", [0, 1]);
-    expect(res.status).toBe(409);
     expect(res.headers.get("Set-Cookie")).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import type { Db } from "../db/client";
 import {
   type Blocks,
   resourceInsertSchema,
+  leads,
   resourcePosts,
   resources,
   resourceUpdateSchema,
@@ -154,11 +155,12 @@ export async function setResourceStatus(
 }
 
 // A hard delete (resources have no deleted_at); returns the deleted row, or undefined. The
-// post links go in the same batch (one transaction): foreign keys have no cascades (SPEC §5).
+// post links and leads go in the same batch (one transaction): foreign keys have no cascades (SPEC §5).
 export async function deleteResource(scope: TenantScope, db: Db, id: string) {
   const tenantId = scopeTenantId(scope);
   if (tenantId === null) throw new TypeError("delete needs a tenant scope");
-  const [, rows] = await db.batch([
+  const [, , rows] = await db.batch([
+    db.delete(leads).where(and(eq(leads.tenantId, tenantId), eq(leads.resourceId, id))),
     db
       .delete(resourcePosts)
       .where(and(eq(resourcePosts.tenantId, tenantId), eq(resourcePosts.resourceId, id))),

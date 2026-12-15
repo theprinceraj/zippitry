@@ -503,8 +503,8 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             <Form method="post" className="mt-2 grid justify-items-start gap-2">
               <input type="hidden" name="intent" value="delete" />
               <p className="text-sm text-muted">
-                This deletes the resource, its cover, its files and its post links for good. It
-                cannot be undone.
+                This deletes the resource, its cover, its files, its post links and the emails
+                collected by its email gate for good. It cannot be undone.
               </p>
               <Button type="submit" variant="secondary">
                 Yes, delete it

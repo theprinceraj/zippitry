@@ -421,6 +421,28 @@ export const fileDeletions = sqliteTable(
   ],
 );
 
+// Emails given at a resource's email gate: personal data, never logged. Unverified (SPEC §7).
+export const leads = sqliteTable(
+  "leads",
+  {
+    id: id(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    resourceId: text("resource_id")
+      .notNull()
+      .references(() => resources.id),
+    email: text("email").notNull(),
+    createdAt: createdAt(),
+  },
+  // The unique index leads with tenant_id; the resource_id index serves the foreign key when a
+  // resource is deleted.
+  (t) => [
+    uniqueIndex("leads_tenant_resource_email_unique").on(t.tenantId, t.resourceId, t.email),
+    index("leads_resource_idx").on(t.resourceId),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.
@@ -474,3 +496,7 @@ export const fileUpdateSchema = createUpdateSchema(files, {
   name: fileOverrides.name.optional(),
   size: fileOverrides.size.optional(),
 });
+// Format only: nobody checks that the address exists or is the visitor's. 254 is SMTP's limit.
+export const leadEmailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+export const leadInsertSchema = createInsertSchema(leads, { email: leadEmailSchema });
+export const leadUpdateSchema = createUpdateSchema(leads, { email: leadEmailSchema.optional() });

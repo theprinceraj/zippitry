@@ -11,8 +11,9 @@ X_CLIENT_SECRET=
 GOOGLE_CLIENT_SECRET=
 CLOUDFLARE_CLIENT_SECRET=
 
-# Turnstile (email gate, post-link match, report form)
-TURNSTILE_SECRET_KEY=
+# Turnstile (email gate, post-link match, report form). This is Cloudflare's published test
+# secret, which accepts the test widget locally; the Worker refuses it outside localhost.
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 
 # S3 API keys for our trial R2 bucket (presigned uploads/downloads): an R2 API token with Object
 # Read & Write on that bucket, and the Cloudflare account ID that holds it. Without all three,
