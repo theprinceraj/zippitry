@@ -9,6 +9,7 @@ import { getDb } from "~/server/db/client";
 import { sessions, users } from "~/server/db/schema";
 import {
   createSession,
+  deleteStaleSessions,
   findSession,
   hashSessionToken,
   SESSION_TTL_MS,
@@ -220,6 +221,43 @@ describe("scheduled session sweep", () => {
     expect(await sessionRow(live.token)).toBeDefined();
     expect(await sessionRow(expired.token)).toBeUndefined();
     expect(await sessionRow(deleted.token)).toBeUndefined();
+  });
+
+  it("deletes in batches until fewer than a batch remain", async () => {
+    const now = Date.now();
+    const user = await newUser();
+    const expired = [];
+    for (let i = 0; i < 5; i++)
+      expired.push(await createSession(db, user.id, now - SESSION_TTL_MS - 1));
+    const live = await createSession(db, user.id, now);
+    const prepare = vi.spyOn(env.DB, "prepare");
+    await deleteStaleSessions(db, now, 2);
+    const deletes = prepare.mock.calls.filter(([sql]) => /^delete from "sessions"/i.test(sql));
+    prepare.mockRestore();
+    // 2 + 2 + 1: the last batch is short, which ends the loop.
+    expect(deletes).toHaveLength(3);
+    for (const s of expired) expect(await sessionRow(s.token)).toBeUndefined();
+    expect(await sessionRow(live.token)).toBeDefined();
+  });
+
+  it("logs and rethrows when the sweep fails", async () => {
+    const failure = new Error("D1 down");
+    const prepare = vi.spyOn(env.DB, "prepare").mockImplementation(() => {
+      throw failure;
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(
+        worker.scheduled(
+          createScheduledController({ scheduledTime: Date.now(), cron: "0 3 * * *" }),
+          env,
+        ),
+      ).rejects.toBe(failure);
+      expect(log).toHaveBeenCalledWith("session sweep failed", failure);
+    } finally {
+      prepare.mockRestore();
+      log.mockRestore();
+    }
   });
 });
 

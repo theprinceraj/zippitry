@@ -68,6 +68,11 @@ export default {
   // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
   // of soft-deleted users (SPEC §10).
   async scheduled(controller, env) {
-    await deleteStaleSessions(getDb(env.DB), controller.scheduledTime);
+    try {
+      await deleteStaleSessions(getDb(env.DB), controller.scheduledTime);
+    } catch (error) {
+      console.error("session sweep failed", error);
+      throw error;
+    }
   },
 } satisfies ExportedHandler<Env>;
