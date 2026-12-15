@@ -1,3 +1,5 @@
+import { type ReactNode, useState } from "react";
+
 import { BlockRenderer } from "~/components/blocks/block-renderer";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 
@@ -16,8 +18,20 @@ export type ResourceViewData = {
 };
 
 // `<handle>.<root>/r/:slug` (SPEC §8), and the owner's preview of it on the dashboard.
-export function ResourceView({ view, preview }: { view: ResourceViewData; preview?: boolean }) {
+// `gate` is the gate modal, shown below the blocks while the resource is locked.
+export function ResourceView({
+  view,
+  preview,
+  gate,
+}: {
+  view: ResourceViewData;
+  preview?: boolean;
+  gate?: ReactNode;
+}) {
   const { creator, profileHref, title, summary, coverKey, blocks, unlocked } = view;
+  // Shown locked first and unlocked now (the gate modal's post, then revalidation): reveal the
+  // blocks. A page that loads unlocked does not animate.
+  const [loadedLocked] = useState(!unlocked);
   return (
     <main className="mx-auto max-w-2xl px-4 py-8 sm:px-8">
       {preview && (
@@ -61,9 +75,10 @@ export function ResourceView({ view, preview }: { view: ResourceViewData; previe
             className="mt-6 aspect-video w-full rounded-xl border border-border object-cover"
           />
         )}
-        <div className="mt-6">
+        <div className={`mt-6 ${unlocked && loadedLocked ? "motion-safe:animate-unlock" : ""}`}>
           <BlockRenderer blocks={blocks} showGated={unlocked} />
         </div>
+        {gate}
       </article>
     </main>
   );
