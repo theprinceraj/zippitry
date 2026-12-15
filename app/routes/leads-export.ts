@@ -29,7 +29,11 @@ export function loader({ context, request }: Route.LoaderArgs) {
       controller.enqueue(encoder.encode(`﻿${csvRow(["Email", "Resource", "Collected at (UTC)"])}`));
     },
     async pull(controller) {
-      const rows = await listLeads(scope, db, { before, limit: BATCH });
+      const rows = await listLeads(scope, db, { before, limit: BATCH }).catch((error: unknown) => {
+        // The 200 is already sent, so nothing else reports this.
+        console.error("Leads export broke off", error);
+        throw error;
+      });
       if (rows.length > 0) {
         const lines = rows.map((r) => csvRow([r.email, r.title, r.createdAt.toISOString()]));
         controller.enqueue(encoder.encode(lines.join("")));

@@ -50,6 +50,10 @@ export async function loader({ context, request }: Route.LoaderArgs) {
       resources: [
         ...resources.map(({ id, title }) => ({ value: id, label: title })),
         { value: DELETED_RESOURCES, label: "Deleted resources" },
+        // An old link to a resource since deleted: say so, instead of showing "All resources".
+        ...(resource && resource !== DELETED_RESOURCES && !resources.some((r) => r.id === resource)
+          ? [{ value: resource, label: "Unknown resource" }]
+          : []),
       ],
       resource: resource ?? "",
       newestHref: before ? pageHref() : null,

@@ -59,7 +59,7 @@ export function listLeads(scope: TenantScope, db: Db, { resource, before, limit 
       email: leads.email,
       createdAt: leads.createdAt,
       resourceId: leads.resourceId,
-      title: sql<string>`coalesce(${leads.resourceTitle}, (${currentTitle}))`,
+      title: sql<string>`coalesce(${leads.resourceTitle}, (${currentTitle}), '')`,
     },
     {
       where: and(

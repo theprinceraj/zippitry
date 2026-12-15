@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { csvRow } from "~/lib/csv";
 import { getDb } from "~/server/db/client";
@@ -13,6 +13,10 @@ import { startSession } from "~/server/session";
 
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 async function workspace() {
   const [user] = await db.insert(users).values({ name: "Creator" }).returning();
@@ -107,6 +111,18 @@ describe("/leads", () => {
     expect(emailsIn(await (await get("/leads", w.cookie)).text())).toContain("small@x.com");
   });
 
+  it("shows nothing for another workspace's resource, as an unknown one", async () => {
+    const w = await workspace();
+    const other = await workspace();
+    const theirs = await addResource(other, "Theirs");
+    await saveLead(other.scope, db, theirs, "them@x.com");
+    const html = await (await get(`/leads?resource=${theirs}`, w.cookie)).text();
+    expect(html).toContain("No leads here.");
+    expect(html).toMatch(/<option[^>]*selected=""[^>]*>Unknown resource</);
+    expect(html).not.toContain("them@x.com");
+    expect(html).not.toContain("Theirs");
+  });
+
   it("marks leads of deleted resources and filters to them", async () => {
     const w = await workspace();
     const gone = await addResource(w, "Gone");
@@ -163,6 +179,30 @@ describe("/leads/export", () => {
     expect(lines[1]).toMatch(/^"'\+1\+1@x\.com","'=HYPERLINK\(""http:\/\/evil""\)","\d{4}-.*Z"$/);
     expect(lines[2]).toMatch(/^"p1000@x\.com","Said ""hi"", twice",/);
     expect(lines.join()).not.toContain("them@x.com");
+  });
+
+  it("breaks off, and logs it, when a later read fails", async () => {
+    const w = await workspace();
+    await addMany(w, await addResource(w, "Guide"), 1001);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const prepare = env.DB.prepare.bind(env.DB);
+    let reads = 0;
+    vi.spyOn(env.DB, "prepare").mockImplementation((query) => {
+      if (query.includes('from "leads"') && ++reads === 2) throw new Error("D1 is down");
+      return prepare(query);
+    });
+    const res = await get("/leads/export", w.cookie);
+    await expect(res.text()).rejects.toThrow("D1 is down");
+    expect(reads).toBe(2);
+    expect(logged).toHaveBeenCalledWith("Leads export broke off", expect.anything());
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("@x.com");
+  });
+
+  it("ends cleanly when the leads fill the last batch exactly", async () => {
+    const w = await workspace();
+    await addMany(w, await addResource(w, "Guide"), 1000);
+    const lines = (await (await get("/leads/export", w.cookie)).text()).split("\r\n");
+    expect(lines).toHaveLength(1 + 1000 + 1);
   });
 
   it("is only the header for a workspace without leads", async () => {
