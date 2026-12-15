@@ -91,30 +91,39 @@ export function parseEtags(json: string, size: number): string[] | null {
   return etags.every((etag) => etag !== undefined) ? etags : null;
 }
 
-// Joins the parts into the object. An upload R2 no longer knows counts as done: an earlier
+// S3 error codes worth sending the same request again for; they can come with a 200.
+const TRANSIENT_CODES = new Set(["InternalError", "ServiceUnavailable", "SlowDown"]);
+
+// Joins the parts into the object: `retry` when R2 failed in a way that may pass. An upload R2 no longer knows counts as done: an earlier
 // complete may have worked without its answer arriving, and the caller's HEAD tells.
 export async function completeMultipart(
   signer: Signer,
   key: string,
   uploadId: string,
   etags: string[],
-): Promise<boolean> {
+): Promise<"done" | "retry" | "failed"> {
   const parts = etags.map(
     (etag, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>"${etag}"</ETag></Part>`,
   );
-  const res = await send(
-    signer,
-    key,
-    { uploadId },
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/xml" },
-      body: `<CompleteMultipartUpload>${parts.join("")}</CompleteMultipartUpload>`,
-    },
-  );
-  if (res.ok || res.code === "NoSuchUpload") return true;
+  let res;
+  try {
+    res = await send(
+      signer,
+      key,
+      { uploadId },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/xml" },
+        body: `<CompleteMultipartUpload>${parts.join("")}</CompleteMultipartUpload>`,
+      },
+    );
+  } catch {
+    console.error("multipart: complete failed (R2 unreachable)");
+    return "retry";
+  }
+  if (res.ok || res.code === "NoSuchUpload") return "done";
   console.error(`multipart: complete failed (${res.status} ${res.code})`);
-  return false;
+  return res.status >= 500 || TRANSIENT_CODES.has(res.code ?? "") ? "retry" : "failed";
 }
 
 // Drops the parts sent so far. A failure is only logged, because R2 aborts the upload itself later.

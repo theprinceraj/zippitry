@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { Button } from "~/components/ui/button";
 import { formatBytes } from "~/lib/format-bytes";
-import { uploadParts } from "~/lib/multipart-upload";
+import { NoRetryError, uploadParts, withRetry } from "~/lib/multipart-upload";
 import { ResourceFilesContext } from "./files-context";
 
 type Upload = { key: string; name: string; loaded: number; total: number; error?: string };
@@ -23,12 +23,16 @@ const started = z.union([
 const signedPart = z.object({ url: z.string() });
 const FALLBACK = "Something went wrong. Try again.";
 
+// A 4xx answer is final; a network error or a 5xx may pass.
 async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
   const body = new FormData();
   for (const [name, value] of Object.entries(fields)) body.append(name, value);
   const res = await fetch(`/resources/${resourceId}/files`, { method: "POST", body });
   const json: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(failed.safeParse(json).data?.error ?? FALLBACK);
+  if (!res.ok) {
+    const message = failed.safeParse(json).data?.error ?? FALLBACK;
+    throw res.status < 500 ? new NoRetryError(message) : new Error(message);
+  }
   return json;
 }
 
@@ -94,7 +98,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
     const key = crypto.randomUUID();
     setUploads((all) => [...all, { key, name: file.name, loaded: 0, total: file.size }]);
     let fileId: string | undefined;
-    let multipart: { uploadId?: string } = {};
+    let multipart: Record<string, string> = {};
     try {
       const start = started.parse(
         await post(resourceId, {
@@ -105,6 +109,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
         }),
       );
       fileId = start.fileId;
+      let confirm: Record<string, string> = { intent: "complete", fileId };
       const onProgress = (loaded: number) => update(key, { loaded });
       if ("uploadId" in start) {
         const ids = { fileId: start.fileId, uploadId: start.uploadId };
@@ -119,11 +124,12 @@ export function FileUploader({ editable }: { editable: boolean }) {
           put: (url, body, onPart, signal) => put(url, {}, body, onPart, signal),
           onProgress,
         });
-        await post(resourceId, { intent: "complete", ...ids, etags: JSON.stringify(etags) });
+        confirm = { ...confirm, ...multipart, etags: JSON.stringify(etags) };
       } else {
         await put(start.url, start.headers, file, onProgress);
-        await post(resourceId, { intent: "complete", fileId });
       }
+      // The bytes are stored by now, so a passing failure must not throw them away.
+      await withRetry(() => post(resourceId, confirm));
       setUploads((all) => all.filter((u) => u.key !== key));
       await revalidate();
     } catch (error) {

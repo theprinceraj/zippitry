@@ -304,7 +304,9 @@ export async function completeTrialUpload(
     }
     const signer = trialSigner(env);
     if (!signer) return failure(503, NOT_CONFIGURED);
-    if (!(await completeMultipart(signer, file.objectKey, parts.uploadId, etags))) {
+    const joined = await completeMultipart(signer, file.objectKey, parts.uploadId, etags);
+    if (joined === "retry") return failure(502, "Storage is not answering. Try again in a minute.");
+    if (joined === "failed") {
       return failure(409, "Storage could not put the file together. Try uploading it again.");
     }
   }
@@ -313,7 +315,14 @@ export async function completeTrialUpload(
   // Only the first confirm moves the row to ready, so the quota is adjusted once.
   const ready = await markFileReady(scope, db, fileId, head.size);
   // A racing confirm or remove got there first.
-  if (!ready) return failure(409, "This upload changed meanwhile. Reload to see your files.");
+  if (!ready) {
+    // Joining the parts may have written the object after the remove deleted it, so nothing
+    // would point to it. A row still there was confirmed, and keeps its object.
+    if (parts && !(await getFile(scope, db, fileId))) {
+      await env.TRIAL_BUCKET.delete(file.objectKey);
+    }
+    return failure(409, "This upload changed meanwhile. Reload to see your files.");
+  }
   const extra = head.size - file.size;
   if (extra < 0) await releaseTrialBytes(scope, db, -extra);
   if (extra > 0 && !(await reserveTrialBytes(scope, db, extra, TRIAL_QUOTA_BYTES))) {

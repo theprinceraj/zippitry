@@ -155,7 +155,7 @@ describe("completing and aborting", () => {
 
   it("sends the numbered ETags, and takes an error inside a 200 as a failure", async () => {
     const sent = mockR2("<CompleteMultipartUploadResult/>");
-    expect(await completeMultipart(signer, "k", "up-1", ["a1", "b2"])).toBe(true);
+    expect(await completeMultipart(signer, "k", "up-1", ["a1", "b2"])).toBe("done");
     expect(sent[0].method).toBe("POST");
     expect(sent[0].url.href).toBe("https://r2.test/bucket/k?uploadId=up-1");
     expect(sent[0].body).toBe(
@@ -164,11 +164,11 @@ describe("completing and aborting", () => {
     );
     const log = quiet();
     mockR2(s3Error("InternalError"), 200);
-    expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe(false);
+    expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe("retry");
     expect(log).toHaveBeenCalledWith("multipart: complete failed (200 InternalError)");
     // Already completed, or aborted: the HEAD after it decides.
     mockR2(s3Error("NoSuchUpload"), 404);
-    expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe(true);
+    expect(await completeMultipart(signer, "k", "up-1", ["a1"])).toBe("done");
   });
 
   it("aborts, taking an unknown upload as done and only logging a failure", async () => {
@@ -264,6 +264,55 @@ describe("POST /resources/:id/files for a multipart upload", () => {
     const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
     expect((await post(complete)).status).toBe(409);
     expect(await fileRow(file.id)).toMatchObject({ status: "uploading" });
+  });
+
+  it("answers 502 to a failure that may pass, and a later try completes", async () => {
+    quiet();
+    const { file, post } = await uploading();
+    const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+    for (const [code, status] of [
+      ["InternalError", 200],
+      ["SlowDown", 503],
+      ["Unknown", 500],
+    ] as const) {
+      mockR2(s3Error(code), status);
+      expect((await post(complete)).status).toBe(502);
+    }
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("down"));
+    expect((await post(complete)).status).toBe(502);
+
+    // The lost answer was a success: R2 no longer knows the upload, and the object is there.
+    await env.TRIAL_BUCKET.put(file.objectKey, "joined");
+    mockR2(s3Error("NoSuchUpload"), 404);
+    expect((await post(complete)).status).toBe(200);
+  });
+
+  it("deletes an object joined after its file was removed, but not a confirmed one", async () => {
+    for (const racer of ["remove", "complete"]) {
+      const { file, post } = await uploading();
+      // Past the grace, so the remove deletes the object at once and leaves no record.
+      await db
+        .update(files)
+        .set({ createdAt: new Date(0) })
+        .where(eq(files.id, file.id));
+      let raced = false;
+      let racerStatus = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        if (!raced) {
+          raced = true;
+          if (racer === "complete") await env.TRIAL_BUCKET.put(file.objectKey, "joined");
+          const fields = { intent: racer, fileId: file.id };
+          racerStatus = (await post(fields)).status;
+          await env.TRIAL_BUCKET.put(file.objectKey, "joined");
+        }
+        return new Response("<CompleteMultipartUploadResult/>");
+      });
+      const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+      expect((await post(complete)).status).toBe(409);
+      const kept = await env.TRIAL_BUCKET.head(file.objectKey);
+      expect(racerStatus).toBe(200);
+      expect(kept !== null).toBe(racer === "complete");
+    }
   });
 
   it("aborts the upload when the file is removed, even if R2 refuses", async () => {
