@@ -62,7 +62,7 @@
         { "binding": "IMAGES_BUCKET", "bucket_name": "zippitry-images-staging" },
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "964ac6ade70d4f2887cecb105a81b58f" }],
-      // Daily session sweep (workers/app.ts `scheduled`).
+      // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 3 * * *"] },
     },
     // Worker zippitry-production: on workers.dev until the root domain and routes land (#46).
@@ -87,7 +87,7 @@
         { "binding": "IMAGES_BUCKET", "bucket_name": "zippitry-images-production" },
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "2f6bc8f8c9ef4e0d824907d8228e42c8" }],
-      // Daily session sweep (workers/app.ts `scheduled`).
+      // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 3 * * *"] },
     },
   },

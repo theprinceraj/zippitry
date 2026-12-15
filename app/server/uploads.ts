@@ -15,8 +15,9 @@ import {
   markFileReady,
   releaseTrialBytes,
   reserveTrialBytes,
+  sweepStaleUploads,
 } from "./repo/files";
-import { scopeTenantId, type TenantScope } from "./repo/scope";
+import { PLATFORM_SCOPE, scopeTenantId, type TenantScope } from "./repo/scope";
 
 declare global {
   namespace Cloudflare {
@@ -31,12 +32,18 @@ declare global {
 }
 
 export const TRIAL_QUOTA_BYTES = 50 * 1024 * 1024;
-export const UPLOAD_URL_TTL_SECONDS = 15 * 60;
-const MIME_MAX = 255;
+export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
+// The daily sweep removes uploads still unconfirmed this long after signing: well past the URL's
+// TTL, so a slow PUT that started in time can still finish and be confirmed.
+export const STALE_UPLOAD_MS = 60 * 60 * 1000;
+const SWEEP_BATCH_SIZE = 100;
+// A bare `type/subtype`: it is signed as the PUT's Content-Type, so it must be a valid header value.
+const MIME_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/i;
 // Executable files are refused by default (SPEC §10), by extension.
 const BLOCKED_EXTENSIONS = new Set([
   "apk",
   "app",
+  "appx",
   "bat",
   "cmd",
   "com",
@@ -44,13 +51,25 @@ const BLOCKED_EXTENSIONS = new Set([
   "dll",
   "dmg",
   "exe",
+  "hta",
+  "iso",
   "jar",
+  "js",
+  "jse",
+  "lnk",
   "msi",
+  "msix",
+  "msp",
   "pif",
   "ps1",
+  "reg",
+  "scf",
   "scr",
   "sh",
+  "vbe",
   "vbs",
+  "vhd",
+  "wsf",
 ]);
 
 type TrialEnv = {
@@ -88,10 +107,11 @@ function trialSigner(env: TrialEnv) {
 }
 
 // A file name as stored and used in its key: invisible characters removed, path separators
-// replaced, trimmed. Null when nothing usable is left.
+// replaced, trailing dots and spaces dropped (Windows drops them too, so `a.exe.` would open as
+// `a.exe`), trimmed. Null when nothing usable is left.
 export function cleanFileName(name: string): string | null {
-  const cleaned = cleanDisplayName(name.replace(/[/\\]/g, "_"));
-  if (!cleaned || cleaned === "." || cleaned === ".." || cleaned.length > FILE_NAME_MAX) {
+  const cleaned = cleanDisplayName(name.replace(/[/\\]/g, "_")).replace(/[. ]+$/, "");
+  if (!cleaned || cleaned.length > FILE_NAME_MAX) {
     return null;
   }
   return cleaned;
@@ -116,15 +136,25 @@ async function deleteObject(env: TrialEnv, key: string) {
 }
 
 export type UploadRequest = { name: string; size: number; mime: string };
+type StartedUpload = { ok: true; fileId: string; url: string; headers: Record<string, string> };
 
-// Reserves the declared size against the quota, records the file as `uploading` and signs a PUT.
+// Reserves the declared size against the quota, records the file as `uploading` and signs a PUT
+// for exactly that size and type: R2 refuses a body of another length, so the reservation is the
+// most the PUT can store. The browser must send `headers` with it.
 export async function startTrialUpload(
   env: TrialEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
+  storageMode: string,
   request: UploadRequest,
-): Promise<{ ok: true; fileId: string; url: string } | Failure> {
+): Promise<StartedUpload | Failure> {
+  if (storageMode !== "trial") {
+    return failure(
+      409,
+      "Your files now go to your own Cloudflare storage, which cannot take uploads yet.",
+    );
+  }
   const name = cleanFileName(request.name);
   if (!name) return failure(400, `Use a file name of 1 to ${FILE_NAME_MAX} characters.`);
   if (isBlocked(name)) return failure(400, "Executable files cannot be uploaded.");
@@ -142,7 +172,9 @@ export async function startTrialUpload(
 
   const fileId = uuidv7();
   const key = objectKey(scope, fileId, name);
-  const mime = request.mime.slice(0, MIME_MAX) || "application/octet-stream";
+  const mime = MIME_PATTERN.test(request.mime)
+    ? request.mime.toLowerCase()
+    : "application/octet-stream";
   try {
     await createFile(scope, db, {
       id: fileId,
@@ -155,8 +187,12 @@ export async function startTrialUpload(
     });
     const url = new URL(signer.base + key.split("/").map(encodeURIComponent).join("/"));
     url.searchParams.set("X-Amz-Expires", String(UPLOAD_URL_TTL_SECONDS));
-    const signed = await signer.client.sign(url, { method: "PUT", aws: { signQuery: true } });
-    return { ok: true, fileId, url: signed.url };
+    const signed = await signer.client.sign(url, {
+      method: "PUT",
+      headers: { "Content-Length": String(request.size), "Content-Type": mime },
+      aws: { signQuery: true, allHeaders: true },
+    });
+    return { ok: true, fileId, url: signed.url, headers: { "Content-Type": mime } };
   } catch (error) {
     await deleteFile(scope, db, fileId);
     await releaseTrialBytes(scope, db, request.size);
@@ -183,7 +219,8 @@ export async function completeTrialUpload(
   if (!head) return failure(409, "The file did not reach storage. Try uploading it again.");
   // Only the first confirm moves the row to ready, so the quota is adjusted once.
   const ready = await markFileReady(scope, db, fileId, head.size);
-  if (!ready) return completeTrialUpload(env, scope, db, resourceId, fileId);
+  // A racing confirm or remove got there first.
+  if (!ready) return failure(409, "This upload changed meanwhile. Reload to see your files.");
   const extra = head.size - file.size;
   if (extra < 0) await releaseTrialBytes(scope, db, -extra);
   if (extra > 0 && !(await reserveTrialBytes(scope, db, extra, TRIAL_QUOTA_BYTES))) {
@@ -224,4 +261,15 @@ export async function removeResourceFiles(
   for (const row of rows) await deleteObject(env, row.objectKey);
   const bytes = rows.reduce((sum, row) => sum + (row.location === "trial" ? row.size : 0), 0);
   if (bytes > 0) await releaseTrialBytes(scope, db, bytes);
+}
+
+// The daily sweep (workers/app.ts, SPEC §6.2): uploads never confirmed or removed (a closed tab)
+// give their reservation back, and any object they left is deleted. Batches until one is short.
+export async function sweepStaleTrialUploads(env: TrialEnv, db: Db, now = Date.now()) {
+  const cutoff = new Date(now - STALE_UPLOAD_MS);
+  let rows;
+  do {
+    rows = await sweepStaleUploads(PLATFORM_SCOPE, db, cutoff, SWEEP_BATCH_SIZE);
+    for (const row of rows) await deleteObject(env, row.objectKey);
+  } while (rows.length >= SWEEP_BATCH_SIZE);
 }

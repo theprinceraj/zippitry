@@ -17,7 +17,8 @@ export function loader() {
 }
 
 // POST /resources/:id/files, from the file-list block (SPEC §6.3), answering JSON:
-// - intent=start, name, size, mime → { fileId, url }: PUT the bytes to `url` (presigned, 15 min)
+// - intent=start, name, size, mime → { fileId, url, headers }: PUT the bytes to `url` with
+//   `headers` (presigned for exactly `size` bytes, 5 min)
 // - intent=complete, fileId → { file }: the upload is confirmed by a HEAD and counted
 // - intent=remove, fileId → {}: cancels an upload or deletes an uploaded file
 // Errors are { error } with a 4xx/5xx status.
@@ -39,7 +40,7 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   let result;
   if (intent === "start") {
     const size = field("size");
-    result = await startTrialUpload(env, scope, db, resource.id, {
+    result = await startTrialUpload(env, scope, db, resource.id, tenant.storageMode, {
       name: field("name"),
       size: /^\d{1,16}$/.test(size) ? Number(size) : Number.NaN,
       mime: field("mime"),

@@ -1,8 +1,8 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { fileInsertSchema, files, fileUpdateSchema, tenants } from "../db/schema";
-import { scopeTenantId, type TenantScope } from "./scope";
+import { type PlatformScope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 const fileRows = scopedTable(files, {
@@ -82,4 +82,37 @@ function tenantIdOf(scope: TenantScope) {
   const id = scopeTenantId(scope);
   if (id === null) throw new TypeError("needs a tenant scope");
   return id;
+}
+
+// The daily sweep (workers/app.ts): trial uploads still `uploading` from before `cutoff`, whose
+// browser never confirmed or removed them. One batch of up to `limit` rows: their tenants get
+// the reserved bytes back and the rows are deleted in one D1 transaction, so a racing remove
+// cannot release the same bytes twice. Returns the deleted rows, for their objects.
+export async function sweepStaleUploads(
+  _scope: PlatformScope,
+  db: Db,
+  cutoff: Date,
+  limit: number,
+) {
+  const stale = await db
+    .select({ id: files.id })
+    .from(files)
+    .where(
+      and(eq(files.status, "uploading"), eq(files.location, "trial"), lt(files.createdAt, cutoff)),
+    )
+    .limit(limit);
+  if (stale.length === 0) return [];
+  const ids = stale.map((row) => row.id);
+  // Re-checked inside the batch: a row confirmed or removed since the select is left alone.
+  const swept = and(inArray(files.id, ids), eq(files.status, "uploading"));
+  const [, rows] = await db.batch([
+    db
+      .update(tenants)
+      .set({
+        trialBytesUsed: sql`max(0, ${tenants.trialBytesUsed} - coalesce((select sum(${files.size}) from ${files} where ${files.tenantId} = ${tenants.id} and ${swept}), 0))`,
+      })
+      .where(inArray(tenants.id, db.select({ id: files.tenantId }).from(files).where(swept))),
+    db.delete(files).where(swept).returning(),
+  ]);
+  return rows;
 }

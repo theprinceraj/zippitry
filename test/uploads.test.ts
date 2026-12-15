@@ -1,3 +1,5 @@
+import { AwsClient } from "aws4fetch";
+import { createScheduledController } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -5,16 +7,19 @@ import { describe, expect, it } from "vitest";
 import { getDb } from "~/server/db/client";
 import { files, tenants, users } from "~/server/db/schema";
 import { createResource } from "~/server/repo/resources";
-import { tenantScope } from "~/server/repo/scope";
+import { sweepStaleUploads } from "~/server/repo/files";
+import { PLATFORM_SCOPE, tenantScope } from "~/server/repo/scope";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 import {
   cleanFileName,
   NOT_CONFIGURED,
+  STALE_UPLOAD_MS,
   startTrialUpload,
   TRIAL_QUOTA_BYTES,
   UPLOAD_URL_TTL_SECONDS,
 } from "~/server/uploads";
+import worker from "../workers/app";
 
 const db = getDb(env.DB);
 const APP = "http://app.localhost";
@@ -33,7 +38,13 @@ async function workspace() {
   return { tenantId: tenant.id, scope, cookie, resource };
 }
 
-type Reply = { fileId?: string; url?: string; file?: unknown; error?: string };
+type Reply = {
+  fileId?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  file?: unknown;
+  error?: string;
+};
 async function post(id: string, cookie: string, fields: Record<string, string>) {
   const body = new FormData();
   for (const [name, value] of Object.entries(fields)) body.append(name, value);
@@ -53,6 +64,29 @@ const start = (id: string, cookie: string, name: string, size: number, mime = "t
 const bytesUsed = async (tenantId: string) =>
   (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0].trialBytesUsed;
 const fileRow = async (id: string) => (await db.select().from(files).where(eq(files.id, id)))[0];
+// What R2 does with a presigned PUT, without R2: recompute the signature over the headers the
+// request carries, with the URL's own date, and compare.
+async function signatureAccepts(signedUrl: string, headers: Record<string, string>) {
+  const url = new URL(signedUrl);
+  const given = url.searchParams.get("X-Amz-Signature");
+  const datetime = url.searchParams.get("X-Amz-Date") ?? "";
+  for (const name of ["Algorithm", "Credential", "Date", "SignedHeaders", "Signature"]) {
+    url.searchParams.delete(`X-Amz-${name}`);
+  }
+  const client = new AwsClient({
+    accessKeyId: "test-access-key-id",
+    secretAccessKey: "test-secret-access-key",
+    service: "s3",
+    region: "auto",
+  });
+  const resigned = await client.sign(url, {
+    method: "PUT",
+    headers,
+    aws: { signQuery: true, allHeaders: true, datetime },
+  });
+  return new URL(resigned.url).searchParams.get("X-Amz-Signature") === given;
+}
+
 // Stands in for the browser's PUT to the presigned URL: tests never reach R2's S3 API.
 const putObject = (key: string, size: number) => env.TRIAL_BUCKET.put(key, new Uint8Array(size));
 
@@ -92,9 +126,37 @@ describe("POST /resources/:id/files start", () => {
       /^test-access-key-id\/\d{8}\/auto\/s3\/aws4_request$/,
     );
     expect(q.get("X-Amz-Expires")).toBe(String(UPLOAD_URL_TTL_SECONDS));
-    expect(q.get("X-Amz-SignedHeaders")).toBe("host");
+    expect(q.get("X-Amz-SignedHeaders")).toBe("content-length;content-type;host");
+    expect(json.headers).toEqual({ "Content-Type": "application/pdf" });
     expect(q.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);
     expect(json.url).not.toContain("test-secret-access-key");
+  });
+
+  it("signs the exact length and type, so another body length or type is refused", async () => {
+    const { cookie, resource } = await workspace();
+    const { json } = await start(resource.id, cookie, "a.bin", 1000, "application/zip");
+    const ok = { "Content-Length": "1000", "Content-Type": "application/zip" };
+    expect(await signatureAccepts(json.url!, ok)).toBe(true);
+    for (const changed of [
+      { ...ok, "Content-Length": "1001" },
+      { ...ok, "Content-Length": String(5 * 1024 * MB) },
+      { ...ok, "Content-Type": "text/html" },
+    ]) {
+      expect(await signatureAccepts(json.url!, changed)).toBe(false);
+    }
+    // A type that is not a bare type/subtype is replaced, since it is signed as a header.
+    const odd = await start(resource.id, cookie, "b.bin", 10, "text/html; charset=utf-8\r\nX: y");
+    expect(odd.json.headers).toEqual({ "Content-Type": "application/octet-stream" });
+    expect(await fileRow(odd.json.fileId!)).toMatchObject({ mime: "application/octet-stream" });
+  });
+
+  it("refuses a workspace that is not on trial storage", async () => {
+    const { tenantId, cookie, resource } = await workspace();
+    await db.update(tenants).set({ storageMode: "byo" }).where(eq(tenants.id, tenantId));
+    const res = await start(resource.id, cookie, "a.txt", 10);
+    expect(res.status).toBe(409);
+    expect(res.json.error).toContain("your own Cloudflare storage");
+    expect(await bytesUsed(tenantId)).toBe(0);
   });
 
   it("refuses past the 50 MB quota, also for racing uploads, without reserving", async () => {
@@ -121,6 +183,14 @@ describe("POST /resources/:id/files start", () => {
       ["x".repeat(201), 10],
       ["setup.EXE", 10],
       ["run.sh", 10],
+      ["setup.exe.", 10],
+      ["setup.exe . .", 10],
+      ["page.HTA", 10],
+      ["x.lnk", 10],
+      ["x.js", 10],
+      ["disk.iso", 10],
+      ["pkg.msix", 10],
+      ["...", 10],
     ] as const) {
       expect((await start(resource.id, cookie, name, size)).status).toBe(400);
     }
@@ -130,6 +200,7 @@ describe("POST /resources/:id/files start", () => {
     expect(await bytesUsed(tenantId)).toBe(0);
     expect(cleanFileName("../a/b\\c.txt")).toBe(".._a_b_c.txt");
     expect(cleanFileName("..")).toBeNull();
+    expect(cleanFileName("notes.txt. ")).toBe("notes.txt");
   });
 
   it("fails closed with a clear error when the trial bucket keys are missing", async () => {
@@ -140,11 +211,18 @@ describe("POST /resources/:id/files start", () => {
       "TRIAL_R2_ACCESS_KEY_ID",
       "TRIAL_R2_SECRET_ACCESS_KEY",
     ]) {
-      const result = await startTrialUpload({ ...env, [missing]: "" }, scope, db, resource.id, {
-        name: "a.txt",
-        size: 10,
-        mime: "",
-      });
+      const result = await startTrialUpload(
+        { ...env, [missing]: "" },
+        scope,
+        db,
+        resource.id,
+        "trial",
+        {
+          name: "a.txt",
+          size: 10,
+          mime: "",
+        },
+      );
       expect(result).toEqual({ ok: false, status: 503, error: NOT_CONFIGURED });
     }
     expect(await bytesUsed(tenantId)).toBe(0);
@@ -257,5 +335,60 @@ describe("POST /resources/:id/files access", () => {
       json: { error: "This workspace is suspended, so its files cannot be changed." },
     });
     expect(await bytesUsed(tenantId)).toBe(0);
+  });
+});
+
+const age = (id: string, ms: number) =>
+  db
+    .update(files)
+    .set({ createdAt: new Date(Date.now() - ms) })
+    .where(eq(files.id, id));
+
+describe("stale upload sweep", () => {
+  it("deletes uploads never confirmed, with their objects, and gives the bytes back", async () => {
+    const { tenantId, cookie, resource } = await workspace();
+    const stale = await start(resource.id, cookie, "stale.bin", 1000);
+    const fresh = await start(resource.id, cookie, "fresh.bin", 200);
+    const ready = await start(resource.id, cookie, "ready.bin", 30);
+    const staleKey = (await fileRow(stale.json.fileId!)).objectKey;
+    const readyKey = (await fileRow(ready.json.fileId!)).objectKey;
+    await putObject(staleKey, 1000);
+    await putObject(readyKey, 30);
+    await post(resource.id, cookie, { intent: "complete", fileId: ready.json.fileId! });
+    await age(stale.json.fileId!, STALE_UPLOAD_MS + 1000);
+    await age(ready.json.fileId!, STALE_UPLOAD_MS + 1000);
+    expect(await bytesUsed(tenantId)).toBe(1230);
+
+    await worker.scheduled(
+      createScheduledController({ scheduledTime: Date.now(), cron: "0 3 * * *" }),
+      env,
+    );
+    expect(await fileRow(stale.json.fileId!)).toBeUndefined();
+    expect(await env.TRIAL_BUCKET.head(staleKey)).toBeNull();
+    expect(await fileRow(fresh.json.fileId!)).toMatchObject({ status: "uploading" });
+    expect(await fileRow(ready.json.fileId!)).toMatchObject({ status: "ready" });
+    expect(await env.TRIAL_BUCKET.head(readyKey)).not.toBeNull();
+    expect(await bytesUsed(tenantId)).toBe(230);
+  });
+
+  it("works in batches across tenants", async () => {
+    const a = await workspace();
+    const b = await workspace();
+    const ids: string[] = [];
+    for (const w of [a, a, b]) {
+      const { json } = await start(w.resource.id, w.cookie, "x.bin", 100);
+      await age(json.fileId!, STALE_UPLOAD_MS + 1000);
+      ids.push(json.fileId!);
+    }
+    const cutoff = new Date(Date.now() - STALE_UPLOAD_MS);
+    let swept = 0;
+    for (let batch = await sweepStaleUploads(PLATFORM_SCOPE, db, cutoff, 2); batch.length > 0;) {
+      expect(batch.length).toBeLessThanOrEqual(2);
+      swept += batch.filter((row) => ids.includes(row.id)).length;
+      batch = await sweepStaleUploads(PLATFORM_SCOPE, db, cutoff, 2);
+    }
+    expect(swept).toBe(3);
+    expect(await bytesUsed(a.tenantId)).toBe(0);
+    expect(await bytesUsed(b.tenantId)).toBe(0);
   });
 });

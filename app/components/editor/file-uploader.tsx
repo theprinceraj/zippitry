@@ -10,7 +10,11 @@ import { formatBytes, ResourceFilesContext } from "./files-context";
 type Upload = { key: string; name: string; loaded: number; total: number; error?: string };
 
 const failed = z.object({ error: z.string() });
-const started = z.object({ fileId: z.string(), url: z.string() });
+const started = z.object({
+  fileId: z.string(),
+  url: z.string(),
+  headers: z.record(z.string(), z.string()),
+});
 const FALLBACK = "Something went wrong. Try again.";
 
 async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
@@ -23,10 +27,17 @@ async function post(resourceId: string, fields: Record<string, string>): Promise
 }
 
 // XMLHttpRequest, not fetch: only it reports upload progress.
-function put(url: string, file: File, onProgress: (loaded: number) => void) {
+// The URL is signed for these exact headers (and the file's length), so they are sent as given.
+function put(
+  url: string,
+  headers: Record<string, string>,
+  file: File,
+  onProgress: (loaded: number) => void,
+) {
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.upload.addEventListener("progress", (event) => onProgress(event.loaded));
     xhr.addEventListener("load", () =>
       xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(FALLBACK)),
@@ -66,7 +77,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
         }),
       );
       fileId = start.fileId;
-      await put(start.url, file, (loaded) => update(key, { loaded }));
+      await put(start.url, start.headers, file, (loaded) => update(key, { loaded }));
       await post(resourceId, { intent: "complete", fileId });
       setUploads((all) => all.filter((u) => u.key !== key));
       await revalidate();

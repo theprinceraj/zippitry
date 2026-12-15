@@ -84,7 +84,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 
 ## Reservation
 - Definition: the declared size of an upload, added to `tenants.trial_bytes_used` when its URL is signed, before any byte arrives.
-- Boundary: replaced by the real size once a HEAD confirms the upload; given back when the upload is removed or fails.
+- Boundary: replaced by the real size once a HEAD confirms the upload; given back when the upload is removed or fails, or by the daily sweep an hour after signing if it was never confirmed.
 - Avoid: "usage" for reserved bytes that never arrived.
 - Resolved ambiguity: `trial_bytes_used` counts reservations and confirmed files together (decided 2026-12-15, #30).
 
