@@ -48,6 +48,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "verified", "checked" in UI copy for these gates.
 - Resolved ambiguity: YouTube subscribe is also an honor gate (decided 2026-12-12).
 
+## Gate modal
+- Definition: the dialog on a locked resource page that lists its gates as numbered steps and posts the unlock.
+- Boundary: shown only while the visitor's `zp_u` does not cover the resource; it never holds gated content.
+- Avoid: "paywall", "popup".
+- Resolved ambiguity: "Done" is the visitor's own claim; the modal never says a step was verified (decided 2026-12-15, #25).
+
 ## Lock badge
 - Definition: the "Locked" marker on a resource card on a creator's profile, shown when the resource has at least one gate.
 - Boundary: says the resource has gates, not whether this visitor has unlocked it; the profile is the same for every visitor.
