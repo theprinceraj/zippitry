@@ -64,6 +64,13 @@
       "when": 1797331307250,
       "tag": "0008_leads",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797334387647,
+      "tag": "0009_leads_tenant_id_idx",
+      "breakpoints": true
     }
   ]
 }

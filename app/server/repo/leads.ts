@@ -1,5 +1,7 @@
+import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+
 import type { Db } from "../db/client";
-import { leadInsertSchema, leads, leadUpdateSchema } from "../db/schema";
+import { leadInsertSchema, leads, leadUpdateSchema, resources } from "../db/schema";
 import type { TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
@@ -29,4 +31,47 @@ export async function saveLead(scope: TenantScope, db: Db, resourceId: string, e
     // oxlint-disable-next-line eslint/preserve-caught-error -- the cause holds the email
     throw new Error("Saving a lead failed");
   }
+}
+
+// The `resource` filter value for leads whose resource was deleted; never a resource's id (a uuid).
+export const DELETED_RESOURCES = "deleted";
+
+export type LeadFilter = {
+  // A resource's id or DELETED_RESOURCES; every lead when absent.
+  resource?: string;
+  // Only leads older than this lead id.
+  before?: string;
+  limit: number;
+};
+
+// The workspace's leads, newest first (ids are UUIDv7, so id order is time order). The title is the
+// resource's current one, or the one saved when it was deleted.
+export function listLeads(scope: TenantScope, db: Db, { resource, before, limit }: LeadFilter) {
+  const currentTitle = db
+    .select({ title: resources.title })
+    .from(resources)
+    .where(and(eq(resources.id, leads.resourceId), eq(resources.tenantId, leads.tenantId)));
+  return leadRows.selectFields(
+    scope,
+    db,
+    {
+      id: leads.id,
+      email: leads.email,
+      createdAt: leads.createdAt,
+      resourceId: leads.resourceId,
+      title: sql<string>`coalesce(${leads.resourceTitle}, (${currentTitle}))`,
+    },
+    {
+      where: and(
+        resource === undefined
+          ? undefined
+          : resource === DELETED_RESOURCES
+            ? isNull(leads.resourceId)
+            : eq(leads.resourceId, resource),
+        before === undefined ? undefined : lt(leads.id, before),
+      ),
+      orderBy: [desc(leads.id)],
+      limit,
+    },
+  );
 }
