@@ -4,6 +4,7 @@ import { redirect } from "react-router";
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { completeGoogleSignIn, googleConfig, GoogleSignInError } from "~/server/google";
+import { logError } from "~/server/log";
 import { clearOAuthCookie } from "~/server/oauth-state";
 import {
   AccountLinkedElsewhereError,
@@ -18,7 +19,7 @@ import type { Route } from "./+types/auth-google-callback";
 function logFailure(cause: unknown) {
   const { name, message } = cause instanceof Error ? cause : { name: "unknown", message: "" };
   const code = cause instanceof Error && "code" in cause ? String(cause.code) : undefined;
-  console.error("google sign-in failed", { name, code, message });
+  logError("google sign-in failed", undefined, { name, code, message });
 }
 
 const fail = (code: string) =>

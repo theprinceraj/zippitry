@@ -377,11 +377,14 @@ describe("/auth/google/callback", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     await callback(`code=a&state=${state}`);
     expect(JSON.stringify(log.mock.calls)).not.toContain("secret@example.com");
-    const [[, logged]] = log.mock.calls as unknown[][];
+    const [[logged]] = log.mock.calls as unknown[][];
     expect(typeof logged === "object" && logged ? Object.keys(logged) : []).toEqual([
       "name",
       "code",
       "message",
+      "level",
+      "event",
+      "requestId",
     ]);
   });
 
