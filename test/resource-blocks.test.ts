@@ -2,13 +2,12 @@ import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { normalizeLegacyBlocks } from "~/lib/blocks";
+import { BLOCKS_MAX_DEPTH, normalizeLegacyBlocks } from "~/lib/blocks";
 import { clientAction, SAVE_UNREACHABLE } from "~/routes/resource";
 import { getDb } from "~/server/db/client";
 import {
   type Block,
   BLOCKS_MAX_BYTES,
-  BLOCKS_MAX_DEPTH,
   blocksSchema,
   resources,
   tenants,

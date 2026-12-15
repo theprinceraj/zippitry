@@ -9,7 +9,8 @@ const sources = import.meta.glob<string>("/app/**/*.{ts,tsx}", {
 });
 
 const EDITOR = "/app/components/editor/block-editor.client.tsx";
-const STATIC_IMPORT = /^\s*(?:import|export)\s[^;]*?from\s+["']([^"']+)["']/gm;
+// `import x from "y"`, `export * from "y"` and the side-effect form `import "y"`.
+const STATIC_IMPORT = /^\s*(?:import|export)\s(?:[^;]*?from\s+)?["']([^"']+)["']/gm;
 const DYNAMIC_IMPORT = /import\(\s*["']([^"']+)["']\s*\)/g;
 
 // A source path for an import specifier, or the bare package name.
@@ -49,6 +50,25 @@ describe("editor chunk", () => {
     expect(entries).toContain("/app/routes/resource.tsx");
     expect(Object.keys(sources)).toContain(EDITOR);
     expect(staticImports(EDITOR)).toContain("@blocknote/react");
+  });
+
+  it("sees every form of static import, side-effect imports included", () => {
+    const source = [
+      'import "./a.css";',
+      'import b from "./b";',
+      'import { c } from "./c";',
+      'export * from "./d";',
+      'import type { E } from "./e";',
+      "import(`./dynamic`);",
+      'export const f = "./not-an-import";',
+    ].join("\n");
+    expect([...source.matchAll(STATIC_IMPORT)].map((m) => m[1])).toEqual([
+      "./a.css",
+      "./b",
+      "./c",
+      "./d",
+      "./e",
+    ]);
   });
 
   it("is not statically imported by the root or any route", () => {

@@ -8,6 +8,9 @@ export const VIDEO_HOSTS = ["youtube.com", "youtu.be", "vimeo.com"] as const;
 export const BLOCK_TEXT_MAX = 20_000;
 export const BLOCK_URL_MAX = 2048;
 export const IMAGE_ALT_MAX = 300;
+// BlockNote nests through indentation. The cap keeps deep junk from exhausting the parser's
+// stack: blocksSchema refuses more, and the renderer cuts deeper stored data.
+export const BLOCKS_MAX_DEPTH = 32;
 
 // Every custom block has `gated` (default false): M9 hides gated blocks until unlock.
 // The shape is BlockNote's prop schema, plain data, so the editor passes it as is.
@@ -93,12 +96,19 @@ export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(bl
 // What a visitor's page may hold of a document. Loader data is serialized into the page for
 // hydration, so gated blocks (and their children) are cut here, on the server, not only in the
 // renderer: each becomes a content-free block the renderer shows as its "Locked" placeholder.
+// A gated list item keeps its type, so the renderer keeps it in its list: a standalone
+// placeholder would split the list and restart a numbered list's count.
+const LIST_ITEM_TYPES = ["bulletListItem", "numberedListItem", "checkListItem"];
 type BlockTree = DocBlock & { children: BlockTree[] };
 export function visibleBlocks(blocks: BlockTree[], showGated: boolean): BlockTree[] {
   if (showGated) return blocks;
   return blocks.map((block) =>
     block.props.gated === true
-      ? { type: "locked", props: { gated: true }, children: [] }
+      ? {
+          type: LIST_ITEM_TYPES.includes(block.type) ? block.type : "locked",
+          props: { gated: true },
+          children: [],
+        }
       : { ...block, children: visibleBlocks(block.children, false) },
   );
 }

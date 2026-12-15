@@ -14,6 +14,7 @@ import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
 import { z } from "zod";
 
 import {
+  BLOCKS_MAX_DEPTH,
   CUSTOM_BLOCK_PROP_SCHEMAS,
   INLINE_CONTENT_BLOCKS,
   isCustomBlockType,
@@ -179,8 +180,6 @@ export const tenants = sqliteTable(
 // SPEC §5 `blocks`: BlockNote's document JSON (`editor.document`). The outer block shape is
 // checked strictly; inline and table content only need a `type`, since custom blocks add kinds.
 export const BLOCKS_MAX_BYTES = 256 * 1024;
-// BlockNote nests through indentation. The cap keeps deep junk from exhausting the parser's stack.
-export const BLOCKS_MAX_DEPTH = 32;
 export type Block = {
   id: string;
   type: string;

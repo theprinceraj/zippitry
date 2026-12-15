@@ -5,6 +5,7 @@ import { type CSSProperties, Fragment, type ReactNode } from "react";
 import { z } from "zod";
 
 import {
+  BLOCKS_MAX_DEPTH,
   CUSTOM_BLOCK_PROP_SCHEMAS,
   type CustomBlockType,
   imageUrl,
@@ -70,17 +71,19 @@ export function videoLink(stored: string): { href: string; site: string } | null
   return null;
 }
 
+// Each field is parsed on its own: one malformed style drops only itself, not the others.
+const flag = z.boolean().optional().catch(undefined);
+const colour = z.string().optional().catch(undefined);
 const styles = z
   .object({
-    bold: z.boolean(),
-    italic: z.boolean(),
-    underline: z.boolean(),
-    strike: z.boolean(),
-    code: z.boolean(),
-    textColor: z.string(),
-    backgroundColor: z.string(),
+    bold: flag,
+    italic: flag,
+    underline: flag,
+    strike: flag,
+    code: flag,
+    textColor: colour,
+    backgroundColor: colour,
   })
-  .partial()
   .catch({});
 const styledText = z.object({ type: z.literal("text"), text: z.string(), styles: styles });
 const link = z.object({ type: z.literal("link"), href: z.string(), content: z.array(z.unknown()) });
@@ -174,8 +177,6 @@ const TONES = {
   tip: "border-success bg-success-soft",
   warning: "border-danger bg-danger-soft",
 };
-// blocksSchema caps nesting at BLOCKS_MAX_DEPTH (32); deeper stored data is cut here.
-const MAX_DEPTH = 32;
 
 // Where a gated block was, until a visitor unlocks it (M9). It shows none of the block.
 export function GatedPlaceholder() {
@@ -335,7 +336,7 @@ type Entry = { list?: ListType; start?: number; nodes: ReactNode[] };
 const keyed = (nodes: ReactNode[]) => nodes.map((node, i) => <Fragment key={i}>{node}</Fragment>);
 
 function renderBlocks(blocks: unknown[], showGated: boolean, depth: number): ReactNode[] {
-  if (depth > MAX_DEPTH) return [];
+  if (depth > BLOCKS_MAX_DEPTH) return [];
   const entries: Entry[] = [];
   for (const raw of blocks) {
     const parsed = blockShape.safeParse(raw);
@@ -348,17 +349,23 @@ function renderBlocks(blocks: unknown[], showGated: boolean, depth: number): Rea
       props = custom.data;
     }
     // Any block marked gated, built-in ones included; its children are part of what it hides.
-    if (block.props.gated === true && !showGated) {
-      entries.push({ nodes: [<GatedPlaceholder key="locked" />] });
-      continue;
-    }
-    const nested = renderBlocks(block.children, showGated, depth + 1);
+    // A gated list item stays an item of its list, so the list is not split.
+    const gatedItem = block.props.gated === true && !showGated;
+    const nested = gatedItem ? [] : renderBlocks(block.children, showGated, depth + 1);
     const children = nested.length > 0 ? <div className="pl-6">{keyed(nested)}</div> : null;
     const holds = isList(block.type) || block.type === "toggleListItem";
-    const node =
-      props && isCustomBlockType(block.type)
-        ? customBlock(block.type, props, block.content)
-        : defaultBlock(block, holds ? children : null);
+    let node: ReactNode;
+    if (gatedItem) {
+      node = isList(block.type) ? (
+        <li>
+          <GatedPlaceholder />
+        </li>
+      ) : (
+        <GatedPlaceholder />
+      );
+    } else if (props && isCustomBlockType(block.type)) {
+      node = customBlock(block.type, props, block.content);
+    } else node = defaultBlock(block, holds ? children : null);
     if (!node) continue;
     const last = entries.at(-1);
     if (isList(block.type) && last?.list === block.type) last.nodes.push(node);
