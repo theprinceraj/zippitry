@@ -191,29 +191,45 @@ export function GatedPlaceholder() {
 
 // A file of the list. Without `href` (the owner preview) it shows no link.
 export type PageFile = { name: string; size: number; href?: string };
+// The "Download all" zip, likewise.
+export type PageBundle = Omit<PageFile, "name">;
 
 // Plain links, so downloads work without JavaScript.
-function FileList({ files }: { files: PageFile[] }) {
+function FileList({ files, bundle }: { files: PageFile[]; bundle: PageBundle | null }) {
   if (files.length === 0) return <p className="text-sm text-muted">No files yet</p>;
+  const all = bundle && `Download all (${formatBytes(bundle.size)})`;
   return (
-    <ul className="divide-y divide-border rounded-md border border-border bg-surface">
-      {files.map((file, i) => (
-        <li key={i} className="flex items-baseline justify-between gap-3 px-4 py-3">
-          {file.href ? (
-            <a
-              href={file.href}
-              rel="nofollow"
-              className="min-w-0 font-medium break-words underline underline-offset-2"
-            >
-              {file.name}
-            </a>
-          ) : (
-            <span className="min-w-0 font-medium break-words">{file.name}</span>
-          )}
-          <span className="shrink-0 text-sm text-muted">{formatBytes(file.size)}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="grid gap-2">
+      <ul className="divide-y divide-border rounded-md border border-border bg-surface">
+        {files.map((file, i) => (
+          <li key={i} className="flex items-baseline justify-between gap-3 px-4 py-3">
+            {file.href ? (
+              <a
+                href={file.href}
+                rel="nofollow"
+                className="min-w-0 font-medium break-words underline underline-offset-2"
+              >
+                {file.name}
+              </a>
+            ) : (
+              <span className="min-w-0 font-medium break-words">{file.name}</span>
+            )}
+            <span className="shrink-0 text-sm text-muted">{formatBytes(file.size)}</span>
+          </li>
+        ))}
+      </ul>
+      {bundle?.href ? (
+        <a
+          href={bundle.href}
+          rel="nofollow"
+          className="justify-self-start text-sm font-medium underline underline-offset-2"
+        >
+          {all}
+        </a>
+      ) : (
+        all && <span className="text-sm font-medium">{all}</span>
+      )}
+    </div>
   );
 }
 
@@ -222,7 +238,7 @@ function customBlock(
   type: CustomBlockType,
   p: Record<string, unknown>,
   content: unknown,
-  files: PageFile[],
+  { files, bundle }: Page,
 ) {
   const text = typeof p.text === "string" ? p.text : "";
   const url = typeof p.url === "string" ? p.url : "";
@@ -283,7 +299,7 @@ function customBlock(
       );
     }
     default: // fileList
-      return <FileList files={files} />;
+      return <FileList files={files} bundle={bundle} />;
   }
 }
 
@@ -370,8 +386,9 @@ function defaultBlock(block: Node, children: ReactNode): ReactNode {
 type Entry = { list?: ListType; start?: number; nodes: ReactNode[] };
 const keyed = (nodes: ReactNode[]) => nodes.map((node, i) => <Fragment key={i}>{node}</Fragment>);
 
-// `files` is what a file list shows; `fileLists` counts the lists that made it into the output.
-type Page = { files: PageFile[]; fileLists: number };
+// `files` and `bundle` are what a file list shows; `fileLists` counts the lists that made it into
+// the output.
+type Page = { files: PageFile[]; bundle: PageBundle | null; fileLists: number };
 
 function renderBlocks(
   blocks: unknown[],
@@ -408,7 +425,7 @@ function renderBlocks(
         <GatedPlaceholder />
       );
     } else if (props && isCustomBlockType(block.type)) {
-      node = customBlock(block.type, props, block.content, page.files);
+      node = customBlock(block.type, props, block.content, page);
       if (block.type === "fileList") page.fileLists++;
     } else node = defaultBlock(block, holds ? children : null);
     if (!node) {
@@ -447,7 +464,7 @@ const blockList = (blocks: unknown) => z.array(z.unknown()).catch([]).parse(bloc
 // Whether the page made of `blocks` shows the resource's files: the renderer itself answers, so
 // the two cannot disagree. Pass the page's own blocks (pageBlocks) and unlock state.
 export function showsFileList(blocks: unknown, showGated: boolean): boolean {
-  const page: Page = { files: [], fileLists: 0 };
+  const page: Page = { files: [], bundle: null, fileLists: 0 };
   void renderBlocks(blockList(blocks), showGated, 1, page);
   return page.fileLists > 0;
 }
@@ -457,11 +474,13 @@ export function BlockRenderer({
   blocks,
   showGated = false,
   files = [],
+  bundle = null,
 }: {
   blocks: unknown;
   showGated?: boolean;
   files?: PageFile[];
+  bundle?: PageBundle | null;
 }) {
-  const nodes = renderBlocks(blockList(blocks), showGated, 1, { files, fileLists: 0 });
+  const nodes = renderBlocks(blockList(blocks), showGated, 1, { files, bundle, fileLists: 0 });
   return <div className="grid gap-3 text-ink">{nodes}</div>;
 }

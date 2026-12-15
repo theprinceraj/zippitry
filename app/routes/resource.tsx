@@ -9,6 +9,7 @@ import {
 } from "react-router";
 import { z } from "zod";
 
+import { showsFileList } from "~/components/blocks/block-renderer";
 import { ResourceEditor } from "~/components/editor/resource-editor";
 import { draftOf, editGates } from "~/components/gates/edit";
 import { GatesPanel } from "~/components/gates/gates-panel";
@@ -27,11 +28,13 @@ import {
   SAVE_UNREACHABLE,
   SEQ_MAX_AHEAD_MS,
 } from "~/lib/autosave";
+import { pageBlocks } from "~/lib/blocks";
 import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
 import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
 import { readOnlyMessage } from "~/lib/workspace";
+import { bundleInfo } from "~/server/bundles";
 import { getDb } from "~/server/db/client";
 import {
   BLOCKS_MAX_BYTES,
@@ -122,8 +125,10 @@ async function load({ context, request, params }: Route.LoaderArgs | Route.Actio
 
 export async function loader(args: Route.LoaderArgs) {
   const { tenant, scope, resource } = await load(args);
+  const files = await listReadyFiles(scope, getDb(env.DB), resource.id);
   return {
-    files: await listReadyFiles(scope, getDb(env.DB), resource.id),
+    files: files.map(({ id, name, size }) => ({ id, name, size })),
+    bundle: await bundleInfo(scope, getDb(env.DB), tenant, resource, files),
     values: valuesOf(resource),
     status: resource.status,
     coverKey: resource.coverKey,
@@ -268,7 +273,10 @@ export async function action(args: Route.ActionArgs) {
       if (!current) return fail(404, { blocks: SAVE_GONE }, valuesOf(resource));
       return fail(409, { blocks: SAVE_STALE }, valuesOf(resource));
     }
-    return saved(row);
+    const shows = (blocks: Resource["blocks"]) => showsFileList(pageBlocks(blocks, true), true);
+    const errors: Errors = {};
+    const listChanged = shows(resource.blocks) !== shows(row.blocks);
+    return data({ saved: true, errors, values: valuesOf(row), gateEdit: null, listChanged });
   }
   // Only the metadata form saves: a missing or misspelled intent changes nothing.
   if (intent !== "save") return fail(400, { form: "Unknown action." }, valuesOf(resource));
@@ -321,12 +329,15 @@ export async function clientAction({ request, serverAction }: Route.ClientAction
   }
 }
 
-// Autosave changes only the blocks, which the editor already holds: reloading is wasted work.
+// Autosave changes only the blocks, which the editor already holds: reloading is wasted work,
+// except when the file list came or went, which decides whether a "Download all" zip is wanted.
 export function shouldRevalidate({
   formData,
+  actionResult,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) {
-  return formData?.get("intent") === "save-blocks" ? false : defaultShouldRevalidate;
+  if (formData?.get("intent") !== "save-blocks") return defaultShouldRevalidate;
+  return z.object({ listChanged: z.literal(true) }).safeParse(actionResult).success;
 }
 
 const statusTone: Record<ResourceStatus, PillProps["tone"]> = {
@@ -486,6 +497,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             initialBlocks={loaderData.blocks}
             initialSeq={loaderData.blocksSeq}
             files={loaderData.files}
+            bundle={loaderData.bundle}
             hasGates={loaderData.gates.length > 0}
             readOnly={readOnly !== null}
           />

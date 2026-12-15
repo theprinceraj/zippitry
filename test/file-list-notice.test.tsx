@@ -6,7 +6,7 @@ import { ResourceFilesContext } from "~/components/editor/files-context";
 
 const notice = (gated: boolean, hasGates: boolean) =>
   renderToStaticMarkup(
-    <ResourceFilesContext value={{ resourceId: "r", files: [], hasGates }}>
+    <ResourceFilesContext value={{ resourceId: "r", files: [], hasGates, onUpload: () => {} }}>
       <FileListNotice gated={gated} />
     </ResourceFilesContext>,
   );

@@ -88,6 +88,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "attachments", "downloads block".
 - Resolved ambiguity: `gated` hides the list, not single files: next to an open file list, a gated one protects nothing. A new file list starts gated, and so counts one without the flag; a public one downloads without an unlock even when the resource has gates (confirmed by the owner 2026-12-15, #31).
 
+## Bundle
+- Definition: the zip of all of a resource's ready files behind "Download all"; a `files` row of kind `bundle`.
+- Boundary: built by the creator's browser, at most one per resource, removed as soon as those files change; never listed as a file.
+- Avoid: "archive", "package".
+- Resolved ambiguity: UI copy says "Download all" or "the zip"; "bundle" is for code and specs. It counts toward the 50 MB of trial storage.
+
 ## Post link
 - Definition: a URL of a creator's social post (X, Instagram, TikTok, YouTube) linked to a resource in `resource_posts`.
 - Boundary: used for "paste the post link" matching and attribution; not a gate.

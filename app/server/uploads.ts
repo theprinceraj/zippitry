@@ -8,6 +8,7 @@ import type { Db } from "./db/client";
 import { uuidv7 } from "./db/ids";
 import { FILE_NAME_MAX } from "./db/schema";
 import { logError } from "./log";
+import { dropBundlesFor } from "./repo/bundles";
 import {
   confirmTrialFile,
   DELETION_BATCH_SIZE,
@@ -89,12 +90,16 @@ type TrialEnv = {
   TRIAL_R2_ACCESS_KEY_ID?: string;
   TRIAL_R2_SECRET_ACCESS_KEY?: string;
 };
-type Failure = { ok: false; status: number; error: string };
-const failure = (status: number, error: string): Failure => ({ ok: false, status, error });
+export type Failure = { ok: false; status: number; error: string };
+export const failure = (status: number, error: string): Failure => ({ ok: false, status, error });
 
 export const NOT_CONFIGURED = "File uploads are not set up yet. Try again later.";
 const OVER_QUOTA =
   "This file would take you past your 50 MB of trial storage. Space from removed files and failed uploads can take an hour to free up.";
+const zipInTheWay = (freeAt: Date) => {
+  const minutes = Math.max(1, Math.ceil((freeAt.getTime() - Date.now()) / 60_000));
+  return `The “Download all” zip uses the space this file needs. It can make way in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}: try again then.`;
+};
 let warned = false;
 
 // Fails closed: without the bucket name, account and both keys nothing is signed (logged once).
@@ -145,7 +150,7 @@ const objectKey = (scope: TenantScope, fileId: string, name: string) =>
 // (SPEC §6.2), in at most `batches` batches; the rest waits for the next run. The object goes
 // first: when R2 fails, the records stay and are tried again an hour later. Returns the number
 // of batches R2 refused, and whether the last one allowed was full, so more may be due.
-async function processDueDeletions(
+export async function processDueDeletions(
   env: TrialEnv,
   scope: Scope,
   db: Db,
@@ -177,7 +182,8 @@ type StartedUpload = { ok: true; fileId: string; url: string; headers: Record<st
 // Signs a PUT for exactly the declared size and type, then reserves that size against the quota
 // and records the file as `uploading`: R2 refuses a body of another length, so the reservation is
 // the most the PUT can store. The browser must send `headers` with it. Signing comes first, so a
-// failure there leaves nothing to give back.
+// failure there leaves nothing to give back. With `bundleOf`, the file is the resource's bundle of
+// those files, refused like a full quota unless they are its ready files and it has no bundle.
 export async function startTrialUpload(
   env: TrialEnv,
   scope: TenantScope,
@@ -185,6 +191,7 @@ export async function startTrialUpload(
   resourceId: string,
   storageMode: string,
   request: UploadRequest,
+  bundleOf?: string[],
 ): Promise<StartedUpload | Failure> {
   if (storageMode !== "trial") {
     return failure(
@@ -218,13 +225,20 @@ export async function startTrialUpload(
   // Space from uploads abandoned or files removed earlier may be free by now. The workspace's own
   // are queued here, so another's backlog in the daily sweep cannot keep them reserved.
   await queueStaleUploads(scope, db, Date.now(), UPLOAD_GRACE_MS);
-  await processDueDeletions(env, scope, db);
-  const row = await reserveTrialFile(
-    scope,
-    db,
-    { id: fileId, resourceId, objectKey: key, name, size: request.size, mime },
-    TRIAL_QUOTA_BYTES,
-  );
+  const { behind } = await processDueDeletions(env, scope, db);
+  const values = { id: fileId, resourceId, objectKey: key, name, size: request.size, mime };
+  const reserve = () => reserveTrialFile(scope, db, values, TRIAL_QUOTA_BYTES, bundleOf);
+  let row = await reserve();
+  // A creator's files come before "Download all" zips (SPEC §6.2). Not while earlier deletions
+  // are still waiting: the zips' space would not be free in this request.
+  if (!row && !bundleOf && !behind) {
+    const room = await dropBundlesFor(scope, db, request.size, TRIAL_QUOTA_BYTES, UPLOAD_GRACE_MS);
+    if (room instanceof Date) return failure(413, zipInTheWay(room));
+    if (room) {
+      await processDueDeletions(env, scope, db);
+      row = await reserve();
+    }
+  }
   if (!row) return failure(413, OVER_QUOTA);
   return { ok: true, fileId, url: signed.url, headers: { "Content-Type": mime } };
 }
@@ -246,7 +260,14 @@ export async function completeTrialUpload(
   if (file.status === "ready") return { ok: true, file: publicFile(file) };
   const head = await env.TRIAL_BUCKET.head(file.objectKey);
   if (!head) return failure(409, "The file did not reach storage. Try uploading it again.");
-  const ready = await confirmTrialFile(scope, db, file, head.size, TRIAL_QUOTA_BYTES);
+  const ready = await confirmTrialFile(
+    scope,
+    db,
+    file,
+    head.size,
+    TRIAL_QUOTA_BYTES,
+    UPLOAD_GRACE_MS,
+  );
   if (ready) return { ok: true, file: publicFile(ready) };
   // Still uploading: its real size has no room. The declared size stays reserved until it is gone.
   if ((await queueUploadDeletion(scope, db, fileId, UPLOAD_GRACE_MS)) > 0) {
