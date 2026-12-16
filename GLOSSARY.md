@@ -100,6 +100,16 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "source link", "tweet" (platform-specific).
 - Resolved ambiguity: matching is by platform + post ID within one workspace.
 
+## Visitor event
+- Definition: one counted action on a creator's public pages (`view`, `gate_step_click`, `unlock`, `download`, `prompt_copy`, `email_captured`, `match_success`, `match_fail`), written by the server to Analytics Engine (SPEC §8a).
+- Boundary: says what happened to which resource, never who did it; bots and the owner preview are not counted. Our own product analytics (PostHog) are separate.
+- Avoid: "hit", "tracking event".
+
+## Source
+- Definition: the platform a visitor came from: `x`, `ig`, `tt` or `yt`, from a share link's `?s=`, else a known referrer, else unknown.
+- Boundary: not the post: the exact post is known only after "paste the post link", and travels as `?p=`.
+- Avoid: "channel", "UTM".
+
 ## Trial storage
 - Definition: up to 50 MB of a creator's files kept on our R2 before they connect Cloudflare.
 - Boundary: moved automatically to the creator's bucket on connect, then deleted from ours.

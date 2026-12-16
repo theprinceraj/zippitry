@@ -6,9 +6,11 @@ import { EMAIL_GATE_ACTION, gateSteps, isStepAvailable } from "~/components/gate
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
 import { pageBlocks } from "~/lib/blocks";
 import { siteContext } from "~/lib/site";
+import { sendVisitorEvent } from "~/lib/visitor-event";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { leadEmailSchema } from "~/server/db/schema";
 import { shownFiles } from "~/server/downloads";
+import { carriedQuery, trackEvent, trackView } from "~/server/events";
 import { logError } from "~/server/log";
 import { saveLead } from "~/server/repo/leads";
 import { getPublishedResourceBySlug, publishedResourceBySlug } from "~/server/repo/resources";
@@ -34,6 +36,8 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   const unlocked = (await readUnlocks(request, env, tenant.id)).has(resource.id);
   const blocks = pageBlocks(resource.blocks, unlocked);
   const { files, bundle } = await shownFiles(scope, db, resource.id, blocks, unlocked);
+  // Where the visitor came from goes on to the unlock, downloads and profile in their URLs.
+  const query = carriedQuery(request);
   // Only public fields leave the server, and gated blocks only after unlock.
   const view: ResourceViewData = {
     creator: {
@@ -41,13 +45,13 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       displayName: tenant.displayName,
       avatarKey: tenant.avatarKey,
     },
-    profileHref: "/",
+    profileHref: `/${query}`,
     title: resource.title,
     summary: resource.summary,
     coverKey: resource.coverKey,
     blocks,
-    files: files.map(({ id, name, size }) => ({ name, size, href: `/d/${id}` })),
-    bundle: bundle && { size: bundle.size, href: `/d/${bundle.id}` },
+    files: files.map(({ id, name, size }) => ({ name, size, href: `/d/${id}${query}` })),
+    bundle: bundle && { size: bundle.size, href: `/d/${bundle.id}${query}` },
     unlocked,
   };
   // The gate modal's steps, only while locked: each gate's label and the link it opens.
@@ -59,12 +63,14 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   // Absolute URLs for link previews, from the request origin (the root domain is config).
   const origin = new URL(request.url).origin;
   const imageKey = resource.coverKey ?? tenant.avatarKey;
+  trackView(request, tenant.id, resource);
   return data(
     {
       view,
       url: `${origin}/r/${resource.slug}`,
       image: imageKey ? `${origin}/_img/${imageKey}` : null,
       steps,
+      query,
       // Public; Turnstile's script loads only when this is set (ADR-0004), so not on a resource
       // that another step keeps locked.
       siteKey: needsTurnstile ? (keys?.siteKey ?? null) : null,
@@ -125,13 +131,18 @@ export async function action({ context, request, params }: Route.ActionArgs) {
       return fail("The bot check could not run. Wait a moment, then press Unlock again.", 503);
     }
     try {
-      await saveLead(scope, db, resource.id, email.data);
+      if (await saveLead(scope, db, resource.id, email.data)) {
+        trackEvent(request, tenant.id, { event: "email_captured", resourceId: resource.id });
+      }
     } catch {
       logError("saving a lead failed", undefined, { resourceId: resource.id });
       return fail("Your email could not be saved. Press Unlock again.", 503);
     }
   }
-  return redirect(`/r/${resource.slug}`, {
+  if (!existing.has(resource.id)) {
+    trackEvent(request, tenant.id, { event: "unlock", resourceId: resource.id });
+  }
+  return redirect(`/r/${resource.slug}${carriedQuery(request)}`, {
     status: 303,
     headers: { ...NO_STORE, "Set-Cookie": cookie },
   });
@@ -161,22 +172,25 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function PublicResource({ loaderData, actionData, params }: Route.ComponentProps) {
-  const { view, steps, siteKey } = loaderData;
+  const { view, steps, siteKey, query } = loaderData;
+  const { slug } = params;
   const gate = steps.length > 0 && (
     <GateModal
       steps={steps}
       siteKey={siteKey}
       creatorName={view.creator.displayName}
       result={actionData}
+      onOpenStep={(step) => sendVisitorEvent({ event: "gate_step_click", slug, step }, query)}
     />
   );
   // Keyed by slug: another resource starts with fresh steps and no reveal. The gate is inside it.
   return (
     <ResourceView
-      key={params.slug}
+      key={slug}
       view={view}
       gate={gate}
-      reportHref={`/report?resource=${params.slug}`}
+      reportHref={`/report?resource=${slug}${query.replace("?", "&")}`}
+      onPromptCopy={() => sendVisitorEvent({ event: "prompt_copy", slug }, query)}
     />
   );
 }

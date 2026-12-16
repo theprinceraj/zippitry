@@ -12,6 +12,7 @@ import { creatorSiteUrl, siteContext } from "~/lib/site";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
 import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
+import { carriedQuery, trackView } from "~/server/events";
 import { matchPost } from "~/server/post-match";
 import { createResource, listResources, publishedResources } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
@@ -30,7 +31,9 @@ async function creatorProfile(request: Request, handle: string) {
     avatarKey: tenant.avatarKey,
     socials: tenant.socials,
     resources,
+    query: carriedQuery(request),
   };
+  trackView(request, tenant.id);
   // Absolute URLs for link previews, from the request origin (the root domain is config).
   const origin = new URL(request.url).origin;
   return {

@@ -131,7 +131,7 @@ describe("pasting a post link", () => {
     for (const url of [X_POST, " https://twitter.com/i/status/1234567890?s=20 "]) {
       const res = await paste(c, url);
       expect(res.status).toBe(303);
-      expect(res.headers.get("Location")).toBe("/r/guide");
+      expect(res.headers.get("Location")).toBe("/r/guide?p=x.1234567890");
       expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     }
     expect(tokens).toEqual(["token", "token"]);
