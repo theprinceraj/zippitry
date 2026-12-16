@@ -1,5 +1,6 @@
-// OAuth state for sign-in and Connect Cloudflare (SPEC §3, §6.1): what the callback needs to finish a flow it
-// did not start. Held in KV under the random `state` value for 10 minutes and deleted when read.
+// OAuth state for sign-in and Connect Cloudflare (SPEC §3, §6.1): what the callback needs to
+// finish a flow it did not start. Held in KV under the random `state` value for 10 minutes and
+// deleted when read.
 // The flow is bound to the browser that started it by the `__Host-oauth` cookie (which must equal
 // `state`) and to whoever was signed in then (`linkUserId`), so a callback URL sent to someone
 // else cannot sign them in to, or link, an attacker's account. KV is eventually consistent, so

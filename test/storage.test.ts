@@ -13,7 +13,7 @@ import { tenantScope } from "~/server/repo/scope";
 import { getStorageConn, saveStorageConn } from "~/server/repo/storage-conns";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
-import { PROBE_TRIES } from "~/server/storage";
+import { corsApiRule, PROBE_TRIES } from "~/server/storage";
 import { canEncrypt, decryptSecret, encryptSecret } from "~/server/storage-crypto";
 
 const db = getDb(env.DB);
@@ -123,7 +123,7 @@ function mockCloudflare({
 } = {}) {
   const calls: Call[] = [];
   let probe = "";
-  vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+  const wait = vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
     const body = await request.text();
@@ -157,16 +157,50 @@ function mockCloudflare({
   });
   const find = (method: string, part: string) =>
     calls.filter((c) => c.method === method && c.url.includes(part));
-  return { calls, find, revokes: () => find("POST", "/oauth2/revoke") };
+  return { calls, find, wait, revokes: () => find("POST", "/oauth2/revoke") };
 }
 
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
 
-// Each test starts with nobody mocked; a page must never hold one of these.
+// Neither a page nor a log may hold any of these.
 async function expectNoSecrets(text: string) {
   const derived = await sha256Hex(TOKEN_VALUE);
   for (const secret of [ACCESS_TOKEN, TOKEN_VALUE, CODE, derived, PASTED_SECRET, KEY_ID]) {
     expect(text).not.toContain(secret);
+  }
+}
+
+const connValues = (bucket: string, cfAccountId = A) => ({
+  cfAccountId,
+  bucket,
+  accessKeyId: KEY_ID,
+  secretCt: "ct",
+  secretIv: "iv",
+  keyVersion: 1,
+});
+
+async function connected() {
+  const ws = await workspace();
+  const { state } = await start(ws);
+  mockCloudflare();
+  await callback(ws, state);
+  vi.restoreAllMocks();
+  const conn = await connOf(ws);
+  if (!conn) throw new Error("not connected");
+  return { ws, conn };
+}
+
+const bucketExists = ({ url, method }: Call) =>
+  method === "POST" && url.endsWith("/r2/buckets") ? apiError(409, 10073) : undefined;
+
+// The Worker and the tests share `env`, so a test can take a setting away.
+async function without(name: "STORAGE_KEK" | "CLOUDFLARE_CLIENT_ID", run: () => Promise<void>) {
+  const before = env[name];
+  Object.assign(env, { [name]: "" });
+  try {
+    await run();
+  } finally {
+    Object.assign(env, { [name]: before });
   }
 }
 
@@ -187,12 +221,16 @@ describe("storage secrets", () => {
 
   it("does not decrypt for another tenant, key or key version, or when changed", async () => {
     const sealed = await encryptSecret(env, "t1", PASTED_SECRET);
-    await expect(decryptSecret(env, "t2", sealed)).rejects.toThrow();
+    await expect(decryptSecret(env, "t2", sealed)).rejects.toThrow("Decryption failed");
     const otherKey = { STORAGE_KEK: btoa("x".repeat(32)) };
-    await expect(decryptSecret(otherKey, "t1", sealed)).rejects.toThrow();
-    await expect(decryptSecret(env, "t1", { ...sealed, keyVersion: 2 })).rejects.toThrow();
+    await expect(decryptSecret(otherKey, "t1", sealed)).rejects.toThrow("Decryption failed");
+    await expect(decryptSecret(env, "t1", { ...sealed, keyVersion: 2 })).rejects.toThrow(
+      "key version 2",
+    );
     const flipped = (sealed.secretCt.startsWith("A") ? "B" : "A") + sealed.secretCt.slice(1);
-    await expect(decryptSecret(env, "t1", { ...sealed, secretCt: flipped })).rejects.toThrow();
+    await expect(decryptSecret(env, "t1", { ...sealed, secretCt: flipped })).rejects.toThrow(
+      "Decryption failed",
+    );
   });
 
   it("is off without a 32-byte base64 key", () => {
@@ -205,33 +243,26 @@ describe("storage secrets", () => {
 });
 
 describe("storage connections", () => {
-  const values = (bucket: string, cfAccountId = A) => ({
-    cfAccountId,
-    bucket,
-    accessKeyId: KEY_ID,
-    secretCt: "ct",
-    secretIv: "iv",
-    keyVersion: 1,
-  });
-
   it("belong to one workspace", async () => {
     const [mine, other] = [await workspace(), await workspace()];
-    await saveStorageConn(mine.scope, db, values("mine"));
+    await saveStorageConn(mine.scope, db, connValues("mine"));
     expect(await connOf(other)).toBeUndefined();
     await addByoFile(other);
     // The other workspace's files do not block mine.
-    expect(await saveStorageConn(mine.scope, db, values("mine-2"))).toBe(true);
+    expect(await saveStorageConn(mine.scope, db, connValues("mine-2"))).toBe(true);
     expect((await connOf(mine))?.bucket).toBe("mine-2");
     expect(await connOf(other)).toBeUndefined();
   });
 
   it("keep their bucket while files are in it, and may get a new key", async () => {
     const ws = await workspace();
-    await saveStorageConn(ws.scope, db, values("first"));
+    await saveStorageConn(ws.scope, db, connValues("first"));
     await addByoFile(ws);
-    expect(await saveStorageConn(ws.scope, db, values("second"))).toBe(false);
-    expect(await saveStorageConn(ws.scope, db, values("first", B))).toBe(false);
-    expect(await saveStorageConn(ws.scope, db, { ...values("first"), secretCt: "new" })).toBe(true);
+    expect(await saveStorageConn(ws.scope, db, connValues("second"))).toBe(false);
+    expect(await saveStorageConn(ws.scope, db, connValues("first", B))).toBe(false);
+    expect(await saveStorageConn(ws.scope, db, { ...connValues("first"), secretCt: "new" })).toBe(
+      true,
+    );
     expect(await connOf(ws)).toMatchObject({ bucket: "first", cfAccountId: A, secretCt: "new" });
   });
 });
@@ -513,7 +544,7 @@ describe("/auth/cloudflare/callback", () => {
     });
     expect(await callback(ws, state)).toBe("/storage?connected=1");
     expect(cf.find("PUT", "-probe")).toHaveLength(4);
-    expect(scheduler.wait).toHaveBeenCalledTimes(3);
+    expect(cf.wait).toHaveBeenCalledTimes(3);
   });
 
   it("gives up on a key that keeps answering 401", async () => {
@@ -587,19 +618,6 @@ describe("/auth/cloudflare/callback", () => {
 });
 
 describe("reconnecting", () => {
-  async function connected() {
-    const ws = await workspace();
-    const { state } = await start(ws);
-    mockCloudflare();
-    await callback(ws, state);
-    vi.restoreAllMocks();
-    const conn = await connOf(ws);
-    if (!conn) throw new Error("not connected");
-    return { ws, conn };
-  }
-  const bucketExists = ({ url, method }: Call) =>
-    method === "POST" && url.endsWith("/r2/buckets") ? apiError(409, 10073) : undefined;
-
   it("reuses the bucket with a new key and keeps the creator's other CORS rules", async () => {
     const { ws, conn } = await connected();
     await addByoFile(ws);
@@ -615,9 +633,9 @@ describe("reconnecting", () => {
     });
     expect(await callback(ws, state)).toBe("/storage?connected=1");
     expect(await connOf(ws)).toMatchObject({ bucket: conn.bucket, accessKeyId: newKey });
-    const { rules } = JSON.parse(cf.find("PUT", "/cors")[0].body);
-    expect(rules).toHaveLength(2);
-    expect(rules[0]).toEqual(theirs);
+    expect(JSON.parse(cf.find("PUT", "/cors")[0].body)).toEqual({
+      rules: [theirs, corsApiRule(APP)],
+    });
   });
 
   it("never deletes a bucket that was there before, and keeps the old connection", async () => {
@@ -840,17 +858,6 @@ describe("/storage", () => {
 });
 
 describe("configuration", () => {
-  // The Worker and the tests share `env`, so a test can take a setting away.
-  async function without(name: "STORAGE_KEK" | "CLOUDFLARE_CLIENT_ID", run: () => Promise<void>) {
-    const before = env[name];
-    Object.assign(env, { [name]: "" });
-    try {
-      await run();
-    } finally {
-      Object.assign(env, { [name]: before });
-    }
-  }
-
   it("turns connecting off without STORAGE_KEK", async () => {
     quiet();
     const ws = await workspace();
