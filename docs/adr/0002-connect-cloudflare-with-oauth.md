@@ -1,6 +1,6 @@
 # ADR-0002: Connect Cloudflare with OAuth and one-bucket keys
 
-Date: 2026-12-16 · Status: proposed, until the live test below passes
+Date: 2026-12-16 · Status: accepted
 
 ## Context
 
@@ -24,18 +24,35 @@ Seen on our own account, with a private client registered for this spike:
 - **Account API Tokens is shown as a "Sensitive scope" and is off by default, even when the client marks it required.** A creator who just presses Authorize grants everything except the permission we need most.
 - A private client's consent screen warns that the app "has not verified ownership of any domain".
 
-Still to prove with a live run: which R2 scope the minted key needs the grant to hold, that CORS works with the same grant, that the key works on its bucket and is refused on others, and that it outlives the revoked grant.
+Proven with a live run on 2026-12-16, with the grant `account-settings.read workers-r2.write account-api-tokens.write`:
+
+| Step | Result |
+|---|---|
+| Exchange the code (PKCE, no client secret) | 200, valid for an hour, no refresh token |
+| List accounts | only the one account chosen on the consent screen |
+| Create a bucket, set and read its CORS | 200 |
+| Look up the permission group ids | 200; Bucket Item Write is `2efd5506f9c8494dacb1fa10a3e7d5b6` |
+| Mint an account token for that bucket only | 200, without asking for `workers-r2-bucket-item.write` |
+| S3 PUT with the new key | 401 at first, 200 after 4.5 seconds |
+| S3 GET on its bucket | 200 |
+| S3 LIST on another bucket of the account | 403 `AccessDenied` |
+| Revoke the grant | 200; seconds later the OAuth token is refused |
+| S3 GET and DELETE with the key after the revoke | 200 and 204 |
+
+Not tried: an account with R2 turned off, and a member without the role to create tokens. #34 covers both.
 
 ## Decision
 
 - **Use OAuth and keys limited to one bucket**, as SPEC §6.1 describes.
-- Ask for `account-settings.read`, `workers-r2.write` and `account-api-tokens.write`; add `workers-r2-bucket-item.write` only if the live run shows that minting needs it.
+- Ask for `account-settings.read`, `workers-r2.write` and `account-api-tokens.write`, and nothing more.
 - **Read the `scope` that the token endpoint returns.** When `account-api-tokens.write` is missing, do not continue: explain which switch to turn on and offer Connect again. Say so before sending the creator to Cloudflare too.
 - **Fallback B, pasting keys by hand, is the way out** for creators who cannot or will not grant it (missing role, or an account that blocks third-party apps). Fallback A is dropped: it needs more permissions and leaves us a Worker to maintain in every creator's account.
 - The account-token scope is powerful while the grant lives. Use it inside the callback request, then revoke the grant, also when a step fails.
 
 ## Consequences
 
+- A new key needs a few seconds before it works, so the probe retries on 401 for a while before it reports a failure.
+- No account picker of our own is needed for the usual case: list the accounts the grant covers and ask only when there is more than one.
 - #34 builds the flow, the missing-permission state and the fallback form.
 - Before launch the owner makes the production client public and verifies `zippitry.com` (#46). Until then only members of our account can connect.
 - A creator sees a warning shield on the consent screen. Our own page has to explain why we ask and that we give the access back.
