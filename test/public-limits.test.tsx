@@ -11,6 +11,7 @@ import { limitPublicRequest } from "~/server/public-limits";
 import { createTenant } from "~/server/repo/tenants";
 
 import wranglerConfig from "../wrangler.jsonc?raw";
+import { handleCacheEntry } from "./handle-cache";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -97,7 +98,7 @@ describe("public rate limits", () => {
     // The lookup would have cached the unknown handle.
     expect(await env.KV.get("tenant-by-handle:flood-one")).toBeNull();
     expect((await send("http://flood-one.localhost/", newIp())).status).toBe(404);
-    expect(await env.KV.get("tenant-by-handle:flood-one")).not.toBeNull();
+    expect(await handleCacheEntry("flood-one")).toEqual({ ref: null });
   });
 
   it("keeps a page readable when only its unlock posts are over the limit", async () => {

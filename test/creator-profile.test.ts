@@ -1,11 +1,13 @@
 import { env, exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getDb } from "~/server/db/client";
 import { users } from "~/server/db/schema";
 import { createResource, setResourceStatus, updateResource } from "~/server/repo/resources";
 import { tenantScope } from "~/server/repo/scope";
 import { createTenant, updateTenant } from "~/server/repo/tenants";
+
+import { handleCacheEntry } from "./handle-cache";
 
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
@@ -123,8 +125,73 @@ describe("<handle>.<root>/ profile", () => {
   it("shows a suspension at once, even with an active cache entry", async () => {
     const { handle, scope } = await creator();
     expect((await visit(handle)).status).toBe(200);
+    await handleCacheEntry(handle);
     await updateTenant(scope, ctx, { status: "suspended" });
     expect((await visit(handle)).status).toBe(451);
+  });
+
+  it("answers from the tenant's row when the cache entry is stale", async () => {
+    const mine = await creator();
+    const other = await creator();
+    await resource(mine.scope, "Mine Only");
+    await resource(other.scope, "Theirs Only");
+    const stale = (ref: { id: string; status: string } | null) =>
+      env.KV.put(`tenant-by-handle:${mine.handle}`, JSON.stringify({ ref }));
+    const statusOf = async (path: string) => (await visit(mine.handle, path)).status;
+
+    // The handle moved here from another tenant: never that tenant's page or resources.
+    await stale({ id: other.tenantId, status: "active" });
+    for (const path of ["/", "/r/theirs-only"]) {
+      const res = await visit(mine.handle, path);
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain("Theirs Only");
+    }
+    // Suspended or deleted behind the cache's back.
+    await stale({ id: mine.tenantId, status: "active" });
+    for (const [status, code] of [
+      ["suspended", 451],
+      ["deleted", 404],
+    ] as const) {
+      await env.DB.prepare("UPDATE tenants SET status = ? WHERE id = ?")
+        .bind(status, mine.tenantId)
+        .run();
+      expect(await statusOf("/")).toBe(code);
+      expect(await statusOf("/r/mine-only")).toBe(code);
+    }
+    // An entry that says suspended, deleted or unknown is believed until it expires.
+    await env.DB.prepare("UPDATE tenants SET status = 'active' WHERE id = ?")
+      .bind(mine.tenantId)
+      .run();
+    await stale({ id: mine.tenantId, status: "suspended" });
+    expect(await statusOf("/")).toBe(451);
+    await stale({ id: mine.tenantId, status: "deleted" });
+    expect(await statusOf("/")).toBe(404);
+    await stale(null);
+    expect(await statusOf("/")).toBe(404);
+  });
+
+  it("waits for D1 once per page, with and without a cache entry", async () => {
+    const { handle, scope } = await creator();
+    await resource(scope, "My Guide");
+    const batch = vi.spyOn(env.DB, "batch");
+    const prepare = vi.spyOn(env.DB, "prepare");
+    try {
+      for (const path of ["/", "/r/my-guide"]) {
+        await env.KV.delete(`tenant-by-handle:${handle}`);
+        for (let visits = 1; visits <= 2; visits++) {
+          batch.mockClear();
+          prepare.mockClear();
+          expect((await visit(handle, path)).status).toBe(200);
+          expect(batch).toHaveBeenCalledTimes(1);
+          // Both statements went in that batch; nothing ran on its own.
+          expect(prepare).toHaveBeenCalledTimes(2);
+          await handleCacheEntry(handle);
+        }
+      }
+    } finally {
+      batch.mockRestore();
+      prepare.mockRestore();
+    }
   });
 
   it("returns 404 for an unknown or deleted workspace", async () => {
