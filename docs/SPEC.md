@@ -121,17 +121,19 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 
 ### 6.1 Connect Cloudflare (one-time OAuth, then discard)
 1. The creator clicks **Connect Cloudflare** on `app.<root>` and is redirected to Cloudflare's authorize page. Our OAuth client is public and verified for our domain.
-2. On callback, we swap the code for a token and list the creator's accounts. If there is more than one, they pick one.
+2. On callback, we swap the code for a token and list the accounts the creator chose on Cloudflare's screen. If there is more than one, they pick one.
 3. We check that R2 is enabled. If not, we show "Turn on R2" instructions (a card is required, $0 due) and a retry button.
 4. We create the bucket `zippitry-<handle>-<rand>` and set CORS: PUT/GET/HEAD from `https://app.<root>`, exposing the `ETag` header.
-5. We create an account API token limited to that bucket with **R2 object read/write**, then get S3 keys from it: access key ID = token ID, secret = SHA-256 of the token value.
+5. We create an account API token limited to that bucket with **Workers R2 Storage Bucket Item Write**, then get S3 keys from it: access key ID = token ID, secret = SHA-256 of the token value.
 6. We probe: PUT, GET and DELETE `.zippitry-probe`.
-7. We encrypt the secret with AES-GCM; the master key is the Worker secret `STORAGE_KEK`, and `key_version` allows rotation. We save `storage_conns` and discard the OAuth access and refresh tokens, revoking them if Cloudflare offers a revoke endpoint.
+7. We encrypt the secret with AES-GCM; the master key is the Worker secret `STORAGE_KEK`, and `key_version` allows rotation. We save `storage_conns`, revoke the OAuth grant and discard its token, also when a step fails.
 8. We queue the trial→BYO migration (§6.4).
 
-> **Check before building:** make sure Cloudflare's OAuth scopes let us create bucket-scoped account API tokens. If they don't:
-> - fallback A is Showthrough's approach: deploy a small storage Worker with an R2 binding into their account and keep only a shared HMAC secret;
-> - fallback B is pasting keys by hand.
+Tested live on 2026-12-16 ([ADR-0002](adr/0002-connect-cloudflare-with-oauth.md)). Two things the flow must handle:
+- Cloudflare's consent screen leaves **Account API Tokens Write** off by default, even though we require it. We say so before the redirect, check the granted `scope` on return, and offer Connect again if it is missing.
+- A new key answers 401 for a few seconds, so the probe retries.
+
+Creators who can't grant this can paste keys by hand instead.
 
 ### 6.2 Trial storage (our R2)
 - Quota is 50 MB per tenant. Bytes are reserved when we sign the upload (using the declared size). Once it completes, a HEAD confirms the real size, and the object is deleted if the quota is exceeded.
@@ -282,7 +284,7 @@ Small milestones on purpose (ADR-0001): each is a few PRs and ends in something 
 
 1. **Root domain.** It's needed before the OAuth clients can be registered: their redirect URLs and the Cloudflare OAuth domain verification depend on it. Local development uses `*.localhost`.
 2. ~~Avatars and covers on our R2~~ — **decided:** host them ourselves (≤ 1 MB each) for stable link-preview URLs.
-3. **Cloudflare OAuth scopes.** Confirm we can mint bucket-scoped tokens, or choose fallback A or B (§6.1).
+3. ~~Cloudflare OAuth scopes~~ — **decided:** OAuth can create one-bucket keys; pasting keys is the way out (ADR-0002).
 4. **X API tier.** Make sure Sign in with X (`users.read`) works on our X developer plan.
 ## 13. Accounts the owner must set up
 - The domain, added as a zone on our Cloudflare account
