@@ -76,7 +76,8 @@ const dropAbandoned = (scope: TenantScope, db: Db, resourceId: string) =>
   );
 
 // The files to zip, each with a presigned GET. Refused before the browser downloads anything when
-// the zip cannot fit in trial storage: it is stored uncompressed, so it is larger than its files together.
+// the zip cannot fit in trial storage: it is stored uncompressed, so it is larger than its files
+// together.
 export async function bundleSources(
   env: Env,
   scope: TenantScope,

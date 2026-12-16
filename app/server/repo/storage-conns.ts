@@ -1,4 +1,4 @@
-import { and, eq, exists, ne, notExists, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, exists, notExists, or, type SQL, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
@@ -37,11 +37,11 @@ export async function hasByoFiles(scope: TenantScope, db: Db) {
   return rows.length > 0;
 }
 
-// Saves a checked connection, replacing the workspace's earlier one, and sends new uploads to it.
-// False, with nothing written, when the earlier one points at another account or bucket that still
-// holds files: decided in the same statement, so a file stored meanwhile cannot lose its bucket.
-// Deletions still waiting in a bucket that is swapped out are dropped: its key goes with the old
-// connection.
+// Saves a checked connection, replacing `previous`, the row read before connecting, and sends new
+// uploads to its bucket. False, with nothing changed, when that row is no longer the stored one
+// (another connect finished first), or when it points at another account or bucket that now holds
+// files. Decided in one transaction. Deletions still waiting in a bucket that is swapped out are
+// dropped, since its key goes with the old row.
 export async function saveStorageConn(
   scope: TenantScope,
   db: Db,
@@ -49,6 +49,7 @@ export async function saveStorageConn(
     typeof storageConns.$inferInsert,
     "cfAccountId" | "bucket" | "accessKeyId" | "secretCt" | "secretIv" | "keyVersion"
   >,
+  previous: typeof storageConns.$inferSelect | undefined,
 ): Promise<boolean> {
   const tenantId = scopeTenantId(scope);
   if (tenantId === null) throw new TypeError("needs a tenant scope");
@@ -60,27 +61,25 @@ export async function saveStorageConn(
     lastCheckedAt: new Date(),
     lastError: null,
   });
+  // Every write has a new random IV, so it tells one version of the row from another.
+  const unchanged = previous ? eq(storageConns.secretIv, previous.secretIv) : sql`0`;
+  const sameBucket = and(
+    eq(storageConns.cfAccountId, row.cfAccountId),
+    eq(storageConns.bucket, row.bucket),
+  );
   const noFiles = notExists(
     db
       .select({ one: sql`1` })
       .from(files)
       .where(and(eq(files.tenantId, tenantId), eq(files.location, "byo"))),
   );
-  const connWhere = (bucket: SQL | undefined) =>
+  const stored = (condition: SQL | undefined) =>
     exists(
       db
         .select({ one: sql`1` })
         .from(storageConns)
-        .where(and(eq(storageConns.tenantId, tenantId), bucket)),
+        .where(and(eq(storageConns.tenantId, tenantId), condition)),
     );
-  const sameBucket = and(
-    eq(storageConns.cfAccountId, row.cfAccountId),
-    eq(storageConns.bucket, row.bucket),
-  );
-  const otherBucket = or(
-    ne(storageConns.cfAccountId, row.cfAccountId),
-    ne(storageConns.bucket, row.bucket),
-  );
   const [, saved] = await db.batch([
     db
       .delete(fileDeletions)
@@ -89,7 +88,7 @@ export async function saveStorageConn(
           eq(fileDeletions.tenantId, tenantId),
           eq(fileDeletions.location, "byo"),
           noFiles,
-          connWhere(otherBucket),
+          stored(and(unchanged, sql`not (${sameBucket})`)),
         ),
       ),
     db
@@ -98,13 +97,14 @@ export async function saveStorageConn(
       .onConflictDoUpdate({
         target: storageConns.tenantId,
         set: row,
-        setWhere: or(sameBucket, noFiles),
+        setWhere: and(unchanged, or(sameBucket, noFiles)),
       })
       .returning({ tenantId: storageConns.tenantId }),
+    // Only if the row above was written.
     db
       .update(tenants)
       .set({ storageMode: "byo" })
-      .where(and(eq(tenants.id, tenantId), connWhere(sameBucket))),
+      .where(and(eq(tenants.id, tenantId), stored(eq(storageConns.secretIv, values.secretIv)))),
   ]);
   return saved.length > 0;
 }

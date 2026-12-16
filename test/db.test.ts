@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { describe, expect, it } from "vitest";
 
@@ -193,6 +193,35 @@ const insertTenant = async (fields: Record<string, string>) => {
 };
 
 describe("database rules for raw SQL", () => {
+  it("moved workspaces connected before 0013 to their own bucket, and no others", async () => {
+    const migration = env.TEST_MIGRATIONS.find(({ name }) => name.startsWith("0013_"));
+    const backfill = migration?.queries.find((query) => query.includes("UPDATE `tenants`"));
+    const ids: string[] = [];
+    for (const handle of ["m13-connected", "m13-trial"]) {
+      const id = uuidv7();
+      ids.push(id);
+      expect(await insertTenant({ id, handle })).toBe("query succeeded");
+    }
+    await raw(
+      `INSERT INTO storage_conns (tenant_id, cf_account_id, bucket, access_key_id, secret_ct, secret_iv, key_version, status)
+       VALUES (?, ?, 'bucket', ?, 'ct', 'iv', 1, 'ok')`,
+      ids[0],
+      "a".repeat(32),
+      "c".repeat(32),
+    );
+    await runMigration([backfill ?? ""]);
+    const modes = await db
+      .select({ id: tenants.id, mode: tenants.storageMode })
+      .from(tenants)
+      .where(inArray(tenants.id, ids));
+    expect(new Map(modes.map(({ id, mode }) => [id, mode]))).toEqual(
+      new Map([
+        [ids[0], "byo"],
+        [ids[1], "trial"],
+      ]),
+    );
+  });
+
   it("accepts every enum value from the shared arrays and rejects others", async () => {
     for (const role of PLATFORM_ROLES) {
       await raw("INSERT INTO users (id, platform_role) VALUES (?, ?)", uuidv7(), role);

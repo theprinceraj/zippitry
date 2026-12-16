@@ -30,10 +30,10 @@ import {
   postponeByoDeletions,
   postponeDeletions,
   queueFileDeletion,
-  queueResourceFileDeletions,
   queueStaleUploads,
   queueUploadDeletion,
   reserveFile,
+  UPLOAD_GRACE_MS,
   type UploadTarget,
 } from "./repo/files";
 import { PLATFORM_SCOPE, type Scope, type TenantScope, tenantScope } from "./repo/scope";
@@ -43,12 +43,9 @@ export const TRIAL_QUOTA_BYTES = 50 * 1024 * 1024;
 export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 export const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
-// How long after signing an upload may still write its object: the URL's TTL plus a wide margin,
-// because R2 checks the expiry when a PUT starts and a slow one ends later. Until then a removed
-// file keeps its reservation, and an unconfirmed upload is not swept.
-export const UPLOAD_GRACE_MS = 60 * 60 * 1000;
-// The same for an upload in parts, which a slow connection needs hours for. Fixed, so it is also
-// the longest one can take.
+export { UPLOAD_GRACE_MS };
+// How long an unconfirmed upload in parts is left alone, because a slow connection needs hours for
+// one. Fixed, so it is also the longest one can take.
 export const MULTIPART_GRACE_MS = 24 * 60 * 60 * 1000;
 // D1 allows 1,000 queries per Worker invocation (a db.batch counts as one). A deletion batch
 // takes 2, a batch of stale uploads 1. A request spends at most 10 on them. The cron spends 300,
@@ -136,7 +133,9 @@ async function deleteObjects(store: FileStore, due: Awaited<ReturnType<typeof li
   const { signer } = store;
   if (!signer) return;
   await Promise.all(
-    due.map((row) => row.uploadId && abortMultipart(signer, row.objectKey, row.uploadId)),
+    due.map(async (row) => {
+      if (row.uploadId) await abortMultipart(signer, row.objectKey, row.uploadId);
+    }),
   );
 }
 
@@ -190,6 +189,12 @@ async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, now 
     db,
     due.map((row) => row.id),
   );
+}
+
+// Both, after a removal in the workspace.
+export async function processDueDeletions(env: StoreEnv, scope: TenantScope, db: Db) {
+  await deleteDueTrialFiles(env, scope, db);
+  await deleteDueByoFiles(env, scope, db);
 }
 
 export type UploadRequest = { name: string; size: number; mime: string };
@@ -246,8 +251,8 @@ export async function signAndReserve(
 
 // Signs a PUT for exactly the declared size and type, then records the file as `uploading`, on
 // trial storage reserving that size against the quota: R2 refuses a body of another length, so the
-// reservation is the most the PUT can store. The browser must send `headers` with it. Signing comes first, so a
-// failure there leaves nothing to give back. With `bundleOf`, the file is the resource's bundle of
+// reservation is the most the PUT can store. The browser must send `headers` with it. Signing comes
+// first, so a failure there leaves nothing to give back. With `bundleOf`, the file is the resource's bundle of
 // those files, refused like a full quota unless they are its ready files and it has no bundle.
 export async function startUpload(
   env: StoreEnv,
@@ -431,7 +436,9 @@ export async function signDownload(
   return signed.url.replaceAll("+", "%20");
 }
 
-// The same from wherever the file is, or null when nothing can be signed there now.
+// The same from wherever the file is, or null when it cannot be had from there now. A creator can
+// revoke our key or delete the object at any time, so their bucket is asked first (a HEAD):
+// otherwise the visitor would be sent to an R2 error.
 export async function downloadUrl(
   env: StoreEnv,
   scope: TenantScope,
@@ -439,7 +446,16 @@ export async function downloadUrl(
   file: { location: FileLocation; objectKey: string; name: string },
 ): Promise<string | null> {
   const store = await openStore(env, scope, db, file.location);
-  return store?.signer ? signDownload(store.signer, file) : null;
+  if (!store?.signer) return null;
+  if (file.location === "byo") {
+    try {
+      if (!(await store.head(file.objectKey))) throw new StorageError("storage: object is missing");
+    } catch (error) {
+      logError("downloads: a creator's bucket cannot serve a file", error);
+      return null;
+    }
+  }
+  return signDownload(store.signer, file);
 }
 
 // Cancels an upload or removes an uploaded file. It leaves the list at once; its object and its
@@ -459,21 +475,8 @@ export async function removeFile(
     if (store?.signer) await abortMultipart(store.signer, file.objectKey, file.uploadId);
   }
   await queueFileDeletion(scope, db, fileId, UPLOAD_GRACE_MS);
-  await deleteDueTrialFiles(env, scope, db);
-  await deleteDueByoFiles(env, scope, db);
+  await processDueDeletions(env, scope, db);
   return { ok: true };
-}
-
-// Before a resource is deleted: its files go too (the foreign key would refuse otherwise).
-export async function removeResourceFiles(
-  env: StoreEnv,
-  scope: TenantScope,
-  db: Db,
-  resourceId: string,
-) {
-  await queueResourceFileDeletions(scope, db, resourceId, UPLOAD_GRACE_MS);
-  await deleteDueTrialFiles(env, scope, db);
-  await deleteDueByoFiles(env, scope, db);
 }
 
 // One batch for each workspace with deletions due in its own bucket. One whose bucket or connection

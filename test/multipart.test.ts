@@ -21,12 +21,7 @@ import { createResource } from "~/server/repo/resources";
 import { tenantScope } from "~/server/repo/scope";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
-import {
-  signAndReserve,
-  signUpload,
-  sweepStaleTrialUploads,
-  UPLOAD_GRACE_MS,
-} from "~/server/uploads";
+import { MULTIPART_GRACE_MS, signAndReserve, signUpload, sweepUploads } from "~/server/uploads";
 
 const db = getDb(env.DB);
 const APP = "http://app.localhost";
@@ -217,6 +212,7 @@ async function uploading(size = SIZE) {
     name: "big.zip",
     size,
     mime: "application/zip",
+    uploadId: size > MULTIPART_THRESHOLD_BYTES ? "up-1" : null,
   });
   const post = async (fields: Record<string, string>) => {
     const body = new FormData();
@@ -236,6 +232,7 @@ const fileRow = async (id: string) => (await db.select().from(files).where(eq(fi
 const bytesUsed = async (tenantId: string) =>
   (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0].trialBytesUsed;
 
+const room = (quota: number) => ({ location: "trial", quota }) as const;
 const request = (resourceId: string) => {
   const id = crypto.randomUUID();
   return { id, resourceId, objectKey: `k/${id}`, name: "big.zip", size: SIZE, mime: "a/b" };
@@ -246,7 +243,9 @@ describe("reserving a multipart upload", () => {
     const { tenantId, scope, resource } = await uploading();
     const row = request(resource.id);
     mockR2(s3Error("InternalError"), 500);
-    await expect(signAndReserve(signer, scope, db, row, SIZE)).rejects.toThrow("create failed");
+    await expect(signAndReserve(signer, scope, db, row, room(SIZE))).rejects.toThrow(
+      "create failed",
+    );
     expect(await fileRow(row.id)).toBeUndefined();
     expect(await bytesUsed(tenantId)).toBe(0);
   });
@@ -256,27 +255,31 @@ describe("reserving a multipart upload", () => {
     const sent = mockR2(CREATED);
     const methods = () => sent.splice(0).map((r) => r.method);
     const refused = request(resource.id);
-    expect(await signAndReserve(signer, scope, db, refused, SIZE - 1)).toBeNull();
+    expect(await signAndReserve(signer, scope, db, refused, room(SIZE - 1))).toBeNull();
     expect(sent[1].url.searchParams.get("uploadId")).toBe("up-1");
     expect(methods()).toEqual(["POST", "DELETE"]);
     // The resource was deleted meanwhile, so the insert fails.
     const orphan = request(crypto.randomUUID());
-    await expect(signAndReserve(signer, scope, db, orphan, SIZE)).rejects.toThrow("FOREIGN KEY");
+    await expect(signAndReserve(signer, scope, db, orphan, room(SIZE))).rejects.toThrow(
+      "FOREIGN KEY",
+    );
     expect(methods()).toEqual(["POST", "DELETE"]);
     expect(await bytesUsed(tenantId)).toBe(0);
 
     const row = request(resource.id);
-    expect(await signAndReserve(signer, scope, db, row, SIZE)).toMatchObject({ uploadId: "up-1" });
+    expect(await signAndReserve(signer, scope, db, row, room(SIZE))).toMatchObject({
+      uploadId: "up-1",
+    });
     expect(methods()).toEqual(["POST"]);
     expect(await bytesUsed(tenantId)).toBe(SIZE);
 
     // Abandoned: the sweep queues it, deletes what a late complete may have written, and gives
     // the bytes back.
-    const later = Date.now() + UPLOAD_GRACE_MS + 1000;
+    const later = Date.now() + MULTIPART_GRACE_MS + 1000;
     await env.TRIAL_BUCKET.put(row.objectKey, "joined");
-    await sweepStaleTrialUploads(env, db, later);
+    await sweepUploads(env, db, later);
     expect(await fileRow(row.id)).toBeUndefined();
-    await sweepStaleTrialUploads(env, db, later);
+    await sweepUploads(env, db, later);
     expect(await env.TRIAL_BUCKET.head(row.objectKey)).toBeNull();
     expect(await bytesUsed(tenantId)).toBe(0);
   });
@@ -285,7 +288,7 @@ describe("reserving a multipart upload", () => {
 describe("POST /resources/:id/files for a multipart upload", () => {
   it("signs parts for the key of the tenant's own file", async () => {
     const { file, post } = await uploading();
-    const part = { intent: "part", fileId: file.id, uploadId: "up-1", partNumber: "2" };
+    const part = { intent: "part", fileId: file.id, partNumber: "2" };
     const { status, json } = await post(part);
     expect(status).toBe(200);
     expect(new URL(json.url!).pathname).toBe(`/zippitry-trial-local/${file.objectKey}`);
@@ -293,7 +296,7 @@ describe("POST /resources/:id/files for a multipart upload", () => {
     // Only `start` is rate limited: a long upload must never run into the limit.
     vi.spyOn(env.UPLOAD_LIMITER, "limit").mockResolvedValue({ success: false });
     expect((await post(part)).status).toBe(200);
-    for (const bad of [{ partNumber: "6" }, { partNumber: "1e0" }, { uploadId: "a b" }]) {
+    for (const bad of [{ partNumber: "6" }, { partNumber: "1e0" }]) {
       expect((await post({ ...part, ...bad })).status).toBe(400);
     }
     const other = await uploading();
@@ -304,7 +307,7 @@ describe("POST /resources/:id/files for a multipart upload", () => {
 
   it("joins the parts, then confirms the file by HEAD", async () => {
     const { file, post } = await uploading();
-    const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+    const complete = { intent: "complete", fileId: file.id, etags: ETAGS };
     const sent = mockR2("<CompleteMultipartUploadResult/>");
     expect((await post({ ...complete, etags: '["a1"]' })).status).toBe(400);
     expect(sent).toHaveLength(0);
@@ -324,7 +327,7 @@ describe("POST /resources/:id/files for a multipart upload", () => {
     quiet();
     const { file, post } = await uploading();
     mockR2(s3Error("InvalidPart"), 400);
-    const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+    const complete = { intent: "complete", fileId: file.id, etags: ETAGS };
     expect((await post(complete)).status).toBe(409);
     expect(await fileRow(file.id)).toMatchObject({ status: "uploading" });
   });
@@ -332,7 +335,7 @@ describe("POST /resources/:id/files for a multipart upload", () => {
   it("answers 502 to a failure that may pass, and a later try completes", async () => {
     quiet();
     const { file, post } = await uploading();
-    const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+    const complete = { intent: "complete", fileId: file.id, etags: ETAGS };
     for (const [code, status] of [
       ["InternalError", 200],
       ["SlowDown", 503],
@@ -365,13 +368,13 @@ describe("POST /resources/:id/files for a multipart upload", () => {
         if (!raced) {
           raced = true;
           if (racer === "complete") await env.TRIAL_BUCKET.put(file.objectKey, "joined");
-          const fields = { intent: racer, fileId: file.id };
+          const fields = { intent: racer, fileId: file.id, etags: ETAGS };
           racerStatus = (await post(fields)).status;
           await env.TRIAL_BUCKET.put(file.objectKey, "joined");
         }
         return new Response("<CompleteMultipartUploadResult/>");
       });
-      const complete = { intent: "complete", fileId: file.id, uploadId: "up-1", etags: ETAGS };
+      const complete = { intent: "complete", fileId: file.id, etags: ETAGS };
       expect((await post(complete)).status).toBe(racer === "complete" ? 200 : 409);
       const kept = await env.TRIAL_BUCKET.head(file.objectKey);
       expect(racerStatus).toBe(200);
@@ -403,8 +406,7 @@ describe("POST /resources/:id/files for a multipart upload", () => {
         await vi.waitUntil(() => waiting === 2);
         return object;
       });
-      const parts = { uploadId: "up-1", etags: ETAGS };
-      const complete = { intent: "complete", fileId: file.id, ...(second ? parts : {}) };
+      const complete = { intent: "complete", fileId: file.id, ...(second && { etags: ETAGS }) };
       const answers = await Promise.all([post(complete), post(complete)]);
       expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
       expect(answers[1].json).toEqual(answers[0].json);
@@ -421,7 +423,7 @@ describe("POST /resources/:id/files for a multipart upload", () => {
     for (const status of [204, 500]) {
       const { file, post } = await uploading();
       const sent = mockR2(null, status);
-      const res = await post({ intent: "remove", fileId: file.id, uploadId: "up-1" });
+      const res = await post({ intent: "remove", fileId: file.id });
       expect(res.status).toBe(200);
       expect(sent.map((r) => [r.method, r.url.searchParams.get("uploadId")])).toEqual([
         ["DELETE", "up-1"],

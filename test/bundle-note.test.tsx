@@ -14,6 +14,7 @@ it("says how the Download all zip stands", () => {
   expect(note("wanted")).toContain("Preparing");
   expect(note("building")).toContain("Preparing");
   expect(note("ready")).toContain("as one zip (2.0 KB)");
+  expect(note("too_large")).toContain("works for files of up to 250.0 MB together");
 });
 
 it("does not ask to keep the page open for a zip another tab prepares", () => {

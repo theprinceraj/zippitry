@@ -33,10 +33,11 @@ export const queueAbandonedBundle = (
     and(bundleOf(resourceId), eq(files.status, "uploading"), startedBefore(single, multipart)),
   );
 
-// Makes room for `bytes` of trial storage by removing bundles the workspace has there, largest first and no more than it
-// takes. Only those past `graceMs`, whose space is free as soon as their objects are deleted.
-// True when some were queued for deletion (or none has to be); a date when they would do only from then on; false, with
-// nothing removed, when bundles are not what is in the way.
+// Makes room for `bytes` of trial storage by removing bundles the workspace has there, largest
+// first and no more than it takes. Only those past `graceMs`, whose space is free as soon as their
+// objects are deleted. True when some were queued for deletion (or none has to be); a date when
+// they would do only from then on; false, with nothing removed, when bundles are not what is in
+// the way.
 export async function dropBundlesFor(
   scope: TenantScope,
   db: Db,

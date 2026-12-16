@@ -83,10 +83,11 @@ export const trialStore = (env: StoreEnv): FileStore => ({
 // Deletes sent at a time: few, so a bucket that fails costs few requests.
 const DELETE_CONCURRENCY = 5;
 
+const failed = (action: string, res: { status: number; code?: string }) =>
+  new StorageError(`storage: ${action} failed (${res.status} ${res.code ?? "no code"})`);
+
 // The creator's bucket has no binding: the same operations over its S3 API, with their key.
 export function byoStore(signer: Signer, cfAccountId: string, bucket: string): ByoStore {
-  const failed = (action: string, res: { status: number; code?: string }) =>
-    new StorageError(`storage: ${action} failed (${res.status} ${res.code ?? "no code"})`);
   return {
     signer,
     cfAccountId,

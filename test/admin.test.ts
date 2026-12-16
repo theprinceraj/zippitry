@@ -5,7 +5,16 @@ import { z } from "zod";
 
 import { unlocksToday } from "~/server/admin";
 import { getDb } from "~/server/db/client";
-import { adminAudit, reports, resourcePosts, resources, tenants, users } from "~/server/db/schema";
+import {
+  adminAudit,
+  fileDeletions,
+  files,
+  reports,
+  resourcePosts,
+  resources,
+  tenants,
+  users,
+} from "~/server/db/schema";
 import { EVENTS_TIMEOUT_MS, queryEvents, sqlString, sqlTime } from "~/server/events-query";
 import { closeReport, setResourceSuspended, setTenantSuspended } from "~/server/repo/admin";
 import { saveReport } from "~/server/repo/reports";
@@ -85,6 +94,8 @@ const statusOf = async (id: string) =>
       .from(resources)
       .where(eq(resources.id, id))
   )[0];
+const setResourceStatusRaw = (id: string, status: "draft" | "published" | "suspended") =>
+  db.update(resources).set({ status }).where(eq(resources.id, id));
 const tenantStatus = async (id: string) =>
   (await db.select({ s: tenants.status }).from(tenants).where(eq(tenants.id, id)))[0].s;
 const reportStatus = async (id: string) =>
@@ -336,7 +347,85 @@ describe("suspending and restoring a resource", () => {
   });
 });
 
+describe("creator edits racing or following a suspension", () => {
+  it("keeps the files when the suspension lands between the page's read and the delete", async () => {
+    const c = await creator();
+    const fileId = crypto.randomUUID();
+    await db.insert(files).values({
+      id: fileId,
+      tenantId: c.tenantId,
+      resourceId: c.resourceId,
+      objectKey: `tenants/${c.tenantId}/files/${fileId}/a.txt`,
+      name: "a.txt",
+      size: 5,
+      mime: "text/plain",
+      status: "ready",
+      // Past the grace period, so a queued deletion would also delete the object.
+      createdAt: new Date(0),
+    });
+    const key = `tenants/${c.tenantId}/files/${fileId}/a.txt`;
+    await env.TRIAL_BUCKET.put(key, "bytes");
+    const batch = env.DB.batch.bind(env.DB);
+    const raced = vi.spyOn(env.DB, "batch").mockImplementationOnce(async (statements) => {
+      await env.DB.prepare("UPDATE resources SET status = 'suspended' WHERE id = ?")
+        .bind(c.resourceId)
+        .run();
+      return batch(statements);
+    });
+    const res = await post(`/resources/${c.resourceId}`, c.cookie, { intent: "delete" });
+    expect(raced).toHaveBeenCalled();
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("This resource is suspended by Zippitry");
+    expect(await db.select().from(files).where(eq(files.id, fileId))).toHaveLength(1);
+    expect(await env.TRIAL_BUCKET.head(key)).not.toBeNull();
+    expect(
+      await db.select().from(fileDeletions).where(eq(fileDeletions.tenantId, c.tenantId)),
+    ).toEqual([]);
+
+    // Once restored, the same delete takes the file with it.
+    await setResourceStatusRaw(c.resourceId, "draft");
+    const gone = await post(`/resources/${c.resourceId}`, c.cookie, { intent: "delete" });
+    expect(gone.status).toBe(302);
+    expect(await db.select().from(files).where(eq(files.id, fileId))).toEqual([]);
+    expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
+  });
+
+  it("refuses a new slug while suspended, and allows it again after", async () => {
+    const c = await creator();
+    const path = `/resources/${c.resourceId}`;
+    const fields = { intent: "save", title: "New title", summary: "", slug: "moved", sort: "0" };
+    const saved = async () =>
+      (await db.select().from(resources).where(eq(resources.id, c.resourceId)))[0];
+    await setResourceStatusRaw(c.resourceId, "suspended");
+    const res = await post(path, c.cookie, fields);
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("The slug cannot be changed while this is suspended.");
+    expect(await saved()).toMatchObject({ slug: "guide", title: "Guide" });
+    // Other edits stay possible, so the creator can fix what was reported.
+    expect((await post(path, c.cookie, { ...fields, slug: "guide" })).status).toBe(200);
+    expect(await saved()).toMatchObject({ slug: "guide", title: "New title" });
+
+    await setResourceStatusRaw(c.resourceId, "published");
+    expect((await post(path, c.cookie, fields)).status).toBe(200);
+    expect(await saved()).toMatchObject({ slug: "moved" });
+  });
+});
+
 describe("closing a report", () => {
+  it.each(["suspend-tenant", "suspend-resource"])(
+    "%s from a dismissed report makes it actioned",
+    async (intent) => {
+      const a = await admin();
+      const c = await creator();
+      const about = await report(c, c.resourceId);
+      const fields = { report: about, tenant: c.tenantId, resource: c.resourceId };
+      await post("/admin", a.cookie, { ...fields, intent: "dismiss" });
+      expect(await reportStatus(about)).toBe("dismissed");
+      expect((await post("/admin", a.cookie, { ...fields, intent })).status).toBe(200);
+      expect(await reportStatus(about)).toBe("actioned");
+    },
+  );
+
   it.each([
     ["dismiss", "dismissed", "dismiss"],
     ["mark-actioned", "actioned", "mark_actioned"],

@@ -28,6 +28,8 @@ import type { Route } from "./+types/storage";
 
 const IN_USE =
   "Your files are stored in the bucket that is connected now, so it cannot be swapped for another one. Connect the same bucket again, or remove those files first.";
+const CHANGED =
+  "Your storage changed while we were connecting, so this attempt was dropped. Check what is connected now and try again if you need to.";
 const NOT_SET_UP = "Connecting your own storage isn't set up yet. Try again later.";
 
 // `?error=` codes set by the callback. "r2_off" has its own instructions below.
@@ -39,11 +41,14 @@ const ERRORS: Record<string, string> = {
   missing_permission:
     "Cloudflare didn't give us every permission we need, so nothing was created. Connect again, and on Cloudflare's screen switch on “Account API Tokens Write” and leave the others on.",
   no_account: "You didn't share a Cloudflare account with us. Connect again and choose one.",
+  wrong_account:
+    "You chose one account here and shared another on Cloudflare's screen, so nothing was connected. Connect again and share the account you want to use.",
   missing_r2_role:
     "Your Cloudflare user isn't allowed to create R2 buckets in that account. Ask one of its Super Administrators to give you an R2 admin role, or to make a bucket and keys that you paste below.",
   missing_token_role:
     "Your Cloudflare user isn't allowed to create API tokens in that account. That takes the Super Administrator or API Token Provisioning role. Ask a Super Administrator of the account to give you that role, or to make the keys for you to paste below.",
   in_use: IN_USE,
+  changed: CHANGED,
   probe_failed:
     "We created a key, but the test upload with it didn't work, so nothing was connected. Please try again in a minute.",
 };
@@ -60,6 +65,7 @@ const KEY_PROBLEMS = {
   no_bucket: { bucket: "There is no such bucket in that account." },
   failed: { form: "The test upload to that bucket didn't work. Please try again." },
   in_use: { form: IN_USE },
+  changed: { form: CHANGED },
 };
 
 type Errors = Partial<
@@ -94,7 +100,9 @@ export async function loader(args: Route.LoaderArgs) {
       r2Off: code === "r2_off",
       // hasOwn: "constructor" or "__proto__" must not read Object.prototype.
       error: code && Object.hasOwn(ERRORS, code) ? ERRORS[code] : null,
-      connected: conn ? searchParams.get("connected") : null,
+      leftover: code !== null && searchParams.has("leftover"),
+      // A link or a reload must not claim success for a connection that broke since.
+      connected: conn?.status === "ok" ? searchParams.get("connected") : null,
       cors: corsJson(origin),
     },
     { headers: { "Cache-Control": "private, no-store" } },
@@ -167,7 +175,8 @@ export async function action(args: Route.ActionArgs) {
 
   const result = await connectWithKeys(env, scope, getDb(env.DB), keys, origin);
   if (!result.ok) {
-    return fail(result.problem === "in_use" ? 409 : 400, KEY_PROBLEMS[result.problem], values);
+    const conflict = result.problem === "in_use" || result.problem === "changed";
+    return fail(conflict ? 409 : 400, KEY_PROBLEMS[result.problem], values);
   }
   return redirect(result.corsSet ? "/storage?connected=1" : "/storage?connected=cors");
 }
@@ -190,7 +199,8 @@ const External = ({ href, children }: { href: string; children: ReactNode }) => 
 const R2_DASHBOARD = "https://dash.cloudflare.com/?to=/:account/r2/overview";
 
 export default function Storage({ loaderData, actionData }: Route.ComponentProps) {
-  const { conn, readOnly, ready, oauth, accounts, r2Off, error, connected, cors } = loaderData;
+  const { conn, readOnly, ready, oauth, accounts, r2Off, error, leftover, connected, cors } =
+    loaderData;
   const errors: Errors = actionData?.errors ?? {};
   const values = actionData?.values;
   const checking = useNavigation().state === "submitting";
@@ -268,7 +278,7 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
         <p className="mt-2 text-sm">{used}</p>
         <progress
           aria-label="Trial storage used"
-          className="mt-2 h-2 w-full accent-accent"
+          className="mt-2 h-2 w-full appearance-none overflow-hidden rounded-full bg-subtle [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-subtle [&::-webkit-progress-value]:bg-accent"
           value={loaderData.trialBytesUsed}
           max={loaderData.trialQuota}
         />
@@ -289,6 +299,13 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
           {error && (
             <p role="alert" className="mt-2 text-sm text-danger">
               {error}
+            </p>
+          )}
+          {leftover && (
+            <p role="alert" className="mt-2 text-sm text-danger">
+              We couldn't clean up after that attempt. A bucket or API token whose name starts with
+              “zippitry-” may remain in your Cloudflare account. You can delete the ones created
+              just now; keep those your connection uses.
             </p>
           )}
           {r2Off && (
