@@ -29,10 +29,10 @@ Proven with a live run on 2026-12-16, with the grant `account-settings.read work
 | Step | Result |
 |---|---|
 | Exchange the code (PKCE, no client secret) | 200, valid for an hour, no refresh token |
-| List accounts | only the one account chosen on the consent screen |
+| List accounts | one account; this login has two, and one was chosen on the consent screen |
 | Create a bucket, set and read its CORS | 200 |
 | Look up the permission group ids | 200; Bucket Item Write is `2efd5506f9c8494dacb1fa10a3e7d5b6` |
-| Mint an account token for that bucket only | 200, without asking for `workers-r2-bucket-item.write` |
+| Mint an account token for that bucket only | 200, without asking for `workers-r2-bucket-item.write`; `workers-r2.write` seems to cover it |
 | S3 PUT with the new key | 401 at first, 200 after 4.5 seconds |
 | S3 GET on its bucket | 200 |
 | S3 LIST on another bucket of the account | 403 `AccessDenied` |
