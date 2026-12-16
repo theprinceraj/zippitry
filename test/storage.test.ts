@@ -146,6 +146,7 @@ function mockCloudflare({
     if (url === `${OAUTH}/revoke`) return new Response(null, { status: 200 });
     if (url.startsWith(`${API}/accounts?`)) return apiOk(accounts);
     if (url.endsWith("/tokens")) return apiOk({ id: KEY_ID, value: TOKEN_VALUE });
+    if (url.includes("/tokens?")) return apiOk([]);
     if (url.startsWith(API)) return apiOk();
     if (new URL(url).hostname.endsWith(".r2.cloudflarestorage.com")) {
       if (new URL(url).searchParams.has("cors")) {
@@ -175,7 +176,7 @@ const connValues = (bucket: string, cfAccountId = A) => ({
   bucket,
   accessKeyId: KEY_ID,
   secretCt: "ct",
-  secretIv: "iv",
+  secretIv: crypto.randomUUID(),
   keyVersion: 1,
 });
 
@@ -245,25 +246,37 @@ describe("storage secrets", () => {
 describe("storage connections", () => {
   it("belong to one workspace", async () => {
     const [mine, other] = [await workspace(), await workspace()];
-    await saveStorageConn(mine.scope, db, connValues("mine"));
+    await saveStorageConn(mine.scope, db, connValues("mine"), undefined);
     expect(await connOf(other)).toBeUndefined();
     await addByoFile(other);
     // The other workspace's files do not block mine.
-    expect(await saveStorageConn(mine.scope, db, connValues("mine-2"))).toBe(true);
+    const next = connValues("mine-2");
+    expect(await saveStorageConn(mine.scope, db, next, await connOf(mine))).toBe(true);
     expect((await connOf(mine))?.bucket).toBe("mine-2");
     expect(await connOf(other)).toBeUndefined();
   });
 
   it("keep their bucket while files are in it, and may get a new key", async () => {
     const ws = await workspace();
-    await saveStorageConn(ws.scope, db, connValues("first"));
+    await saveStorageConn(ws.scope, db, connValues("first"), undefined);
     await addByoFile(ws);
-    expect(await saveStorageConn(ws.scope, db, connValues("second"))).toBe(false);
-    expect(await saveStorageConn(ws.scope, db, connValues("first", B))).toBe(false);
-    expect(await saveStorageConn(ws.scope, db, { ...connValues("first"), secretCt: "new" })).toBe(
-      true,
-    );
+    const first = await connOf(ws);
+    expect(await saveStorageConn(ws.scope, db, connValues("second"), first)).toBe(false);
+    expect(await saveStorageConn(ws.scope, db, connValues("first", B), first)).toBe(false);
+    const newKey = { ...connValues("first"), secretCt: "new" };
+    expect(await saveStorageConn(ws.scope, db, newKey, first)).toBe(true);
     expect(await connOf(ws)).toMatchObject({ bucket: "first", cfAccountId: A, secretCt: "new" });
+  });
+
+  it("are saved only over the row that was read before", async () => {
+    const ws = await workspace();
+    expect(await saveStorageConn(ws.scope, db, connValues("one"), undefined)).toBe(true);
+    const one = await connOf(ws);
+    // Started when nothing was connected.
+    expect(await saveStorageConn(ws.scope, db, connValues("two"), undefined)).toBe(false);
+    expect(await saveStorageConn(ws.scope, db, connValues("three"), one)).toBe(true);
+    expect(await saveStorageConn(ws.scope, db, connValues("four"), one)).toBe(false);
+    expect((await connOf(ws))?.bucket).toBe("three");
   });
 });
 
@@ -516,7 +529,7 @@ describe("/auth/cloudflare/callback", () => {
         url.endsWith("-probe") && method === "DELETE" ? s3Error(403, "AccessDenied") : undefined,
       "probe_failed",
     ],
-  ])("revokes the grant and saves nothing when %s fails", async (_, override, error) => {
+  ])("revokes the grant and saves nothing when %s fails", async (step, override, error) => {
     const ws = await workspace();
     const { state } = await start(ws);
     const log = quiet();
@@ -531,7 +544,8 @@ describe("/auth/cloudflare/callback", () => {
     // What was made is removed again: the key first, then the bucket.
     const made = cf.find("POST", "/r2/buckets").length > 0 && error !== "missing_r2_role";
     expect(cf.find("DELETE", "/r2/buckets/")).toHaveLength(made ? 1 : 0);
-    expect(cf.find("DELETE", `/tokens/${KEY_ID}`)).toHaveLength(error === "probe_failed" ? 1 : 0);
+    const hasKey = error === "probe_failed" || step === "a token without a value";
+    expect(cf.find("DELETE", `/tokens/${KEY_ID}`)).toHaveLength(hasKey ? 1 : 0);
   });
 
   it("retries the probe while the new key answers 401", async () => {
@@ -557,6 +571,143 @@ describe("/auth/cloudflare/callback", () => {
     expect(await callback(ws, state)).toBe("/storage?error=probe_failed");
     expect(cf.find("PUT", "-probe")).toHaveLength(PROBE_TRIES);
     expect(cf.revokes()).toHaveLength(1);
+  });
+
+  it("finds and deletes a key and bucket whose creation answers were lost", async () => {
+    const ws = await workspace();
+    quiet();
+    const lostKey = "f".repeat(32);
+    let name = "";
+    const first = await start(ws);
+    let cf = mockCloudflare({
+      override: ({ url, method, body }) => {
+        if (method === "POST" && url.endsWith("/tokens")) {
+          name = /"name":"([^"]+)"/.exec(body)?.[1] ?? "";
+          throw new TypeError("network");
+        }
+        if (!url.includes("/tokens?")) return undefined;
+        return apiOk([
+          { id: KEY_ID, name: "theirs" },
+          { id: lostKey, name },
+        ]);
+      },
+    });
+    expect(await callback(ws, first.state)).toBe("/storage?error=provider_failed");
+    expect(name).toMatch(/^zippitry-key-/);
+    expect(cf.find("DELETE", "/tokens/").map((c) => c.url)).toEqual([
+      `${API}/accounts/${A}/tokens/${lostKey}`,
+    ]);
+    expect(cf.find("DELETE", "/r2/buckets/")).toHaveLength(1);
+    vi.restoreAllMocks();
+
+    // The bucket was never made after all: a 404 is fine.
+    quiet();
+    const second = await start(ws);
+    cf = mockCloudflare({
+      override: ({ url, method }) => {
+        if (url.endsWith("/r2/buckets")) throw new TypeError("network");
+        return method === "DELETE" ? apiError(404, 10006) : undefined;
+      },
+    });
+    expect(await callback(ws, second.state)).toBe("/storage?error=provider_failed");
+    expect(cf.find("DELETE", "/r2/buckets/zippitry-")).toHaveLength(1);
+    expect(cf.revokes()).toHaveLength(1);
+  });
+
+  it("says what may remain when cleaning up fails", async () => {
+    const ws = await workspace();
+    const { state } = await start(ws);
+    quiet();
+    const cf = mockCloudflare({
+      override: ({ url, method }) => {
+        if (url.endsWith("-probe")) return s3Error(403, "AccessDenied");
+        return method === "DELETE" ? apiError(500, 1) : undefined;
+      },
+    });
+    const location = await callback(ws, state);
+    expect(location).toBe("/storage?error=probe_failed&leftover=1");
+    // The bucket is tried even though the key could not be deleted.
+    expect(cf.find("DELETE", "/r2/buckets/")).toHaveLength(1);
+    expect(cf.revokes()).toHaveLength(1);
+    const html = await (await get(location, ws.cookie)).text();
+    expect(html).toContain("“zippitry-” may remain in your Cloudflare account");
+  });
+
+  it("stops in time to undo and revoke, and caps each request by what is left", async () => {
+    const ws = await workspace();
+    const { state } = await start(ws);
+    quiet();
+    const began = Date.now();
+    let passed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => began + passed);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const limits: [string, number][] = [];
+    const cf = mockCloudflare({
+      override: ({ url, method }) => {
+        limits.push([`${method} ${url}`, passed + Number(timeout.mock.lastCall?.[0])]);
+        if (url.endsWith("-probe")) {
+          // A slow network: each try takes 6 s.
+          passed += 6000;
+          return s3Error(401, "Unauthorized");
+        }
+        // Undoing is slow too, and uses up its time on the key.
+        if (method === "DELETE") passed += 7000;
+        return undefined;
+      },
+    });
+    expect(await callback(ws, state)).toBe("/storage?error=probe_failed&leftover=1");
+    expect(cf.find("PUT", "-probe")).toHaveLength(3);
+    expect(cf.find("DELETE", "/tokens/")).toHaveLength(1);
+    expect(cf.revokes()).toHaveLength(1);
+    const tooLate = limits.filter(([call, ends]) => {
+      if (call.endsWith("/revoke")) return ends > 28_000;
+      return ends > (call.startsWith("DELETE") ? 24_000 : 17_000);
+    });
+    expect(tooLate).toEqual([]);
+  });
+
+  it("connects only the account that was picked", async () => {
+    const ws = await workspace();
+    for (const accounts of [
+      [{ id: B, name: "Other" }],
+      [
+        { id: B, name: "Other" },
+        { id: "9".repeat(32), name: "Third" },
+      ],
+    ]) {
+      const { state } = await start(ws, A);
+      const cf = mockCloudflare({ accounts });
+      const location = await callback(ws, state);
+      expect(location).toBe("/storage?error=wrong_account");
+      expect(cf.find("POST", "/r2/buckets")).toEqual([]);
+      expect(cf.revokes()).toHaveLength(1);
+      vi.restoreAllMocks();
+      expect(await (await get(location, ws.cookie)).text()).toContain("shared another");
+    }
+    expect(await connOf(ws)).toBeUndefined();
+  });
+
+  it("undoes the slower of two overlapping connects", async () => {
+    const ws = await workspace();
+    const { state } = await start(ws);
+    quiet();
+    const winner = connValues("winner");
+    let saving: Promise<boolean> | undefined;
+    const cf = mockCloudflare({
+      override: ({ url, method }) => {
+        // Another tab finishes while this one is probing.
+        if (method === "PUT" && url.endsWith("-probe")) {
+          saving = saveStorageConn(ws.scope, db, winner, undefined);
+        }
+        return undefined;
+      },
+    });
+    const location = await callback(ws, state);
+    expect(await saving).toBe(true);
+    expect(location).toBe("/storage?error=changed");
+    expect((await connOf(ws))?.bucket).toBe("winner");
+    expect(cf.find("DELETE", "/r2/buckets/zippitry-")).toHaveLength(1);
+    expect(cf.find("DELETE", `/tokens/${KEY_ID}`)).toHaveLength(1);
   });
 
   it("stays connected when only the revoke fails", async () => {
@@ -636,6 +787,34 @@ describe("reconnecting", () => {
     expect(JSON.parse(cf.find("PUT", "/cors")[0].body)).toEqual({
       rules: [theirs, corsApiRule(APP)],
     });
+  });
+
+  it("leaves the CORS alone when our rule is there in another order, and else only adds", async () => {
+    const { ws } = await connected();
+    const ours = corsApiRule(APP);
+    const reordered = {
+      maxAgeSeconds: 3600,
+      exposeHeaders: ["etag"],
+      id: "1",
+      allowed: { headers: ["content-type"], methods: ["PUT", "HEAD", "GET"], origins: [APP] },
+    };
+    // The creator's own: same origin and methods, another max age.
+    const similar = { ...ours, maxAgeSeconds: 60 };
+    const reconnect = async (rules: object[]) => {
+      const { state } = await start(ws);
+      const cf = mockCloudflare({
+        override: (call) =>
+          call.url.endsWith("/cors") && call.method === "GET"
+            ? apiOk({ rules })
+            : bucketExists(call),
+      });
+      expect(await callback(ws, state)).toBe("/storage?connected=1");
+      const puts = cf.find("PUT", "/cors").map((c): unknown => JSON.parse(c.body));
+      vi.restoreAllMocks();
+      return puts;
+    };
+    expect(await reconnect([similar, reordered])).toEqual([]);
+    expect(await reconnect([similar])).toEqual([{ rules: [similar, ours] }]);
   });
 
   it("never deletes a bucket that was there before, and keeps the old connection", async () => {
@@ -841,8 +1020,9 @@ describe("/storage", () => {
       .update(storageConns)
       .set({ status: "broken" })
       .where(eq(storageConns.tenantId, ws.tenant.id));
-    const html = await (await get("/storage", ws.cookie)).text();
+    const html = await (await get("/storage?connected=1", ws.cookie)).text();
     expect(html).toContain("Not working");
+    expect(html).not.toContain("Your bucket is connected.");
     expect(html).toContain(">Reconnect</button>");
   });
 

@@ -45,6 +45,6 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     if (error.cause !== undefined) {
       logError("cloudflare connect failed", error.cause, { reason: error.code });
     }
-    return back(`/storage?error=${error.code}`);
+    return back(`/storage?error=${error.code}${error.leftover ? "&leftover=1" : ""}`);
   }
 }

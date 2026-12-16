@@ -12,7 +12,7 @@ import { bucketSigner } from "./multipart";
 import { saveOAuthState, takeOAuthState } from "./oauth-state";
 import type { TenantScope } from "./repo/scope";
 import { getStorageConn, hasByoFiles } from "./repo/storage-conns";
-import { corsApiRule, probeBucket, saveConnection } from "./storage";
+import { corsApiRule, probeBucket, saveConnection, signalUntil } from "./storage";
 
 declare global {
   namespace Cloudflare {
@@ -38,7 +38,11 @@ const BUCKET_ITEM_WRITE = "2efd5506f9c8494dacb1fa10a3e7d5b6";
 // R2's error codes: no R2 subscription on the account, and a bucket name it already has.
 const R2_NOT_ENTITLED = 10042;
 const R2_BUCKET_CONFLICT = 10073;
-const REQUEST_TIMEOUT_MS = 10_000;
+// Counted from the start of the callback. Once the creator closes the tab the Worker has 30 s
+// left at most, so connecting stops early enough to undo it and then revoke the grant.
+const CONNECT_MS = 17_000;
+const UNDO_MS = 24_000;
+const REVOKE_MS = 28_000;
 const PICK_TTL_SECONDS = 600;
 
 export type CloudflareConfig = { clientId: string; clientSecret: string };
@@ -65,13 +69,17 @@ export type ConnectFailure =
   | "provider_failed"
   | "missing_permission"
   | "no_account"
+  | "wrong_account"
   | "r2_off"
   | "missing_r2_role"
   | "missing_token_role"
   | "in_use"
+  | "changed"
   | "probe_failed";
 
 export class ConnectError extends Error {
+  // Set when the bucket or key this run made could not be deleted again.
+  leftover = false;
   constructor(
     readonly code: ConnectFailure,
     cause?: unknown,
@@ -113,10 +121,17 @@ export async function cloudflareAuthorizationUrl(
 const accountSchema = z.object({ id: cfAccountIdSchema, name: z.string() });
 const accountsSchema = z.array(accountSchema);
 export type CloudflareAccount = z.infer<typeof accountSchema>;
-const tokenSchema = z.object({ id: accessKeyIdSchema, value: z.string().min(1) });
-const corsSchema = z.object({
-  rules: z.array(z.looseObject({ allowed: z.unknown() })).default([]),
+const tokenIdSchema = z.object({ id: accessKeyIdSchema });
+const tokenValueSchema = z.object({ value: z.string().min(1) });
+const tokenListSchema = z.array(z.object({ id: accessKeyIdSchema, name: z.string() }));
+const names = z.array(z.string()).optional();
+// Loose, so a creator's rule is sent back with every field it has.
+const corsRuleSchema = z.looseObject({
+  allowed: z.looseObject({ origins: names, methods: names, headers: names }),
+  exposeHeaders: names,
+  maxAgeSeconds: z.number().optional(),
 });
+const corsSchema = z.object({ rules: z.array(corsRuleSchema).default([]) });
 const envelopeSchema = z.object({
   errors: z.array(z.object({ code: z.number() })).catch([]),
   result: z.unknown(),
@@ -138,7 +153,7 @@ type ApiResponse = { ok: boolean; status: number; codes: number[]; result: unkno
 type Api = (method: string, path: string, body?: object) => Promise<ApiResponse>;
 
 const apiWith =
-  (token: string): Api =>
+  (token: string, until: number): Api =>
   async (method, path, body) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     if (body) headers.set("Content-Type", "application/json");
@@ -146,7 +161,7 @@ const apiWith =
       method,
       headers,
       body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: signalUntil(until),
     });
     const envelope = envelopeSchema.safeParse(await res.json().catch(() => null));
     const { errors, result } = envelope.data ?? { errors: [], result: null };
@@ -174,21 +189,78 @@ async function sha256Hex(value: string) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Sets the bucket's CORS: our rule, next to any the creator has on a bucket from before.
+// Cloudflare may return a rule's lists in another order, and their values ignore case.
+const sameList = (one: string[] = [], other: string[] = []) => {
+  const values = new Set(one.map((value) => value.toLowerCase()));
+  const others = new Set(other.map((value) => value.toLowerCase()));
+  return values.size === others.size && [...values].every((value) => others.has(value));
+};
+
+// Whether two CORS rules are the same in every field.
+type CorsRule = z.infer<typeof corsRuleSchema>;
+function sameCorsRule(a: CorsRule, b: CorsRule) {
+  return (
+    sameList(a.allowed.origins, b.allowed.origins) &&
+    sameList(a.allowed.methods, b.allowed.methods) &&
+    sameList(a.allowed.headers, b.allowed.headers) &&
+    sameList(a.exposeHeaders, b.exposeHeaders) &&
+    a.maxAgeSeconds === b.maxAgeSeconds
+  );
+}
+
+// Adds our rule to the bucket's CORS, next to all the creator has on a bucket from before.
 async function setCors(api: Api, bucketPath: string, origin: string, isNew: boolean) {
   const rule = corsApiRule(origin);
-  let others: object[] = [];
+  let rules: object[] = [];
   if (!isNew) {
     const current = await api("GET", `${bucketPath}/cors`);
     if (current.ok) {
-      const { rules } = parseResult(corsSchema, "read CORS", current);
-      others = rules.filter((r) => JSON.stringify(r.allowed) !== JSON.stringify(rule.allowed));
+      const existing = parseResult(corsSchema, "read CORS", current).rules;
+      if (existing.some((r) => sameCorsRule(r, rule))) return;
+      rules = existing;
     } else if (current.status !== 404) {
       throw stepError("read CORS", current, "missing_r2_role");
     }
   }
-  const saved = await api("PUT", `${bucketPath}/cors`, { rules: [...others, rule] });
+  const saved = await api("PUT", `${bucketPath}/cors`, { rules: [...rules, rule] });
   if (!saved.ok) throw stepError("set CORS", saved, "missing_r2_role");
+}
+
+// Deletes what a failed run made. `id` undefined: the answer that had it was lost, so the key is
+// looked up by its name, which is unique. False when something may be left.
+async function undoConnect(
+  api: Api,
+  account: string,
+  made: { bucketPath?: string; key?: { name: string; id?: string } },
+): Promise<boolean> {
+  const remove = async (path: string) => {
+    const res = await api("DELETE", path);
+    if (!res.ok && res.status !== 404) throw new Error(`delete answered ${res.status}`);
+  };
+  const { bucketPath, key } = made;
+  let clean = true;
+  const attempt = async (step: () => Promise<void>) => {
+    try {
+      await step();
+    } catch (error) {
+      clean = false;
+      logError("cloudflare connect: undo failed", error);
+    }
+  };
+  if (key) {
+    await attempt(async () => {
+      let { id } = key;
+      if (!id) {
+        const listed = await api("GET", `${account}/tokens?per_page=50&direction=desc`);
+        if (!listed.ok) throw stepError("list keys", listed, "provider_failed");
+        const keys = parseResult(tokenListSchema, "list keys", listed);
+        id = keys.find(({ name }) => name === key.name)?.id;
+      }
+      if (id) await remove(`${account}/tokens/${id}`);
+    });
+  }
+  if (bucketPath) await attempt(() => remove(bucketPath));
+  return clean;
 }
 
 export type ConnectContext = {
@@ -200,13 +272,18 @@ export type ConnectContext = {
   origin: string;
 };
 
+// A 4xx says that nothing was made; a lost answer or a 5xx does not.
+const refusedOutright = (res: ApiResponse) => res.status >= 400 && res.status < 500;
+
 // Bucket, CORS, key, probe, save. What this run created is deleted again when a later step fails,
 // so a retry leaves no empty bucket or live key behind in the creator's account.
 async function connectAccount(
-  api: Api,
+  token: string,
+  startedAt: number,
   accountId: string,
   { env, db, scope, handle, origin }: ConnectContext,
 ) {
+  const api = apiWith(token, startedAt + CONNECT_MS);
   const current = await getStorageConn(scope, db);
   const saved = current?.cfAccountId === accountId ? current.bucket : null;
   if (!saved && (await hasByoFiles(scope, db))) throw new ConnectError("in_use");
@@ -214,17 +291,23 @@ async function connectAccount(
   const bucket = saved ?? `zippitry-${handle}-${crypto.randomUUID().slice(0, 8)}`;
   const account = `/accounts/${accountId}`;
   const bucketPath = `${account}/r2/buckets/${bucket}`;
-  const undo: string[] = [];
+  const made: Parameters<typeof undoConnect>[2] = {};
   try {
+    // Only a new bucket, whose name is random, is ever deleted; a saved one may hold files.
+    if (!saved) made.bucketPath = bucketPath;
     const created = await api("POST", `${account}/r2/buckets`, { name: bucket });
-    if (created.ok) undo.unshift(bucketPath);
-    else if (!saved || !created.codes.includes(R2_BUCKET_CONFLICT)) {
+    if (refusedOutright(created)) made.bucketPath = undefined;
+    if (!created.ok && !(saved && created.codes.includes(R2_BUCKET_CONFLICT))) {
       throw stepError("create bucket", created, "missing_r2_role");
     }
     await setCors(api, bucketPath, origin, created.ok);
 
+    const key: { name: string; id?: string } = {
+      name: `zippitry-key-${bucket}-${crypto.randomUUID().slice(0, 8)}`,
+    };
+    made.key = key;
     const minted = await api("POST", `${account}/tokens`, {
-      name: `Zippitry ${bucket}`,
+      name: key.name,
       policies: [
         {
           effect: "allow",
@@ -233,41 +316,35 @@ async function connectAccount(
         },
       ],
     });
+    if (refusedOutright(minted)) made.key = undefined;
     if (!minted.ok) throw stepError("create key", minted, "missing_token_role");
-    const token = parseResult(tokenSchema, "create key", minted);
-    undo.unshift(`${account}/tokens/${token.id}`);
+    // The id first: it is enough to delete the key, even if the rest is unusable.
+    const { id } = parseResult(tokenIdSchema, "create key", minted);
+    key.id = id;
+    const { value } = parseResult(tokenValueSchema, "create key", minted);
 
-    const keys = {
-      accountId,
-      bucket,
-      accessKeyId: token.id,
-      secretAccessKey: await sha256Hex(token.value),
-    };
-    const problem = await probeBucket(bucketSigner(accountId, bucket, keys));
+    const keys = { accountId, bucket, accessKeyId: id, secretAccessKey: await sha256Hex(value) };
+    const signer = bucketSigner(accountId, bucket, keys);
+    const problem = await probeBucket(signer, startedAt + CONNECT_MS);
     if (problem) throw new ConnectError("probe_failed", new Error(`probe: ${problem}`));
-    if (!(await saveConnection(env, scope, db, keys))) throw new ConnectError("in_use");
+    if (!(await saveConnection(env, scope, db, keys, current))) throw new ConnectError("changed");
   } catch (error) {
-    for (const path of undo) {
-      try {
-        const res = await api("DELETE", path);
-        if (!res.ok) logError("cloudflare connect: undo failed", undefined, { status: res.status });
-      } catch (undoError) {
-        logError("cloudflare connect: undo failed", undoError);
-      }
-    }
-    throw error;
+    const failure =
+      error instanceof ConnectError ? error : new ConnectError("provider_failed", error);
+    failure.leftover = !(await undoConnect(apiWith(token, startedAt + UNDO_MS), account, made));
+    throw failure;
   }
 }
 
 // Gives the grant back. A failure is only logged: the token expires within the hour anyway.
-async function revokeGrant(config: CloudflareConfig, token: string) {
+async function revokeGrant(config: CloudflareConfig, token: string, until: number) {
   try {
     const response = await oauth.revocationRequest(
       CF_ISSUER,
       { client_id: config.clientId },
       clientAuth(config),
       token,
-      { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      { signal: signalUntil(until) },
     );
     await oauth.processRevocationResponse(response);
   } catch (error) {
@@ -286,6 +363,7 @@ export async function completeCloudflareConnect(
   userId: string,
   connect: ConnectContext,
 ): Promise<string | null> {
+  const startedAt = Date.now();
   const url = new URL(request.url);
   const flow = await takeOAuthState(kv, "cloudflare", request, userId);
   if (url.searchParams.get("error") === "access_denied") throw new ConnectError("cancelled");
@@ -307,7 +385,7 @@ export async function completeCloudflareConnect(
       params,
       redirectUri(request.url),
       flow.codeVerifier,
-      { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      { signal: signalUntil(startedAt + CONNECT_MS) },
     );
     grant = await oauth.processAuthorizationCodeResponse(CF_ISSUER, client, response);
   } catch (error) {
@@ -317,12 +395,14 @@ export async function completeCloudflareConnect(
   try {
     const granted = new Set((grant.scope ?? "").split(" "));
     if (!SCOPES.every((scope) => granted.has(scope))) throw new ConnectError("missing_permission");
-    const api = apiWith(grant.access_token);
+    const api = apiWith(grant.access_token, startedAt + CONNECT_MS);
     const listed = await api("GET", "/accounts?per_page=50");
     if (!listed.ok) throw stepError("list accounts", listed, "provider_failed");
     const accounts = parseResult(accountsSchema, "list accounts", listed);
     if (accounts.length === 0) throw new ConnectError("no_account");
     const picked = accounts.find(({ id }) => id === flow.accountId);
+    // Never another account than the one they chose here.
+    if (flow.accountId && !picked) throw new ConnectError("wrong_account");
     if (!picked && accounts.length > 1) {
       const id = crypto.randomUUID();
       await kv.put(pickKey(connect.scope, id), JSON.stringify(accounts), {
@@ -330,11 +410,12 @@ export async function completeCloudflareConnect(
       });
       return id;
     }
-    await connectAccount(api, (picked ?? accounts[0]).id, connect);
+    const { id } = picked ?? accounts[0];
+    await connectAccount(grant.access_token, startedAt, id, connect);
     return null;
   } catch (error) {
     throw error instanceof ConnectError ? error : new ConnectError("provider_failed", error);
   } finally {
-    await revokeGrant(config, grant.access_token);
+    await revokeGrant(config, grant.access_token, startedAt + REVOKE_MS);
   }
 }

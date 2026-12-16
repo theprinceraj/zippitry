@@ -35,9 +35,9 @@ export async function hasByoFiles(scope: TenantScope, db: Db) {
   return rows.length > 0;
 }
 
-// Saves a checked connection, replacing the workspace's earlier one. False, with nothing written,
-// when that one points at another account or bucket that still holds files: decided in the same
-// statement, so a file stored meanwhile cannot lose its bucket.
+// Saves a checked connection, replacing `previous`, the row read before connecting. False, with
+// nothing written, when that row is no longer the stored one (another connect finished first), or
+// when it points at another account or bucket that now holds files. Decided in one statement.
 export async function saveStorageConn(
   scope: TenantScope,
   db: Db,
@@ -45,6 +45,7 @@ export async function saveStorageConn(
     typeof storageConns.$inferInsert,
     "cfAccountId" | "bucket" | "accessKeyId" | "secretCt" | "secretIv" | "keyVersion"
   >,
+  previous: typeof storageConns.$inferSelect | undefined,
 ): Promise<boolean> {
   const tenantId = scopeTenantId(scope);
   if (tenantId === null) throw new TypeError("needs a tenant scope");
@@ -62,13 +63,17 @@ export async function saveStorageConn(
     .onConflictDoUpdate({
       target: storageConns.tenantId,
       set: row,
-      setWhere: or(
-        and(eq(storageConns.cfAccountId, row.cfAccountId), eq(storageConns.bucket, row.bucket)),
-        notExists(
-          db
-            .select({ one: sql`1` })
-            .from(files)
-            .where(and(eq(files.tenantId, tenantId), eq(files.location, "byo"))),
+      setWhere: and(
+        // Every write has a new random IV, so it tells one version of the row from another.
+        previous ? eq(storageConns.secretIv, previous.secretIv) : sql`0`,
+        or(
+          and(eq(storageConns.cfAccountId, row.cfAccountId), eq(storageConns.bucket, row.bucket)),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(files)
+              .where(and(eq(files.tenantId, tenantId), eq(files.location, "byo"))),
+          ),
         ),
       ),
     })
