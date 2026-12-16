@@ -12,6 +12,8 @@ import { createTenant, findTenantByHandle, TenantConflictError } from "~/server/
 import { findXUsername } from "~/server/repo/users";
 import { startSession, tenantContext, userContext } from "~/server/session";
 
+import { handleCacheEntry } from "./handle-cache";
+
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
 const APP = "http://app.localhost";
@@ -140,7 +142,8 @@ describe("/onboarding", () => {
   });
 
   it("creates the workspace, clears the unknown-handle cache and opens the dashboard", async () => {
-    expect(await findTenantByHandle(ctx, "new-creator")).toBeNull(); // cached as unknown
+    expect(await findTenantByHandle(ctx, "new-creator")).toBeNull();
+    await handleCacheEntry("new-creator"); // cached as unknown
     const { user, cookie } = await signIn({ name: "New Creator" });
     const res = await fetchApp("/onboarding", cookie, {
       handle: " New-Creator ",

@@ -11,7 +11,7 @@ import { leadEmailSchema } from "~/server/db/schema";
 import { shownFiles } from "~/server/downloads";
 import { logError } from "~/server/log";
 import { saveLead } from "~/server/repo/leads";
-import { getPublishedResourceBySlug } from "~/server/repo/resources";
+import { getPublishedResourceBySlug, publishedResourceBySlug } from "~/server/repo/resources";
 import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
 import { readUnlocks, unlockCookie } from "~/server/unlock";
 
@@ -26,8 +26,10 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 export async function loader({ context, request, params }: Route.LoaderArgs) {
   const site = context.get(siteContext);
   if (site.kind !== "creator") throw notFound();
-  const { tenant, scope, db } = await creatorTenant(site.handle);
-  const resource = await getPublishedResourceBySlug(scope, db, params.slug);
+  const { tenant, scope, db, rows } = await creatorTenant(site.handle, (by, d1) =>
+    publishedResourceBySlug(by, d1, params.slug),
+  );
+  const resource = rows.at(0);
   if (!resource) throw notFound();
   const unlocked = (await readUnlocks(request, env, tenant.id)).has(resource.id);
   const blocks = pageBlocks(resource.blocks, unlocked);

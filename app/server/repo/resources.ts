@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, like, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, like, lt, sql } from "drizzle-orm";
 
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
@@ -12,7 +12,7 @@ import {
   resources,
   resourceUpdateSchema,
 } from "../db/schema";
-import { scopeTenantId, type TenantScope } from "./scope";
+import { type HandleScope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 const resourceRows = scopedTable(resources, {
@@ -31,9 +31,9 @@ export const listResources = (scope: TenantScope, db: Db) =>
   );
 
 // The public profile grid (SPEC §8): published resources only, in the dashboard's order.
-// `locked` says whether the resource has gates; the gates themselves stay on the server.
-export async function listPublishedResources(scope: TenantScope, db: Db) {
-  const rows = await resourceRows.selectFields(
+// `locked` says whether the resource has gates; the gates themselves are not read.
+export const publishedResources = (scope: TenantScope | HandleScope, db: Db) =>
+  resourceRows.statement(
     scope,
     db,
     {
@@ -42,15 +42,13 @@ export async function listPublishedResources(scope: TenantScope, db: Db) {
       title: resources.title,
       summary: resources.summary,
       coverKey: resources.coverKey,
-      gates: resources.gates,
+      locked: sql<boolean>`json_array_length(${resources.gates}) > 0`.mapWith(Boolean),
     },
     {
       where: eq(resources.status, "published"),
       orderBy: [asc(resources.sort), desc(resources.createdAt)],
     },
   );
-  return rows.map(({ gates, ...row }) => ({ ...row, locked: gates.length > 0 }));
-}
 
 // What to offer when a pasted post matches nothing (SPEC §7): the first featured published
 // resource in the profile's order, else the first published one; undefined when there is none.
@@ -126,13 +124,16 @@ export async function getResource(scope: TenantScope, db: Db, id: string) {
   return row;
 }
 
-// A published resource of the scope by slug, for its public page (SPEC §8); undefined for a
+// A published resource of the scope by slug, for its public page (SPEC §8); no row for a
 // draft, a suspended or an unknown one.
-export async function getPublishedResourceBySlug(scope: TenantScope, db: Db, slug: string) {
-  const [row] = await resourceRows.select(scope, db, {
+export const publishedResourceBySlug = (scope: TenantScope | HandleScope, db: Db, slug: string) =>
+  resourceRows.statement(scope, db, getTableColumns(resources), {
     where: and(eq(resources.slug, slug), eq(resources.status, "published")),
     limit: 1,
   });
+
+export async function getPublishedResourceBySlug(scope: TenantScope, db: Db, slug: string) {
+  const [[row]] = await db.batch([publishedResourceBySlug(scope, db, slug)]);
   return row;
 }
 

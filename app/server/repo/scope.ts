@@ -11,6 +11,15 @@ export type TenantScope = {
 export type PlatformScope = { readonly kind: "platform"; readonly [BRAND]: true };
 export type Scope = TenantScope | PlatformScope;
 
+// The tenant that holds a handle, before its id is known (creator pages, SPEC §4). The database
+// resolves it inside the query. Read only: just `scopedTable().statement` takes it, and
+// scopeTenantId refuses it.
+export type HandleScope = {
+  readonly kind: "handle";
+  readonly handle: string;
+  readonly [BRAND]: true;
+};
+
 const issued = new WeakSet();
 
 // Built once per request, from the handle (creator site) or the session (dashboard).
@@ -20,6 +29,19 @@ export function tenantScope(tenantId: string): TenantScope {
   issued.add(scope);
   return scope;
 }
+
+export function handleScope(handle: string): HandleScope {
+  const scope = Object.freeze({
+    kind: "handle",
+    handle: handle.toLowerCase(),
+    [BRAND]: true as const,
+  });
+  issued.add(scope);
+  return scope;
+}
+
+export const isHandleScope = (scope: Scope | HandleScope): scope is HandleScope =>
+  scope.kind === "handle" && issued.has(scope);
 
 // Cross-tenant access. Only admin code and background jobs may use it; it is greppable on purpose.
 export const PLATFORM_SCOPE: PlatformScope = Object.freeze({
