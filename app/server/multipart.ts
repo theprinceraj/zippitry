@@ -2,11 +2,25 @@
 // Worker creates, completes and aborts the upload with small XML requests and signs one URL per
 // part; the browser PUTs the parts straight to R2. An upload nobody ends is aborted by R2 after
 // 7 days.
-import type { AwsClient } from "aws4fetch";
+import { AwsClient } from "aws4fetch";
 
 import { logError } from "./log";
 
 export type Signer = { client: AwsClient; objectUrl: (key: string) => URL };
+
+// Signs for one bucket of one Cloudflare account. Both go into the URL as they are.
+export function bucketSigner(
+  account: string,
+  bucket: string,
+  { accessKeyId, secretAccessKey }: { accessKeyId: string; secretAccessKey: string },
+): Signer {
+  const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" });
+  const base = `https://${account}.r2.cloudflarestorage.com/${bucket}/`;
+  return {
+    client,
+    objectUrl: (key) => new URL(base + key.split("/").map(encodeURIComponent).join("/")),
+  };
+}
 
 // Files above this go up in parts.
 export const MULTIPART_THRESHOLD_BYTES = 100 * 1024 * 1024;
@@ -23,11 +37,17 @@ export const partCount = (size: number) => Math.ceil(size / PART_SIZE_BYTES);
 
 // Sends one signed request. `code` is S3's error code, which can also come with a 200. Failures
 // are reported by status and code only: the URL and headers are signed.
-async function send(
+export async function send(
   signer: Signer,
   key: string,
   query: Record<string, string>,
-  init: { method: string; headers?: Record<string, string>; body?: string },
+  init: {
+    method: string;
+    headers?: Record<string, string>;
+    body?: string;
+    redirect?: "manual";
+    signal?: AbortSignal;
+  },
 ) {
   const url = signer.objectUrl(key);
   for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);

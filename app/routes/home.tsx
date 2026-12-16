@@ -164,6 +164,9 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
           <Link className="font-medium underline" to="/leads">
             Leads
           </Link>
+          <Link className="font-medium underline" to="/storage">
+            Storage
+          </Link>
           <Link className="font-medium underline" to="/settings">
             Settings
           </Link>

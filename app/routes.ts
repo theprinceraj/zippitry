@@ -24,6 +24,8 @@ export default [
   // app.<root> only: the workspace's leads, and all of them as a CSV download.
   route("leads", "routes/leads.tsx"),
   route("leads/export", "routes/leads-export.ts"),
+  // app.<root> only: connect the workspace's own R2 bucket (POST starts OAuth or takes keys).
+  route("storage", "routes/storage.tsx"),
   // <handle>.<root> only: a published resource's public page.
   route("r/:slug", "routes/public-resource.tsx"),
   // <handle>.<root> only: a file's download, as a redirect to a presigned URL.
@@ -36,6 +38,8 @@ export default [
   // Sign in with X: start (redirect to X) and callback.
   route("auth/x", "routes/auth-x.ts"),
   route("auth/x/callback", "routes/auth-x-callback.ts"),
+  // Connect Cloudflare: callback. POST /storage starts it.
+  route("auth/cloudflare/callback", "routes/auth-cloudflare-callback.ts"),
   // Last: unmatched URLs 404 through the root ErrorBoundary with the theme applied.
   route("*", "routes/not-found.tsx"),
 ] satisfies RouteConfig;

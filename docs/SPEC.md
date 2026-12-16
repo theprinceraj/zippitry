@@ -121,9 +121,9 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 
 ### 6.1 Connect Cloudflare (one-time OAuth, then discard)
 1. The creator clicks **Connect Cloudflare** on `app.<root>` and is redirected to Cloudflare's authorize page. Our OAuth client is public and verified for our domain.
-2. On callback, we swap the code for a token and list the accounts the creator chose on Cloudflare's screen. If there is more than one, they pick one.
-3. We check that R2 is enabled. If not, we show "Turn on R2" instructions (a card is required, $0 due) and a retry button.
-4. We create the bucket `zippitry-<handle>-<rand>` and set CORS: PUT/GET/HEAD from `https://app.<root>`, exposing the `ETag` header.
+2. On callback, we swap the code for a token and list the accounts the creator chose on Cloudflare's screen. If there is more than one, we revoke the grant and they pick one on `/storage` (the list is kept in KV for 10 minutes), which sends them through Cloudflare again with that account remembered in the OAuth state.
+3. We check that R2 is enabled (creating the bucket answers error 10042 when it is not). If not, we show "Turn on R2" instructions (a card is required, $0 due) and a retry button.
+4. We create the bucket `zippitry-<handle>-<rand>` and set CORS: PUT/GET/HEAD from `https://app.<root>` with the `Content-Type` header, exposing the `ETag` header.
 5. We create an account API token limited to that bucket with **Workers R2 Storage Bucket Item Write**, then get S3 keys from it: access key ID = token ID, secret = SHA-256 of the token value.
 6. We probe: PUT, GET and DELETE `.zippitry-probe`.
 7. We encrypt the secret with AES-GCM; the master key is the Worker secret `STORAGE_KEK`, and `key_version` allows rotation. We save `storage_conns`, revoke the OAuth grant and discard its token, also when a step fails.
@@ -131,9 +131,15 @@ A like gate's `url` is https and on its platform's host or a subdomain of it: `x
 
 Tested live on 2026-12-16 ([ADR-0002](adr/0002-connect-cloudflare-with-oauth.md)). Two things the flow must handle:
 - Cloudflare's consent screen leaves **Account API Tokens Write** off by default, even though we require it. We say so before the redirect, check the granted `scope` on return, and offer Connect again if it is missing.
-- A new key answers 401 for a few seconds, so the probe retries.
+- A new key answers 401 for a few seconds, so the probe retries for about 15 seconds.
 
-Creators who can't grant this can paste keys by hand instead.
+How it behaves around those steps:
+- OAuth state works as for sign-in (§8): PKCE, the `__Host-oauth` cookie and the same signed-in user. The redirect URI is `/auth/cloudflare/callback` on the request's origin. `CLOUDFLARE_CLIENT_ID` is a var; the secret `CLOUDFLARE_CLIENT_SECRET` is used (HTTP Basic) only when set. Without the client id only pasting keys is offered. `STORAGE_KEK` is 32 random bytes in base64; without it connecting is off and the page says so. The tenant id is bound to each encrypted secret as additional data.
+- When a step fails, what this run created is deleted again (the key, and the bucket if it was new), then the grant is revoked. A 401 or 403 on creating the bucket or the key is shown as a missing role, with who can give it. A failed revoke is only logged: the token expires within the hour.
+- Connecting leaves `tenants.storage_mode` at `trial`; uploads switch to the bucket in M14.
+- Reconnecting the same account keeps its bucket (and makes it again if it was deleted) and its other CORS rules, with a new key; the old key stays in the creator's account. Another account or bucket is refused while the workspace has files in the connected one, decided in the statement that saves it.
+
+Creators who can't grant this can paste keys by hand instead: account ID, bucket, access key ID and secret, each checked against its exact format because the first two become the hostname and path we call. The same probe runs, then we add our CORS rule with that key. A key limited to objects may not do that; the page then shows the exact policy to paste in Cloudflare's dashboard. Buckets with a jurisdiction are not supported.
 
 ### 6.2 Trial storage (our R2)
 - Quota is 50 MB per tenant. Bytes are reserved when we sign the upload (using the declared size). Once it completes, a HEAD confirms the real size, and the object is deleted if the quota is exceeded.
@@ -193,7 +199,7 @@ Creators who can't grant this can paste keys by hand instead.
 - `/`: resources list, plus a setup checklist (connect Cloudflare, first resource) like Showthrough
 - `/resources/:id`: BlockNote editor, gates panel, linked posts, files, publish. Post links: a creator adds a post by its URL (parsed as in §7) or removes it; a post already linked anywhere in the workspace (the UNIQUE index decides) is an inline error; deleting a resource deletes its post links first. Only the workspace's own resources; any other id is a 404. Metadata: title (1–120 characters, cleaned like a display name), summary (up to 300, empty is stored as NULL), slug (kebab-case, up to 60, unique per tenant: the UNIQUE index decides and a taken slug is an inline error), featured, and order (`sort`, 0–9999, lower first). Publish/unpublish toggles `draft` ↔ `published`; a `suspended` resource (set by an admin) cannot be published or unpublished by the creator. Delete (confirmed on the page) removes the row and its cover object. The cover image follows the avatar rules (§6.3). Content (`blocks`, BlockNote's document JSON) autosaves about 800 ms after the last change; the server checks the block shape and refuses more than 256 KB (413). Each save carries a sequence number (the client's clock in milliseconds, kept above the number stored when the page loaded and increasing within a tab); the server stores `blocks_seq` and refuses (409) a save whose number is not newer, so a late older save cannot overwrite a newer one. This is last-writer-by-clock, not conflict detection: two tabs that edit the same resource do not merge, and the one with the later clock wins. A number more than 24 hours ahead of the server's clock, or a missing one (an editor opened before this change), is refused with 400. Read-only (POST rejected with 403) unless the workspace is active.
 - `/resources/:id/preview`: owner preview, linked from the editor. The resource page as visitors see it (gated blocks Locked), for any status, marked "Preview — not public", `Cache-Control: private, no-store` and `robots` `noindex`. Only the workspace's own resources; any other id is a 404.
-- `/storage`: connection status, trial usage, connect or reconnect
+- `/storage`: connection status, trial usage, connect or reconnect, and pasting keys (§6.1). Failures come back as `/storage?error=<code>`. POSTs need the page's own `Origin` (a missing one is refused too) and an active workspace. Nothing it returns holds the key or its secret; sent `private, no-store`.
 - `/leads`: the workspace's leads, newest first, 50 per page, filterable by resource or by "Deleted resources" (leads kept after a delete, shown with the saved title). Pages are by lead id (`?before=<id>`), so new leads don't shift them. `/leads/export` streams every lead of the workspace, whatever the filter, as UTF-8 CSV with a BOM: `Email`, `Resource`, `Collected at (UTC)`. Every cell is quoted, and one starting with `=`, `+`, `-`, `@` (or their full-width forms), a tab or a line break gets a leading `'` so a spreadsheet doesn't run it as a formula; the few addresses that start that way carry the `'` too. Both stay available while the workspace is suspended and are sent `private, no-store`.
 - `/settings`: profile, handle, socials. Display name 1–80 characters, bio up to 280 (empty is stored as NULL), socials as bare handles (a leading `@` is dropped; empty removes the link). A handle change re-runs the handle rules, a taken handle (UNIQUE index) is an inline error, the old handle becomes free to claim, and both handles' KV cache entries are cleared. Read-only (POST rejected with 403) while the workspace is suspended.
 - `/admin/*` (only when `platform_role='admin'`, set by hand with `wrangler d1 execute`): reports, suspend or restore a workspace or resource, basic stats. Every action is written to `admin_audit`
@@ -289,6 +295,8 @@ Small milestones on purpose (ADR-0001): each is a few PRs and ends in something 
 ## 13. Accounts the owner must set up
 - The domain, added as a zone on our Cloudflare account
 - Cloudflare: Workers Paid plan, D1, R2 (trial bucket), one Turnstile widget per environment whose hostname is that root domain (it covers every subdomain), OAuth client (domain verified)
+- For each environment, the Cloudflare OAuth client's redirect URL `https://app.<root>/auth/cloudflare/callback` and its id as `CLOUDFLARE_CLIENT_ID` in `wrangler.jsonc`; its secret, if it has one, as the Workers secret `CLOUDFLARE_CLIENT_SECRET` (token auth method `client_secret_basic`)
+- Workers secret `STORAGE_KEK` on staging and production: `openssl rand -base64 32`, different per environment. Losing it makes every connected creator reconnect.
 - X developer app (OAuth 2.0, PKCE)
 - Google Cloud project: OAuth client for creator sign-in only (basic scopes, no YouTube API)
 - PostHog Cloud project (pick the US or EU region): project API key

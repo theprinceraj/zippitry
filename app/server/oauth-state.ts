@@ -1,4 +1,4 @@
-// OAuth state for the sign-in redirects (SPEC §3): what the callback needs to finish a flow it
+// OAuth state for sign-in and Connect Cloudflare (SPEC §3, §6.1): what the callback needs to finish a flow it
 // did not start. Held in KV under the random `state` value for 10 minutes and deleted when read.
 // The flow is bound to the browser that started it by the `__Host-oauth` cookie (which must equal
 // `state`) and to whoever was signed in then (`linkUserId`), so a callback URL sent to someone
@@ -15,7 +15,7 @@ export const OAUTH_COOKIE = "__Host-oauth";
 const MAX_STATE_LENGTH = 128;
 
 export type OAuthState = {
-  provider: ProviderProfile["provider"];
+  provider: ProviderProfile["provider"] | "cloudflare";
   codeVerifier: string;
   // OIDC only (Google); X has no ID token.
   nonce?: string;
@@ -23,6 +23,8 @@ export type OAuthState = {
   redirectTo: string;
   // The user signed in when the flow started (the provider gets linked to them), or null.
   linkUserId: string | null;
+  // Cloudflare only: the account the creator picked when an earlier grant covered several.
+  accountId?: string;
 };
 
 const key = (state: string) => `oauth-state:${state}`;

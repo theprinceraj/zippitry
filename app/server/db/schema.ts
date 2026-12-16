@@ -35,6 +35,7 @@ export const SOCIAL_PLATFORMS = ["x", "instagram", "tiktok", "youtube"] as const
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 export const RESOURCE_STATUSES = ["draft", "published", "suspended"] as const;
 export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
+export const STORAGE_CONN_STATUSES = ["ok", "broken", "migrating"] as const;
 export const FILE_LOCATIONS = ["trial", "byo"] as const;
 export const FILE_KINDS = ["file", "bundle", "media"] as const;
 export const FILE_STATUSES = ["uploading", "ready", "migrating"] as const;
@@ -190,6 +191,27 @@ export const tenants = sqliteTable(
     check("tenants_status", oneOf(t.status, TENANT_STATUSES)),
     check("tenants_storage_mode", oneOf(t.storageMode, STORAGE_MODES)),
   ],
+);
+
+// A workspace's own R2 bucket (SPEC §6.1). The secret key is stored only encrypted
+// (app/server/storage-crypto.ts); `key_version` names the master key that encrypted it.
+export const storageConns = sqliteTable(
+  "storage_conns",
+  {
+    tenantId: text("tenant_id")
+      .primaryKey()
+      .references(() => tenants.id),
+    cfAccountId: text("cf_account_id").notNull(),
+    bucket: text("bucket").notNull(),
+    accessKeyId: text("access_key_id").notNull(),
+    secretCt: text("secret_ct").notNull(),
+    secretIv: text("secret_iv").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    status: text("status", { enum: STORAGE_CONN_STATUSES }).notNull().default("ok"),
+    lastCheckedAt: integer("last_checked_at", { mode: "timestamp_ms" }),
+    lastError: text("last_error"),
+  },
+  (t) => [check("storage_conns_status", oneOf(t.status, STORAGE_CONN_STATUSES))],
 );
 
 // SPEC §5 `blocks`: BlockNote's document JSON (`editor.document`). The outer block shape is
@@ -510,6 +532,22 @@ export const tenantInsertSchema = createInsertSchema(tenants, tenantOverrides);
 export const tenantUpdateSchema = createUpdateSchema(tenants, {
   ...tenantOverrides,
   handle: handle.optional(),
+});
+// Both become part of the S3 endpoint's hostname and path, so nothing else may get through.
+export const cfAccountIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
+export const bucketNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/);
+// An R2 access key ID is the API token's id, and its secret the SHA-256 of the token's value.
+export const accessKeyIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
+export const secretAccessKeySchema = z.string().regex(/^[0-9a-f]{64}$/);
+export const storageConnInsertSchema = createInsertSchema(storageConns, {
+  cfAccountId: cfAccountIdSchema,
+  bucket: bucketNameSchema,
+  accessKeyId: accessKeyIdSchema,
+});
+export const storageConnUpdateSchema = createUpdateSchema(storageConns, {
+  cfAccountId: cfAccountIdSchema.optional(),
+  bucket: bucketNameSchema.optional(),
+  accessKeyId: accessKeyIdSchema.optional(),
 });
 // Titles are cleaned like display names: invisible characters removed, then trimmed.
 const resourceTitle = z

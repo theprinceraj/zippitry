@@ -53,6 +53,9 @@ export default defineConfig({
                 GOOGLE_CLIENT_SECRET: "test-client-secret",
                 X_CLIENT_ID: "test-x-client",
                 X_CLIENT_SECRET: "test-x-secret",
+                // Connect Cloudflare; its endpoints are mocked in test/storage.test.ts.
+                CLOUDFLARE_CLIENT_ID: "test-cf-client",
+                STORAGE_KEK: "dGVzdC1zdG9yYWdlLWtlay0wMTIzNDU2Nzg5YWJjZGU=",
                 // Signs zp_u in tests (32+ bytes, a test-only value).
                 COOKIE_HMAC_KEY: "test-unlock-cookie-hmac-key-0123456789",
                 // Sign trial uploads in tests; signing is local, and no test sends to R2's S3 API.
