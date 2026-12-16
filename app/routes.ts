@@ -15,6 +15,8 @@ export default [
   route("onboarding", "routes/onboarding.tsx"),
   // app.<root> only: edit the workspace's profile, handle and socials.
   route("settings", "routes/settings.tsx"),
+  // app.<root> only: connect the workspace's own R2 bucket (POST starts OAuth or takes keys).
+  route("storage", "routes/storage.tsx"),
   // app.<root> only: edit, publish, cover and delete one of the workspace's resources.
   route("resources/:id", "routes/resource.tsx"),
   // app.<root> only: the creator's own resource as its public page shows it, in any status.
@@ -24,8 +26,6 @@ export default [
   // app.<root> only: the workspace's leads, and all of them as a CSV download.
   route("leads", "routes/leads.tsx"),
   route("leads/export", "routes/leads-export.ts"),
-  // app.<root> only: connect the workspace's own R2 bucket (POST starts OAuth or takes keys).
-  route("storage", "routes/storage.tsx"),
   // app.<root> only, for admins: reports, counts and the latest actions; what is suspended now.
   route("admin", "routes/admin.tsx"),
   route("admin/suspended", "routes/admin-suspended.tsx"),
