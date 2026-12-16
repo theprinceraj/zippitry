@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { leadInsertSchema, leads, leadUpdateSchema, resources } from "../db/schema";
@@ -75,4 +75,15 @@ export function listLeads(scope: TenantScope, db: Db, { resource, before, limit 
       limit,
     },
   );
+}
+
+// How many leads the workspace got since `since`, those of deleted resources included.
+export async function countLeads(scope: TenantScope, db: Db, since: Date) {
+  const [row] = await leadRows.selectFields(
+    scope,
+    db,
+    { total: count() },
+    { where: gte(leads.createdAt, since) },
+  );
+  return row.total;
 }

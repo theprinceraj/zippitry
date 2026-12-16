@@ -164,6 +164,9 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       )}
       {workspace && (
         <p className="mt-2 flex gap-4">
+          <Link className="font-medium underline" to="/stats">
+            Stats
+          </Link>
           <Link className="font-medium underline" to="/leads">
             Leads
           </Link>

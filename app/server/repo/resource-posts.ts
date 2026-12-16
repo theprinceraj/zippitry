@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 
 import type { ParsedPost } from "../../lib/post-url";
 import type { Db } from "../db/client";
@@ -34,6 +34,29 @@ export const listResourcePosts = (scope: TenantScope, db: Db, resourceId: string
     { id: resourcePosts.id, platform: resourcePosts.platform, url: resourcePosts.url },
     { where: eq(resourcePosts.resourceId, resourceId), orderBy: [asc(resourcePosts.createdAt)] },
   );
+
+// The canonical URLs of those of `posts` that the workspace has linked. Few posts only: each takes two
+// of D1's 100 bound parameters.
+export async function findPostUrls(
+  scope: TenantScope,
+  db: Db,
+  posts: Pick<ParsedPost, "platform" | "postId">[],
+) {
+  // No condition would match every post.
+  if (posts.length === 0) return [];
+  return postRows.selectFields(
+    scope,
+    db,
+    { platform: resourcePosts.platform, postId: resourcePosts.postId, url: resourcePosts.url },
+    {
+      where: or(
+        ...posts.map((post) =>
+          and(eq(resourcePosts.platform, post.platform), eq(resourcePosts.postId, post.postId)),
+        ),
+      ),
+    },
+  );
+}
 
 // The published resource a post links to; undefined when the post is unknown in the scope or its
 // resource is a draft or suspended, so callers cannot tell those apart.
