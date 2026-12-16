@@ -35,10 +35,8 @@ export async function getDownload(
   unlocks: ReadonlySet<string>,
 ) {
   const file = await getFile(scope, db, fileId);
-  // Files in a creator's own bucket arrive with M14. Media is not listed, so it has no download.
-  if (!file || file.status !== "ready" || file.location !== "trial" || file.kind === "media") {
-    return undefined;
-  }
+  // Media is not listed, so it has no download.
+  if (!file || file.status !== "ready" || file.kind === "media") return undefined;
   const resource = await getResource(scope, db, file.resourceId);
   if (!resource || resource.status !== "published") return undefined;
   const unlocked = unlocks.has(resource.id);

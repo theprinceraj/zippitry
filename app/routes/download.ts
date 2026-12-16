@@ -6,7 +6,7 @@ import { creatorTenant } from "~/server/creator";
 import { getDownload } from "~/server/downloads";
 import { trackEvent } from "~/server/events";
 import { readUnlocks } from "~/server/unlock";
-import { trialDownloadUrl } from "~/server/uploads";
+import { downloadUrl } from "~/server/uploads";
 
 import type { Route } from "./+types/download";
 
@@ -32,7 +32,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   const unlocks = await readUnlocks(request, env, tenant.id);
   const file = await getDownload(scope, db, params.fileId, unlocks);
   if (!file) throw refuse();
-  const url = await trialDownloadUrl(env, file);
+  const url = await downloadUrl(env, scope, db, file);
   if (!url) {
     throw new Response("Downloads are unavailable right now. Try again later.", {
       status: 503,

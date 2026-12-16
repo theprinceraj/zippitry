@@ -1,23 +1,26 @@
 // "Download all" (SPEC §6.3): the creator's browser zips a published resource's files and uploads
 // the zip as its bundle. The server says when one is wanted, signs the URLs, and accepts only a
 // zip of the files the resource has now; repo/files.ts drops it when they change.
-import type { BundleInfo } from "../components/editor/files-context";
+import { BUNDLE_MAX_BYTES, type BundleInfo } from "../components/editor/files-context";
 import { showsFileList } from "../components/blocks/block-renderer";
 import { pageBlocks } from "../lib/blocks";
 import type { Db } from "./db/client";
+import type { FileLocation } from "./db/schema";
+import { openStore } from "./file-store";
+import type { Signer } from "./multipart";
 import { getBundle, queueAbandonedBundle } from "./repo/bundles";
 import { listReadyFiles } from "./repo/files";
 import type { getResource } from "./repo/resources";
 import type { TenantScope } from "./repo/scope";
 import { getTenant } from "./repo/tenants";
 import {
+  deleteDueTrialFiles,
   failure,
   type Failure,
-  NOT_CONFIGURED,
-  processDueDeletions,
-  startTrialUpload,
+  signDownload,
+  startUpload,
   TRIAL_QUOTA_BYTES,
-  trialDownloadUrl,
+  unavailable,
   UPLOAD_GRACE_MS,
 } from "./uploads";
 
@@ -25,16 +28,20 @@ type Resource = NonNullable<Awaited<ReturnType<typeof getResource>>>;
 type Workspace = { status: string; storageMode: string };
 type ReadyFiles = Awaited<ReturnType<typeof listReadyFiles>>;
 
-// An upload unconfirmed for this long (a closed tab) no longer stops another one.
+// An upload unconfirmed for this long (a closed tab) no longer stops another one. A zip that goes
+// up in parts (over 100 MB) takes longer.
 export const BUNDLE_ABANDONED_MS = 15 * 60 * 1000;
+export const LARGE_BUNDLE_ABANDONED_MS = 60 * 60 * 1000;
 // The most a zip adds per file: its headers (76 bytes) and its name, twice, in UTF-8.
 const ENTRY_OVERHEAD = 2048;
 const NO_ROOM =
   "The zip does not fit in what is left of your 50 MB of trial storage. Visitors can still download the files one by one. Space from removed files can take an hour to free up.";
 const CHANGED = "Its files changed, or another tab is preparing the zip. Try again.";
 
-// Whether the resource has a bundle, or should get one: active workspace on trial storage,
-// published, at least two files, and a file list on its page.
+const totalSize = (files: ReadyFiles) => files.reduce((sum, file) => sum + file.size, 0);
+
+// Whether the resource has a bundle, or should get one: active workspace, published, at least two
+// files, not too large together, and a file list on its page.
 export async function bundleInfo(
   scope: TenantScope,
   db: Db,
@@ -44,16 +51,17 @@ export async function bundleInfo(
 ): Promise<BundleInfo> {
   if (
     tenant.status !== "active" ||
-    tenant.storageMode !== "trial" ||
     resource.status !== "published" ||
     files.length < 2 ||
     !showsFileList(pageBlocks(resource.blocks, true), true)
   ) {
     return { status: "none", size: 0 };
   }
+  if (totalSize(files) > BUNDLE_MAX_BYTES) return { status: "too_large", size: 0 };
   const bundle = await getBundle(scope, db, resource.id);
   if (bundle?.status === "ready") return { status: "ready", size: bundle.size };
-  const building = bundle && bundle.createdAt.getTime() > Date.now() - BUNDLE_ABANDONED_MS;
+  const patience = bundle?.uploadId ? LARGE_BUNDLE_ABANDONED_MS : BUNDLE_ABANDONED_MS;
+  const building = bundle && bundle.createdAt.getTime() > Date.now() - patience;
   return { status: building ? "building" : "wanted", size: 0 };
 }
 
@@ -63,11 +71,12 @@ const dropAbandoned = (scope: TenantScope, db: Db, resourceId: string) =>
     db,
     resourceId,
     new Date(Date.now() - BUNDLE_ABANDONED_MS),
+    new Date(Date.now() - LARGE_BUNDLE_ABANDONED_MS),
     UPLOAD_GRACE_MS,
   );
 
 // The files to zip, each with a presigned GET. Refused before the browser downloads anything when
-// the zip cannot fit: it is stored uncompressed, so it is larger than its files together.
+// the zip cannot fit in trial storage: it is stored uncompressed, so it is larger than its files together.
 export async function bundleSources(
   env: Env,
   scope: TenantScope,
@@ -80,15 +89,20 @@ export async function bundleSources(
     return failure(409, CHANGED);
   }
   await dropAbandoned(scope, db, resource.id);
-  await processDueDeletions(env, scope, db);
-  const used = (await getTenant(scope, { db, kv: env.KV }))?.trialBytesUsed ?? 0;
-  const total = files.reduce((sum, file) => sum + file.size, 0);
-  if (used + total > TRIAL_QUOTA_BYTES) return failure(413, NO_ROOM);
+  if (tenant.storageMode === "trial") {
+    await deleteDueTrialFiles(env, scope, db);
+    const used = (await getTenant(scope, { db, kv: env.KV }))?.trialBytesUsed ?? 0;
+    if (used + totalSize(files) > TRIAL_QUOTA_BYTES) return failure(413, NO_ROOM);
+  }
+  // A workspace that connected its bucket may have files in both places.
+  const signers = new Map<FileLocation, Signer>();
   const sources = [];
-  for (const { id, name, objectKey } of files) {
-    const url = await trialDownloadUrl(env, { objectKey, name });
-    if (!url) return failure(503, NOT_CONFIGURED);
-    sources.push({ id, name, url });
+  for (const file of files) {
+    const { id, name, location } = file;
+    const signer = signers.get(location) ?? (await openStore(env, scope, db, location))?.signer;
+    if (!signer) return unavailable(location);
+    signers.set(location, signer);
+    sources.push({ id, name, url: await signDownload(signer, file) });
   }
   return { ok: true, files: sources };
 }
@@ -107,7 +121,7 @@ export async function startBundle(
   let total = 0;
   const wanted = async () => {
     const files = await listReadyFiles(scope, db, resource.id);
-    total = files.reduce((sum, file) => sum + file.size, 0);
+    total = totalSize(files);
     const ids = new Set(fileIds);
     return (
       files.length === ids.size &&
@@ -121,7 +135,7 @@ export async function startBundle(
   }
   await dropAbandoned(scope, db, resource.id);
   const request = { name: `${resource.slug}.zip`, size, mime: "application/zip" };
-  const started = await startTrialUpload(
+  const started = await startUpload(
     env,
     scope,
     db,
@@ -130,7 +144,10 @@ export async function startBundle(
     request,
     fileIds,
   );
-  if (started.ok || started.status !== 413) return started;
-  // The insert decides; it refuses a changed set or a racing bundle like a full quota.
+  if (started.ok) return started;
+  // The insert decides; it refuses a changed set or a racing bundle like a full quota, or a changed
+  // connection.
+  if (started.status === 409) return failure(409, CHANGED);
+  if (started.status !== 413) return started;
   return (await wanted()) ? failure(413, NO_ROOM) : failure(409, CHANGED);
 }

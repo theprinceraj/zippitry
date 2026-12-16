@@ -13,7 +13,7 @@ import {
   tenantContext,
   userContext,
 } from "~/server/session";
-import { sweepStaleTrialUploads } from "~/server/uploads";
+import { sweepUploads } from "~/server/uploads";
 
 const requestHandler = createRequestHandler(
   () => import("virtual:react-router/server-build"),
@@ -96,7 +96,7 @@ export default {
   },
 
   // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
-  // of soft-deleted users (SPEC §10), and trial uploads never confirmed or
+  // of soft-deleted users (SPEC §10), and uploads never confirmed or
   // removed earlier (SPEC §6.2).
   scheduled(controller, env) {
     return withRequestId(newRequestId(), async () => {
@@ -105,7 +105,7 @@ export default {
       // as failed.
       const results = await Promise.allSettled([
         deleteStaleSessions(db, controller.scheduledTime),
-        sweepStaleTrialUploads(env, db, controller.scheduledTime),
+        sweepUploads(env, db, controller.scheduledTime),
       ]);
       const labels = ["session sweep failed", "upload sweep failed"];
       results.forEach((result, i) => {

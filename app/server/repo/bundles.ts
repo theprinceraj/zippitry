@@ -1,14 +1,14 @@
 // A resource's "Download all" zip (SPEC §6.3): a `files` row of kind `bundle`, at most one per
 // resource. repo/files.ts writes it and removes it whenever the resource's ready files change.
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { files, tenants } from "../db/schema";
-import { DELETION_BATCH_SIZE, fileRows, queueDeletions } from "./files";
+import { DELETION_BATCH_SIZE, fileRows, queueDeletions, startedBefore } from "./files";
 import type { TenantScope } from "./scope";
 
 const bundleOf = (resourceId: string) =>
-  and(eq(files.resourceId, resourceId), eq(files.kind, "bundle"), eq(files.location, "trial"));
+  and(eq(files.resourceId, resourceId), eq(files.kind, "bundle"));
 
 // The resource's bundle in any status, or undefined.
 export async function getBundle(scope: TenantScope, db: Db, resourceId: string) {
@@ -16,22 +16,24 @@ export async function getBundle(scope: TenantScope, db: Db, resourceId: string) 
   return row;
 }
 
-// Gives up on a bundle whose upload started before `before` and was never confirmed.
+// Gives up on a bundle whose upload was never confirmed and started before `single`, or before
+// `multipart` if it goes up in parts.
 export const queueAbandonedBundle = (
   scope: TenantScope,
   db: Db,
   resourceId: string,
-  before: Date,
+  single: Date,
+  multipart: Date,
   graceMs: number,
 ) =>
   queueDeletions(
     scope,
     db,
     graceMs,
-    and(bundleOf(resourceId), eq(files.status, "uploading"), lt(files.createdAt, before)),
+    and(bundleOf(resourceId), eq(files.status, "uploading"), startedBefore(single, multipart)),
   );
 
-// Makes room for `bytes` by removing bundles of the workspace, largest first and no more than it
+// Makes room for `bytes` of trial storage by removing bundles the workspace has there, largest first and no more than it
 // takes. Only those past `graceMs`, whose space is free as soon as their objects are deleted.
 // True when some were queued for deletion (or none has to be); a date when they would do only from then on; false, with
 // nothing removed, when bundles are not what is in the way.

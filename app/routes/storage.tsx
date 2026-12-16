@@ -27,7 +27,7 @@ import { TRIAL_QUOTA_BYTES } from "~/server/uploads";
 import type { Route } from "./+types/storage";
 
 const IN_USE =
-  "Your files are stored in the bucket that is connected now, so it cannot be swapped for another one. Connect the same bucket again.";
+  "Your files are stored in the bucket that is connected now, so it cannot be swapped for another one. Connect the same bucket again, or remove those files first.";
 const NOT_SET_UP = "Connecting your own storage isn't set up yet. Try again later.";
 
 // `?error=` codes set by the callback. "r2_off" has its own instructions below.
@@ -235,6 +235,9 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
                 <dd className="font-mono break-all">{conn.accountId}</dd>
               </div>
             </dl>
+            {conn.status === "ok" && (
+              <p className="mt-4 text-sm">New uploads go to this bucket, up to 2 GB a file.</p>
+            )}
             <details className="mt-4 text-sm" open={connected === "cors"}>
               <summary className="cursor-pointer font-medium">
                 {connected === "cors"
@@ -271,7 +274,9 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
         />
         {conn && (
           <p className="mt-2 text-sm text-muted">
-            Your files are still kept here. Storing them in your own bucket comes next.
+            {loaderData.trialBytesUsed > 0
+              ? "Files you uploaded before connecting are still kept here and keep working. New ones don't count toward this."
+              : "New uploads don't count toward this."}
           </p>
         )}
       </Card>
