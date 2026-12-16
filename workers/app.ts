@@ -4,6 +4,7 @@ import { routeHost, siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { serveImage } from "~/server/images";
 import { logError, newRequestId, withRequestId } from "~/server/log";
+import { limitPublicRequest } from "~/server/public-limits";
 import { deleteStaleSessions } from "~/server/repo/sessions";
 import {
   isCrossOriginMutation,
@@ -35,6 +36,10 @@ async function handle(request: Request, env: Env): Promise<Response> {
   if (route.kind === "not-found") {
     return new Response("Not Found", { status: 404 });
   }
+  // Before any lookup, so a flood (of made-up subdomains too) costs no D1 or KV (SPEC §4, §7).
+  const limited = await limitPublicRequest(request, env, route.site);
+  if (limited) return limited;
+
   // Avatars and covers on every host (creator pages, OG crawlers), without a session lookup.
   // A creator host serves only its own workspace's.
   if (url.pathname.startsWith("/_img/")) return serveImage(request, env, route.site);

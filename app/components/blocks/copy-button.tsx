@@ -4,7 +4,7 @@ const COPIED_MS = 2000;
 
 // The prompt block's Copy button on visitor pages. The clipboard is missing outside secure
 // contexts and may refuse; then nothing happens.
-export function CopyButton({ text }: { text: string }) {
+export function CopyButton({ text, onCopy }: { text: string; onCopy?: () => void }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return undefined;
@@ -16,6 +16,7 @@ export function CopyButton({ text }: { text: string }) {
       if (!navigator.clipboard) return;
       await navigator.clipboard.writeText(text);
       setCopied(true);
+      onCopy?.();
     } catch {
       setCopied(false);
     }

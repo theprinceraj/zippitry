@@ -3,8 +3,10 @@
 
 import type { Site } from "~/lib/site";
 
-import { creatorTenant } from "./creator";
+import { getDb } from "./db/client";
 import { logError } from "./log";
+import { tenantScope } from "./repo/scope";
+import { getTenant } from "./repo/tenants";
 
 export const IMAGE_MAX_BYTES = 1024 * 1024;
 
@@ -33,7 +35,7 @@ const isExt = (ext: string | undefined): ext is Ext => !!ext && Object.hasOwn(TY
 // `tenants/{tenantId}/{kind}/{32 hex}.{ext}`; /_img serves nothing else, so no other path
 // (`..`, percent-escapes, another prefix) can reach the bucket.
 const KEY_PATTERN =
-  /^tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:avatar|cover)\/[0-9a-f]{32}\.(png|jpg|webp)$/;
+  /^tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:avatar|cover)\/[0-9a-f]{32}\.(png|jpg|webp)$/;
 
 export const isImageKey = (key: string) => KEY_PATTERN.test(key);
 
@@ -86,24 +88,27 @@ export async function deleteImage(env: Pick<Env, "IMAGES_BUCKET">, key: string) 
 // host only that workspace's own keys are served, and none while it is suspended or deleted; the
 // refusal carries no Cache-Control, so nothing keeps it (or an image served earlier, once the
 // workspace is refused) past the immutable lifetime of a response already sent.
-export async function serveImage(request: Request, env: Pick<Env, "IMAGES_BUCKET">, site: Site) {
+export async function serveImage(
+  request: Request,
+  env: Pick<Env, "IMAGES_BUCKET" | "DB" | "KV">,
+  site: Site,
+) {
   if (request.method !== "GET") {
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET" } });
   }
   // The raw path, not decoded: a key with escapes or dot segments fails the pattern.
   const key = new URL(request.url).pathname.slice("/_img/".length);
-  const ext = KEY_PATTERN.exec(key)?.[1];
+  const [, tenantId, ext] = KEY_PATTERN.exec(key) ?? [];
   if (!isExt(ext)) return new Response("Not Found", { status: 404 });
 
   if (site.kind === "creator") {
-    try {
-      const { tenant } = await creatorTenant(site.handle);
-      if (!key.startsWith(`tenants/${tenant.id}/`))
-        return new Response("Not Found", { status: 404 });
-    } catch (refusal) {
-      if (refusal instanceof Response) return refusal;
-      throw refusal;
+    // By the key's workspace, not the host's handle: a flood of made-up subdomains would add a
+    // handle cache entry to KV for each one (SPEC §4).
+    const tenant = await getTenant(tenantScope(tenantId), { db: getDb(env.DB), kv: env.KV });
+    if (!tenant || tenant.status === "deleted" || tenant.handle !== site.handle) {
+      return new Response("Not Found", { status: 404 });
     }
+    if (tenant.status === "suspended") return new Response("Unavailable", { status: 451 });
   }
 
   // Only If-None-Match: an If-Match or If-Unmodified-Since that failed would otherwise come back

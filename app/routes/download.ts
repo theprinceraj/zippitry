@@ -4,6 +4,7 @@ import type { HeadersFunction } from "react-router";
 import { siteContext } from "~/lib/site";
 import { creatorTenant } from "~/server/creator";
 import { getDownload } from "~/server/downloads";
+import { trackEvent } from "~/server/events";
 import { readUnlocks } from "~/server/unlock";
 import { trialDownloadUrl } from "~/server/uploads";
 
@@ -38,6 +39,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       headers: NO_STORE,
     });
   }
+  trackEvent(request, tenant.id, { event: "download", resourceId: file.resourceId });
   return new Response(null, { status: 302, headers: { ...NO_STORE, Location: url } });
 }
 

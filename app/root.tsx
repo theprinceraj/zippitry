@@ -11,6 +11,7 @@ import {
 
 import type { Route } from "./+types/root";
 import "./app.css";
+import { TooManyRequests } from "./components/too-many-requests";
 import { isThemePreference, parseThemeCookie, THEME_FETCHER_KEY } from "./lib/theme";
 
 // Theme from the cookie, so the first paint is already in the chosen theme (null = System).
@@ -67,6 +68,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   let stack: string | undefined;
 
   if (isRouteErrorResponse(error)) {
+    if (error.status === 429) return <TooManyRequests />;
     message = error.status === 404 ? "404" : "Error";
     details =
       error.status === 404 ? "The requested page could not be found." : error.statusText || details;

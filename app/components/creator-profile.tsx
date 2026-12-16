@@ -19,6 +19,8 @@ export type CreatorProfileData = {
     coverKey: string | null;
     locked: boolean;
   }[];
+  // Takes where the visitor came from to the resource pages (carriedQuery).
+  query: string;
 };
 
 // Profile links, in this order. Handles are validated on write (socialsSchema).
@@ -46,7 +48,7 @@ export function CreatorProfile({
   profile: CreatorProfileData;
   postMatch?: ReactNode;
 }) {
-  const { handle, displayName, bio, avatarKey, socials, resources } = profile;
+  const { handle, displayName, bio, avatarKey, socials, resources, query } = profile;
   const links = SOCIAL_LINKS.flatMap(({ key, label, url }) => {
     const h = socials[key];
     return h ? [{ key, label, href: url(h) }] : [];
@@ -104,7 +106,7 @@ export function CreatorProfile({
             {resources.map((r) => (
               <li key={r.id}>
                 <a
-                  href={`/r/${r.slug}`}
+                  href={`/r/${r.slug}${query}`}
                   className="block h-full overflow-hidden rounded-xl border border-border bg-surface shadow-card transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   {r.coverKey ? (
