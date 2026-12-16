@@ -2,16 +2,10 @@
 // and the zip goes back to it on presigned URLs, so no bytes pass through the Worker.
 import { z } from "zod";
 
-import { withRetry } from "~/lib/multipart-upload";
-import { ConflictError, FALLBACK, post } from "./file-uploader";
+import { ConflictError, FALLBACK, post, sendAndComplete, started } from "./file-uploader";
 
 const sources = z.object({
   files: z.array(z.object({ id: z.string(), name: z.string(), url: z.string() })),
-});
-const started = z.object({
-  fileId: z.string(),
-  url: z.string(),
-  headers: z.record(z.string(), z.string()),
 });
 
 // Names for the zip's entries, in order: no path, nothing a file system refuses, and no two alike
@@ -45,11 +39,11 @@ export async function zipFiles(files: { name: string; bytes: Uint8Array }[]) {
   return zipSync(Object.fromEntries(files.map((file, i) => [names[i], file.bytes])), { level: 0 });
 }
 
-// A request to R2. A refusal carries no CORS headers, so it looks like a network error.
-async function transfer(url: string, init: RequestInit, message: string) {
-  const res = await fetch(url, init).catch(() => null);
-  if (!res?.ok) throw new Error(message);
-  return res;
+// Reads a file from R2. A refusal carries no CORS headers, so it looks like a network error.
+async function download(url: string) {
+  const res = await fetch(url).catch(() => null);
+  if (!res?.ok) throw new Error("Your files could not be read to zip them.");
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 async function ask<T>(schema: z.ZodType<T>, resourceId: string, fields: Record<string, string>) {
@@ -62,24 +56,18 @@ async function ask<T>(schema: z.ZodType<T>, resourceId: string, fields: Record<s
 export async function buildBundle(resourceId: string) {
   const { files } = await ask(sources, resourceId, { intent: "bundle-sources" });
   const zip = await zipFiles(
-    await Promise.all(
-      files.map(async ({ name, url }) => {
-        const res = await transfer(url, {}, "Your files could not be read to zip them.");
-        return { name, bytes: new Uint8Array(await res.arrayBuffer()) };
-      }),
-    ),
+    await Promise.all(files.map(async ({ name, url }) => ({ name, bytes: await download(url) }))),
   );
-  const { fileId, url, headers } = await ask(started, resourceId, {
+  const start = await ask(started, resourceId, {
     intent: "bundle-start",
     files: files.map((file) => file.id).join(","),
     size: String(zip.length),
   });
   try {
-    await transfer(url, { method: "PUT", headers, body: zip }, "The zip could not be uploaded.");
-    await withRetry(() => post(resourceId, { intent: "complete", fileId }));
+    await sendAndComplete(resourceId, start, new Blob([zip]), () => {});
   } catch (error) {
     // Cancels it, so another attempt can start.
-    await post(resourceId, { intent: "remove", fileId }).catch(() => {});
+    await post(resourceId, { intent: "remove", fileId: start.fileId }).catch(() => {});
     // A 409 here is not "another tab is building": that is only said by the two asks above.
     throw error instanceof ConflictError ? new Error(error.message) : error;
   }

@@ -129,6 +129,7 @@ export async function loader(args: Route.LoaderArgs) {
   return {
     files: files.map(({ id, name, size }) => ({ id, name, size })),
     bundle: await bundleInfo(scope, getDb(env.DB), tenant, resource, files),
+    ownStorage: tenant.storageMode === "byo",
     values: valuesOf(resource),
     status: resource.status,
     coverKey: resource.coverKey,
@@ -506,6 +507,7 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             files={loaderData.files}
             bundle={loaderData.bundle}
             hasGates={loaderData.gates.length > 0}
+            ownStorage={loaderData.ownStorage}
             readOnly={readOnly !== null}
           />
           <GatesPanel

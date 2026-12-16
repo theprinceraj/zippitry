@@ -6,6 +6,11 @@ import { AwsClient } from "aws4fetch";
 
 import { logError } from "./log";
 
+// Storage could not be reached or refused a request. Holds its status and code only, no signed URL.
+export class StorageError extends Error {}
+// For the small requests the Worker sends itself.
+export const REQUEST_TIMEOUT_MS = 10_000;
+
 export type Signer = { client: AwsClient; objectUrl: (key: string) => URL };
 
 // Signs for one bucket of one Cloudflare account. Both go into the URL as they are.
@@ -58,15 +63,19 @@ export async function send(
 }
 
 export async function createMultipart(signer: Signer, key: string, mime: string): Promise<string> {
-  const res = await send(
-    signer,
-    key,
-    { uploads: "" },
-    { method: "POST", headers: { "Content-Type": mime } },
-  );
+  const init = {
+    method: "POST",
+    headers: { "Content-Type": mime },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  };
+  const res = await send(signer, key, { uploads: "" }, init).catch((error: unknown) => {
+    throw new StorageError("multipart: create failed (no answer)", { cause: error });
+  });
   const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(res.text)?.[1] ?? "";
   if (!res.ok || !isUploadId(uploadId)) {
-    throw new Error(`multipart: create failed (${res.status} ${res.code ?? "no upload ID"})`);
+    throw new StorageError(
+      `multipart: create failed (${res.status} ${res.code ?? "no upload ID"})`,
+    );
   }
   return uploadId;
 }
@@ -158,8 +167,9 @@ export async function completeMultipart(
 // Drops the parts sent so far. A failure is only logged, because R2 aborts the upload itself later.
 export async function abortMultipart(signer: Signer, key: string, uploadId: string) {
   try {
-    const res = await send(signer, key, { uploadId }, { method: "DELETE" });
-    if (res.ok || res.code === "NoSuchUpload") return;
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const res = await send(signer, key, { uploadId }, { method: "DELETE", signal });
+    if (res.ok || res.code === "NoSuchUpload" || res.code === "NoSuchBucket") return;
     logError("multipart: abort failed", undefined, { status: res.status, code: res.code });
   } catch (error) {
     logError("multipart: abort failed", error);

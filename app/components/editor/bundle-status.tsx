@@ -7,7 +7,7 @@ import { Button } from "~/components/ui/button";
 import { formatBytes } from "~/lib/format-bytes";
 import { buildBundle } from "./build-bundle";
 import { ConflictError, messageOf } from "./file-uploader";
-import type { BundleInfo, ResourceFile } from "./files-context";
+import { BUNDLE_MAX_BYTES, type BundleInfo, type ResourceFile } from "./files-context";
 
 // Files often come and go a few at a time.
 const BUILD_DELAY_MS = 2000;
@@ -38,6 +38,14 @@ export function BundleNote({
   onRetry: () => void;
 }) {
   if (bundle.status === "none") return null;
+  if (bundle.status === "too_large") {
+    return (
+      <p role="status" className="text-sm text-muted">
+        “Download all” is off: it works for files of up to {formatBytes(BUNDLE_MAX_BYTES)} together.
+        Visitors can still download them one by one.
+      </p>
+    );
+  }
   if (bundle.status === "wanted" && failure !== null) {
     return (
       <p role="status" className="text-sm text-ink">
@@ -53,7 +61,7 @@ export function BundleNote({
       {bundle.status === "ready"
         ? `Visitors can download all files as one zip (${formatBytes(bundle.size)}).`
         : elsewhere
-          ? "“Download all” was started in another tab or before a reload. Checking until it is ready; if it was cut off, it starts again within 15 minutes."
+          ? "“Download all” was started in another tab or before a reload. Checking until it is ready; if it was cut off, it starts again within 15 minutes, or an hour for a large zip."
           : "Preparing “Download all”. Keep this page open."}
     </p>
   );

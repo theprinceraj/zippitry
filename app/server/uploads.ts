@@ -1,59 +1,61 @@
-// Uploads to and downloads from our trial bucket (SPEC §6.2, §6.3). The browser PUTs and GETs
-// straight to R2 with presigned URLs; the Worker only signs, and after an upload HEADs the object
-// through the TRIAL_BUCKET binding to confirm its size. It never carries the bytes.
+// Uploads to and downloads from the trial bucket or the creator's own (SPEC §6.2, §6.3). The
+// browser PUTs and GETs straight to R2 with presigned URLs; the Worker only signs, and after an
+// upload HEADs the object to confirm its size. It never carries the bytes. Which bucket is
+// decided in file-store.ts, by the file's `location`.
 import { cleanDisplayName } from "../lib/profile";
 import type { Db } from "./db/client";
 import { uuidv7 } from "./db/ids";
-import { FILE_NAME_MAX } from "./db/schema";
+import { FILE_NAME_MAX, type FileLocation } from "./db/schema";
+import { type FileStore, objectKey, openStore, type StoreEnv, trialStore } from "./file-store";
 import { logError } from "./log";
 import { dropBundlesFor } from "./repo/bundles";
 import {
   abortMultipart,
-  bucketSigner,
   completeMultipart,
   createMultipart,
-  isUploadId,
   MULTIPART_THRESHOLD_BYTES,
   parseEtags,
   PART_SIZE_BYTES,
   type Signer,
   signPart,
+  StorageError,
 } from "./multipart";
 import {
-  confirmTrialFile,
+  confirmFile,
   DELETION_BATCH_SIZE,
   finishDeletions,
   getFile,
+  listByoDeletionTenants,
   listDueDeletions,
+  postponeByoDeletions,
   postponeDeletions,
   queueFileDeletion,
   queueStaleUploads,
   queueUploadDeletion,
-  reserveTrialFile,
+  reserveFile,
   UPLOAD_GRACE_MS,
+  type UploadTarget,
 } from "./repo/files";
-import { PLATFORM_SCOPE, type Scope, scopeTenantId, type TenantScope } from "./repo/scope";
-
-declare global {
-  namespace Cloudflare {
-    interface Env {
-      // Workers secrets (.dev.vars locally): an R2 API token's S3 keys for the trial bucket, and
-      // the Cloudflare account that holds it. Not in wrangler.jsonc, so not generated.
-      TRIAL_R2_ACCOUNT_ID?: string;
-      TRIAL_R2_ACCESS_KEY_ID?: string;
-      TRIAL_R2_SECRET_ACCESS_KEY?: string;
-    }
-  }
-}
+import { PLATFORM_SCOPE, type Scope, type TenantScope, tenantScope } from "./repo/scope";
 
 export const TRIAL_QUOTA_BYTES = 50 * 1024 * 1024;
+// The limit for one file in the creator's own bucket (SPEC §10).
+export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 export const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
 export { UPLOAD_GRACE_MS };
+// How long an unconfirmed upload in parts is left alone, because a slow connection needs hours for
+// one. Fixed, so it is also the longest one can take.
+export const MULTIPART_GRACE_MS = 24 * 60 * 60 * 1000;
 // D1 allows 1,000 queries per Worker invocation (a db.batch counts as one). A deletion batch
-// takes 2, a batch of stale uploads 1, so a request spends at most 5 on them, the cron 300.
+// takes 2, a batch of stale uploads 1. A request spends at most 10 on them. The cron spends 300,
+// and 3 on each workspace whose own bucket has deletions due.
 export const REQUEST_BATCHES = 2;
 export const CRON_BATCHES = 100;
+export const CRON_BYO_TENANTS = 100;
+const BYO_TENANTS_AT_ONCE = 3;
+// With postponeByoDeletions' waits, about three weeks of a bucket not working.
+export const BYO_DELETE_TRIES = 10;
 export const DELETE_RETRY_MS = 60 * 60 * 1000;
 // A bare `type/subtype`: it is signed as the PUT's Content-Type, so it must be a valid header value.
 const MIME_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/i;
@@ -90,45 +92,24 @@ const BLOCKED_EXTENSIONS = new Set([
   "wsf",
 ]);
 
-type TrialEnv = {
-  TRIAL_BUCKET: R2Bucket;
-  TRIAL_BUCKET_NAME?: string;
-  TRIAL_R2_ACCOUNT_ID?: string;
-  TRIAL_R2_ACCESS_KEY_ID?: string;
-  TRIAL_R2_SECRET_ACCESS_KEY?: string;
-};
 export type Failure = { ok: false; status: number; error: string };
 export const failure = (status: number, error: string): Failure => ({ ok: false, status, error });
 
 export const NOT_CONFIGURED = "File uploads are not set up yet. Try again later.";
+export const BYO_UNAVAILABLE =
+  "Your Cloudflare storage is not working, so files cannot be stored or read there. Open the Storage page to reconnect it.";
+const BYO_REFUSED =
+  "Your Cloudflare storage did not accept the file. Try again, and if it keeps failing reconnect it on the Storage page.";
+// For the creator, when the store of `location` has no signer or cannot be opened.
+export const unavailable = (location: FileLocation) =>
+  failure(503, location === "trial" ? NOT_CONFIGURED : BYO_UNAVAILABLE);
+const NO_ANSWER = "Storage is not answering. Try again in a minute.";
 const OVER_QUOTA =
   "This file would take you past your 50 MB of trial storage. Space from removed files and failed uploads can take an hour to free up.";
 const zipInTheWay = (freeAt: Date) => {
   const minutes = Math.max(1, Math.ceil((freeAt.getTime() - Date.now()) / 60_000));
   return `The “Download all” zip uses the space this file needs. It can make way in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}: try again then.`;
 };
-let warned = false;
-
-// Fails closed: without the bucket name, account and both keys nothing is signed (logged once).
-function trialSigner(env: TrialEnv) {
-  const {
-    TRIAL_BUCKET_NAME: bucket,
-    TRIAL_R2_ACCOUNT_ID: account,
-    TRIAL_R2_ACCESS_KEY_ID: accessKeyId,
-    TRIAL_R2_SECRET_ACCESS_KEY: secretAccessKey,
-  } = env;
-  if (!bucket || !account || !accessKeyId || !secretAccessKey) {
-    if (!warned) {
-      logError(
-        "uploads: TRIAL_BUCKET_NAME, TRIAL_R2_ACCOUNT_ID, TRIAL_R2_ACCESS_KEY_ID or TRIAL_R2_SECRET_ACCESS_KEY missing: uploads and downloads are off",
-      );
-    }
-    warned = true;
-    return null;
-  }
-  return bucketSigner(account, bucket, { accessKeyId, secretAccessKey });
-}
-
 // A file name as stored and used in its key: invisible characters removed, path separators
 // replaced, trailing dots and spaces dropped (Windows drops them too, so `a.exe.` would open as
 // `a.exe`), trimmed. Null when nothing usable is left.
@@ -145,16 +126,25 @@ const isBlocked = (name: string) => {
   return dot >= 0 && BLOCKED_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
 };
 
-// `tenants/{tenantId}/files/{fileId}/{name}` (SPEC §6.2).
-const objectKey = (scope: TenantScope, fileId: string, name: string) =>
-  `tenants/${scopeTenantId(scope)}/files/${fileId}/${name}`;
+// Deletes the objects, then drops the parts of uploads that were never joined. Throws when storage
+// refuses an object; parts that stay are dropped by R2 itself after 7 days.
+async function deleteObjects(store: FileStore, due: Awaited<ReturnType<typeof listDueDeletions>>) {
+  await store.remove(due.map((row) => row.objectKey));
+  const { signer } = store;
+  if (!signer) return;
+  await Promise.all(
+    due.map(async (row) => {
+      if (row.uploadId) await abortMultipart(signer, row.objectKey, row.uploadId);
+    }),
+  );
+}
 
-// Deletes the objects of removed files that are due, then their records, releasing the bytes
+// Deletes the trial objects of removed files that are due, then their records, releasing the bytes
 // (SPEC §6.2), in at most `batches` batches; the rest waits for the next run. The object goes
 // first: when R2 fails, the records stay and are tried again an hour later. Returns the number
 // of batches R2 refused, and whether the last one allowed was full, so more may be due.
-export async function processDueDeletions(
-  env: TrialEnv,
+export async function deleteDueTrialFiles(
+  env: StoreEnv,
   scope: Scope,
   db: Db,
   batches = REQUEST_BATCHES,
@@ -162,11 +152,11 @@ export async function processDueDeletions(
 ) {
   let failed = 0;
   for (let i = 0; i < batches; i++) {
-    const due = await listDueDeletions(scope, db, now);
+    const due = await listDueDeletions(scope, db, "trial", now);
     if (due.length === 0) return { failed, behind: false };
     const ids = due.map((row) => row.id);
     try {
-      await env.TRIAL_BUCKET.delete(due.map((row) => row.objectKey));
+      await deleteObjects(trialStore(env), due);
     } catch (error) {
       logError("uploads: delete failed, kept for a later run", error);
       failed++;
@@ -179,11 +169,43 @@ export async function processDueDeletions(
   return { failed, behind: true };
 }
 
+// One batch of the same for one workspace's own bucket. When that cannot be used, everything due
+// in it waits, longer each time, and is given up in the end: the objects then stay with the creator.
+async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, now = Date.now()) {
+  const due = await listDueDeletions(scope, db, "byo", now);
+  if (due.length === 0) return;
+  const store = await openStore(env, scope, db, "byo");
+  try {
+    if (!store) throw new StorageError("the connection is not usable");
+    await deleteObjects(store, due);
+  } catch (error) {
+    const givenUp = await postponeByoDeletions(scope, db, now, BYO_DELETE_TRIES);
+    const context = { tenantId: scope.tenantId, givenUp };
+    logError("uploads: delete from a creator's bucket failed", error, context);
+    return;
+  }
+  await finishDeletions(
+    scope,
+    db,
+    due.map((row) => row.id),
+  );
+}
+
+// Both, after a removal in the workspace.
+export async function processDueDeletions(env: StoreEnv, scope: TenantScope, db: Db) {
+  await deleteDueTrialFiles(env, scope, db);
+  await deleteDueByoFiles(env, scope, db);
+}
+
 export type UploadRequest = { name: string; size: number; mime: string };
 type SignedUpload =
   | { url: string; headers: Record<string, string> }
   | { uploadId: string; partSize: number };
-type StartedUpload = { ok: true; fileId: string } & SignedUpload;
+// Without the upload ID: it stays on the file's row.
+type StartedUpload = { ok: true; fileId: string } & (
+  | { url: string; headers: Record<string, string> }
+  | { partSize: number }
+);
 
 // How the browser sends a file of `size` bytes: one PUT, or parts above the multipart threshold.
 export async function signUpload(
@@ -205,36 +227,35 @@ export async function signUpload(
   return { url: signed.url, headers: { "Content-Type": mime } };
 }
 
-// Signs the upload, then records the file and reserves its size; null when `quota` has no room.
+// Signs the upload, then records the file and reserves its size; null when `target` refuses it.
 // In this order a failure to sign, or to create a multipart upload on R2, leaves nothing to give
 // back, and a multipart upload that gets no reservation is aborted.
 export async function signAndReserve(
   signer: Signer,
   scope: TenantScope,
   db: Db,
-  row: Parameters<typeof reserveTrialFile>[2],
-  quota: number,
+  row: Omit<Parameters<typeof reserveFile>[2], "uploadId">,
+  target: UploadTarget,
   bundleOf?: string[],
 ): Promise<SignedUpload | null> {
   const upload = await signUpload(signer, row.objectKey, row.size, row.mime);
+  const uploadId = "uploadId" in upload ? upload.uploadId : null;
   let reserved;
   try {
-    reserved = await reserveTrialFile(scope, db, row, quota, bundleOf);
+    reserved = await reserveFile(scope, db, { ...row, uploadId }, target, bundleOf);
   } finally {
-    if (!reserved && "uploadId" in upload) {
-      await abortMultipart(signer, row.objectKey, upload.uploadId);
-    }
+    if (!reserved && uploadId) await abortMultipart(signer, row.objectKey, uploadId);
   }
   return reserved ? upload : null;
 }
 
-// Signs a PUT for exactly the declared size and type, then reserves that size against the quota
-// and records the file as `uploading`: R2 refuses a body of another length, so the reservation is
-// the most the PUT can store. The browser must send `headers` with it. Signing comes first, so a
-// failure there leaves nothing to give back. With `bundleOf`, the file is the resource's bundle of
+// Signs a PUT for exactly the declared size and type, then records the file as `uploading`, on
+// trial storage reserving that size against the quota: R2 refuses a body of another length, so the
+// reservation is the most the PUT can store. The browser must send `headers` with it. Signing comes
+// first, so a failure there leaves nothing to give back. With `bundleOf`, the file is the resource's bundle of
 // those files, refused like a full quota unless they are its ready files and it has no bundle.
-export async function startTrialUpload(
-  env: TrialEnv,
+export async function startUpload(
+  env: StoreEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
@@ -242,34 +263,49 @@ export async function startTrialUpload(
   request: UploadRequest,
   bundleOf?: string[],
 ): Promise<StartedUpload | Failure> {
-  if (storageMode !== "trial") {
-    return failure(
-      409,
-      "Your files now go to your own Cloudflare storage, which cannot take uploads yet.",
-    );
-  }
+  const location: FileLocation = storageMode === "byo" ? "byo" : "trial";
   const name = cleanFileName(request.name);
   if (!name) return failure(400, `Use a file name of 1 to ${FILE_NAME_MAX} characters.`);
   if (isBlocked(name)) return failure(400, "Executable files cannot be uploaded.");
   if (!Number.isSafeInteger(request.size) || request.size <= 0) {
     return failure(400, "Choose a file that is not empty.");
   }
-  if (request.size > TRIAL_QUOTA_BYTES) {
+  if (location === "trial" && request.size > TRIAL_QUOTA_BYTES) {
     return failure(413, "Trial storage holds 50 MB. Use a smaller file.");
   }
-  const signer = trialSigner(env);
-  if (!signer) return failure(503, NOT_CONFIGURED);
+  if (request.size > MAX_FILE_BYTES) return failure(413, "A file can be at most 2 GB.");
   const fileId = uuidv7();
-  const key = objectKey(scope, fileId, name);
+  const key = objectKey(location, scope, fileId, name);
   const mime = MIME_PATTERN.test(request.mime)
     ? request.mime.toLowerCase()
     : "application/octet-stream";
+  const values = { id: fileId, resourceId, objectKey: key, name, size: request.size, mime };
+  const started = (upload: SignedUpload): StartedUpload =>
+    "uploadId" in upload
+      ? { ok: true, fileId, partSize: upload.partSize }
+      : { ok: true, fileId, ...upload };
+  if (location === "byo") {
+    const store = await openStore(env, scope, db, location);
+    if (!store) return unavailable(location);
+    const { cfAccountId, bucket } = store;
+    try {
+      const target = { location, cfAccountId, bucket };
+      const upload = await signAndReserve(store.signer, scope, db, values, target, bundleOf);
+      return upload ? started(upload) : failure(409, "Something changed meanwhile. Try again.");
+    } catch (error) {
+      if (!(error instanceof StorageError)) throw error;
+      logError("uploads: a creator's bucket refused an upload", error);
+      return failure(502, BYO_REFUSED);
+    }
+  }
+  const { signer } = trialStore(env);
+  if (!signer) return unavailable(location);
   // Space from uploads abandoned or files removed earlier may be free by now. The workspace's own
   // are queued here, so another's backlog in the daily sweep cannot keep them reserved.
-  await queueStaleUploads(scope, db, Date.now(), UPLOAD_GRACE_MS);
-  const { behind } = await processDueDeletions(env, scope, db);
-  const values = { id: fileId, resourceId, objectKey: key, name, size: request.size, mime };
-  const reserve = () => signAndReserve(signer, scope, db, values, TRIAL_QUOTA_BYTES, bundleOf);
+  await queueStaleUploads(scope, db, Date.now(), UPLOAD_GRACE_MS, MULTIPART_GRACE_MS);
+  const { behind } = await deleteDueTrialFiles(env, scope, db);
+  const target = { location, quota: TRIAL_QUOTA_BYTES };
+  const reserve = () => signAndReserve(signer, scope, db, values, target, bundleOf);
   let upload = await reserve();
   // A creator's files come before "Download all" zips (SPEC §6.2). Not while earlier deletions
   // are still waiting: the zips' space would not be free in this request.
@@ -277,66 +313,71 @@ export async function startTrialUpload(
     const room = await dropBundlesFor(scope, db, request.size, TRIAL_QUOTA_BYTES, UPLOAD_GRACE_MS);
     if (room instanceof Date) return failure(413, zipInTheWay(room));
     if (room) {
-      await processDueDeletions(env, scope, db);
+      await deleteDueTrialFiles(env, scope, db);
       upload = await reserve();
     }
   }
-  return upload ? { ok: true, fileId, ...upload } : failure(413, OVER_QUOTA);
+  return upload ? started(upload) : failure(413, OVER_QUOTA);
 }
 
 type FileRow = NonNullable<Awaited<ReturnType<typeof getFile>>>;
 const publicFile = (row: FileRow) => ({ id: row.id, name: row.name, size: row.size });
 
 // Signs the PUT of one part of a multipart upload, asked for just before the part is sent so a
-// slow upload does not outlive its URLs. The key comes from the file's row, never the browser.
-export async function signTrialPart(
-  env: TrialEnv,
+// slow upload does not outlive its URLs. The key and the upload ID come from the file's row.
+export async function signFilePart(
+  env: StoreEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
   fileId: string,
-  uploadId: string,
   partNumber: number,
 ): Promise<{ ok: true; url: string } | Failure> {
   const file = await getFile(scope, db, fileId);
   if (!file || file.resourceId !== resourceId || file.status !== "uploading") {
     return failure(404, "This upload no longer exists.");
   }
-  if (file.size <= MULTIPART_THRESHOLD_BYTES || !isUploadId(uploadId)) {
-    return failure(400, "This file is not uploaded in parts.");
-  }
-  const signer = trialSigner(env);
-  if (!signer) return failure(503, NOT_CONFIGURED);
-  const url = await signPart(signer, file.objectKey, uploadId, file.size, partNumber);
+  if (!file.uploadId) return failure(400, "This file is not uploaded in parts.");
+  const store = await openStore(env, scope, db, file.location);
+  if (!store?.signer) return unavailable(file.location);
+  const url = await signPart(store.signer, file.objectKey, file.uploadId, file.size, partNumber);
   return url ? { ok: true, url } : failure(400, "This file has no such part.");
 }
 
 // After the browser's PUT, or its parts, which are joined first: a HEAD gives the real size, which
-// replaces the reservation. An object past the quota is removed like any other file (SPEC §6.2).
-export async function completeTrialUpload(
-  env: TrialEnv,
+// replaces the declared one. A trial object past the quota is removed like any other file
+// (SPEC §6.2). `etags` are the parts' (parseEtags).
+export async function completeUpload(
+  env: StoreEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
   fileId: string,
-  parts?: { uploadId: string; etags: string },
+  etags: string,
 ): Promise<{ ok: true; file: ReturnType<typeof publicFile> } | Failure> {
   const file = await getFile(scope, db, fileId);
   if (!file || file.resourceId !== resourceId) return failure(404, "This upload no longer exists.");
   if (file.status === "ready") return { ok: true, file: publicFile(file) };
+  const store = await openStore(env, scope, db, file.location);
+  if (!store) return unavailable(file.location);
   let joined;
-  if (parts) {
-    const etags = parseEtags(parts.etags, file.size);
-    if (file.size <= MULTIPART_THRESHOLD_BYTES || !isUploadId(parts.uploadId) || !etags) {
+  if (file.uploadId) {
+    const parts = parseEtags(etags, file.size);
+    if (!parts) {
       return failure(400, "The list of uploaded parts is not valid. Try uploading the file again.");
     }
-    const signer = trialSigner(env);
-    if (!signer) return failure(503, NOT_CONFIGURED);
-    joined = await completeMultipart(signer, file.objectKey, parts.uploadId, etags);
-    if (joined === "retry") return failure(502, "Storage is not answering. Try again in a minute.");
+    if (!store.signer) return unavailable(file.location);
+    joined = await completeMultipart(store.signer, file.objectKey, file.uploadId, parts);
+    if (joined === "retry") return failure(502, NO_ANSWER);
   }
   // Also after a failed join: the object is there when another request joined the parts.
-  const head = await env.TRIAL_BUCKET.head(file.objectKey);
+  let head;
+  try {
+    head = await store.head(file.objectKey);
+  } catch (error) {
+    logError("uploads: confirming an upload failed", error);
+    return failure(502, NO_ANSWER);
+  }
   if (!head) {
     const current = await getFile(scope, db, fileId);
     if (current?.status === "ready") return { ok: true, file: publicFile(current) };
@@ -347,14 +388,7 @@ export async function completeTrialUpload(
     const status = joined ? 502 : 409;
     return failure(status, "The file did not reach storage. Try uploading it again.");
   }
-  const ready = await confirmTrialFile(
-    scope,
-    db,
-    file,
-    head.size,
-    TRIAL_QUOTA_BYTES,
-    UPLOAD_GRACE_MS,
-  );
+  const ready = await confirmFile(scope, db, file, head.size, TRIAL_QUOTA_BYTES, UPLOAD_GRACE_MS);
   if (ready) return { ok: true, file: publicFile(ready) };
   // Still uploading: its real size has no room. The declared size stays reserved until it is gone.
   if ((await queueUploadDeletion(scope, db, fileId, UPLOAD_GRACE_MS)) > 0) {
@@ -366,7 +400,11 @@ export async function completeTrialUpload(
   if (current?.status === "ready") return { ok: true, file: publicFile(current) };
   // Joining the parts may have written the object after the remove deleted it, so nothing would
   // point to it.
-  if (parts && !current) await env.TRIAL_BUCKET.delete(file.objectKey);
+  if (joined && !current) {
+    await store.remove([file.objectKey]).catch((error: unknown) => {
+      logError("uploads: deleting a removed file's late object failed", error);
+    });
+  }
   return failure(409, "This upload changed meanwhile. Reload to see your files.");
 }
 
@@ -382,15 +420,13 @@ export function attachmentDisposition(name: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
-// A presigned GET of a trial file, or null when signing is not configured. The stored type is the
-// uploader's choice, so R2 is told to answer with a neutral one and as an attachment: nothing a
-// creator uploads opens as a page. The caller decides whether the visitor may have the file.
-export async function trialDownloadUrl(
-  env: TrialEnv,
+// A presigned GET of a file. The stored type is the uploader's choice, so R2 is told to answer
+// with a neutral one and as an attachment: nothing a creator uploads opens as a page. The caller
+// decides whether the visitor may have the file.
+export async function signDownload(
+  signer: Signer,
   file: { objectKey: string; name: string },
-): Promise<string | null> {
-  const signer = trialSigner(env);
-  if (!signer) return null;
+): Promise<string> {
   const url = signer.objectUrl(file.objectKey);
   url.searchParams.set("X-Amz-Expires", String(DOWNLOAD_URL_TTL_SECONDS));
   url.searchParams.set("response-content-disposition", attachmentDisposition(file.name));
@@ -400,43 +436,84 @@ export async function trialDownloadUrl(
   return signed.url.replaceAll("+", "%20");
 }
 
+// The same from wherever the file is, or null when it cannot be had from there now. A creator can
+// revoke our key or delete the object at any time, so their bucket is asked first (a HEAD):
+// otherwise the visitor would be sent to an R2 error.
+export async function downloadUrl(
+  env: StoreEnv,
+  scope: TenantScope,
+  db: Db,
+  file: { location: FileLocation; objectKey: string; name: string },
+): Promise<string | null> {
+  const store = await openStore(env, scope, db, file.location);
+  if (!store?.signer) return null;
+  if (file.location === "byo") {
+    try {
+      if (!(await store.head(file.objectKey))) throw new StorageError("storage: object is missing");
+    } catch (error) {
+      logError("downloads: a creator's bucket cannot serve a file", error);
+      return null;
+    }
+  }
+  return signDownload(store.signer, file);
+}
+
 // Cancels an upload or removes an uploaded file. It leaves the list at once; its object and its
-// quota share go once the upload URL can no longer write it, which may be now. `uploadId` is given
-// for an unfinished multipart upload, whose parts are dropped.
-export async function removeTrialFile(
-  env: TrialEnv,
+// quota share go once the upload URL can no longer write it, which may be now. An unfinished
+// multipart upload is aborted.
+export async function removeFile(
+  env: StoreEnv,
   scope: TenantScope,
   db: Db,
   resourceId: string,
   fileId: string,
-  uploadId?: string,
 ): Promise<{ ok: true } | Failure> {
   const file = await getFile(scope, db, fileId);
   if (!file || file.resourceId !== resourceId) return failure(404, "This file no longer exists.");
-  if (uploadId && isUploadId(uploadId) && file.status === "uploading") {
-    const signer = trialSigner(env);
-    if (signer) await abortMultipart(signer, file.objectKey, uploadId);
+  if (file.uploadId && file.status === "uploading") {
+    const store = await openStore(env, scope, db, file.location);
+    if (store?.signer) await abortMultipart(store.signer, file.objectKey, file.uploadId);
   }
   await queueFileDeletion(scope, db, fileId, UPLOAD_GRACE_MS);
   await processDueDeletions(env, scope, db);
   return { ok: true };
 }
 
+// One batch for each workspace with deletions due in its own bucket. One whose bucket or connection
+// is broken only puts off its own.
+async function sweepByoDeletions(env: StoreEnv, db: Db, now: number, limit: number) {
+  const tenantIds = await listByoDeletionTenants(PLATFORM_SCOPE, db, now, limit);
+  for (let i = 0; i < tenantIds.length; i += BYO_TENANTS_AT_ONCE) {
+    await Promise.all(
+      tenantIds.slice(i, i + BYO_TENANTS_AT_ONCE).map((tenantId) =>
+        deleteDueByoFiles(env, tenantScope(tenantId), db, now).catch((error: unknown) => {
+          logError("uploads: sweep of a creator's bucket failed", error, { tenantId });
+        }),
+      ),
+    );
+  }
+  if (tenantIds.length >= limit) {
+    logError("uploads: sweep is behind", undefined, { queue: "creators' buckets", limit });
+  }
+}
+
 // The daily sweep (workers/app.ts, SPEC §6.2): carries out due deletions, then queues uploads never
-// confirmed or removed (a closed tab), whose objects go on the next run or the workspace's next
-// upload. At most `batches` batches of each, deletions first, so a backlog of one cannot hold up
-// the other; a queue that used up its batches is logged. Throws when R2 refused any, so the cron run shows as failed.
-export async function sweepStaleTrialUploads(
-  env: TrialEnv,
+// confirmed or removed (a closed tab), whose objects go on the next run or, on trial storage, the
+// workspace's next upload. At most `batches` batches of each, deletions first, so a backlog of one
+// cannot hold up the other; a queue that used up its batches is logged. Throws when our own bucket
+// refused any, so the cron run shows as failed; a creator's bucket that fails is only logged.
+export async function sweepUploads(
+  env: StoreEnv,
   db: Db,
   now = Date.now(),
   batches = CRON_BATCHES,
 ) {
-  const { failed, behind } = await processDueDeletions(env, PLATFORM_SCOPE, db, batches, now);
+  const { failed, behind } = await deleteDueTrialFiles(env, PLATFORM_SCOPE, db, batches, now);
   if (behind) logError("uploads: sweep is behind", undefined, { queue: "due deletions", batches });
+  await sweepByoDeletions(env, db, now, CRON_BYO_TENANTS);
   let queued = DELETION_BATCH_SIZE;
   for (let i = 0; i < batches && queued >= DELETION_BATCH_SIZE; i++) {
-    queued = await queueStaleUploads(PLATFORM_SCOPE, db, now, UPLOAD_GRACE_MS);
+    queued = await queueStaleUploads(PLATFORM_SCOPE, db, now, UPLOAD_GRACE_MS, MULTIPART_GRACE_MS);
   }
   if (queued >= DELETION_BATCH_SIZE) {
     logError("uploads: sweep is behind", undefined, { queue: "stale uploads", batches });

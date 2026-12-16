@@ -1,7 +1,7 @@
 // The file-list block's body in the editor: the resource's files, an upload button and a progress
 // bar per upload. Bytes go from the browser straight to R2 on presigned URLs (SPEC §6.3).
 import { useContext, useId, useState } from "react";
-import { useRevalidator } from "react-router";
+import { Link, useRevalidator } from "react-router";
 import { z } from "zod";
 
 import { Button } from "~/components/ui/button";
@@ -12,13 +12,13 @@ import { ResourceFilesContext } from "./files-context";
 type Upload = { key: string; name: string; loaded: number; total: number; error?: string };
 
 const failed = z.object({ error: z.string() });
-const started = z.union([
+export const started = z.union([
   z.object({
     fileId: z.string(),
     url: z.string(),
     headers: z.record(z.string(), z.string()),
   }),
-  z.object({ fileId: z.string(), uploadId: z.string(), partSize: z.number().positive() }),
+  z.object({ fileId: z.string(), partSize: z.number().positive() }),
 ]);
 const signedPart = z.object({ url: z.string() });
 export const FALLBACK = "Something went wrong. Try again.";
@@ -39,6 +39,9 @@ export async function post(resourceId: string, fields: Record<string, string>): 
   }
   return json;
 }
+
+// No answer the browser may read: the connection broke, or storage refused without CORS headers.
+class InterruptedError extends Error {}
 
 // XMLHttpRequest, not fetch: only it reports upload progress.
 // The URL is signed for these exact headers (and the body's length), so they are sent as given.
@@ -61,12 +64,40 @@ function put(
         : reject(new Error(FALLBACK)),
     );
     xhr.addEventListener("error", () =>
-      reject(new Error("The upload was interrupted. Try again.")),
+      reject(new InterruptedError("The upload was interrupted. Try again.")),
     );
     xhr.addEventListener("abort", () => reject(new Error("The upload was stopped.")));
     signal?.addEventListener("abort", () => xhr.abort());
     xhr.send(body);
   });
+}
+
+// Sends `body` as `start` was answered, in one PUT or in parts, and confirms it.
+export async function sendAndComplete(
+  resourceId: string,
+  start: z.infer<typeof started>,
+  body: Blob,
+  onProgress: (loaded: number) => void,
+) {
+  const { fileId } = start;
+  const confirm: Record<string, string> = { intent: "complete", fileId };
+  if ("partSize" in start) {
+    const etags = await uploadParts({
+      file: body,
+      partSize: start.partSize,
+      signPart: async (partNumber) => {
+        const fields = { intent: "part", fileId, partNumber: String(partNumber) };
+        return signedPart.parse(await post(resourceId, fields)).url;
+      },
+      put: (url, part, onPart, signal) => put(url, {}, part, onPart, signal),
+      onProgress,
+    });
+    confirm.etags = JSON.stringify(etags);
+  } else {
+    await put(start.url, start.headers, body, onProgress);
+  }
+  // The bytes are stored by now, so a passing failure must not throw them away.
+  await withRetry(() => post(resourceId, confirm));
 }
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : FALLBACK);
@@ -93,7 +124,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const inputId = useId();
   if (!ctx) return null;
-  const { resourceId, files, onUpload } = ctx;
+  const { resourceId, files, ownStorage, onUpload } = ctx;
 
   const update = (key: string, change: Partial<Upload>) =>
     setUploads((all) => all.map((u) => (u.key === key ? { ...u, ...change } : u)));
@@ -103,7 +134,6 @@ export function FileUploader({ editable }: { editable: boolean }) {
     setUploads((all) => [...all, { key, name: file.name, loaded: 0, total: file.size }]);
     onUpload(1);
     let fileId: string | undefined;
-    let multipart: Record<string, string> = {};
     try {
       const start = started.parse(
         await post(resourceId, {
@@ -114,35 +144,19 @@ export function FileUploader({ editable }: { editable: boolean }) {
         }),
       );
       fileId = start.fileId;
-      let confirm: Record<string, string> = { intent: "complete", fileId };
-      const onProgress = (loaded: number) => update(key, { loaded });
-      if ("uploadId" in start) {
-        const ids = { fileId: start.fileId, uploadId: start.uploadId };
-        multipart = { uploadId: start.uploadId };
-        const etags = await uploadParts({
-          file,
-          partSize: start.partSize,
-          signPart: async (partNumber) => {
-            const fields = { intent: "part", ...ids, partNumber: String(partNumber) };
-            return signedPart.parse(await post(resourceId, fields)).url;
-          },
-          put: (url, body, onPart, signal) => put(url, {}, body, onPart, signal),
-          onProgress,
-        });
-        confirm = { ...confirm, ...multipart, etags: JSON.stringify(etags) };
-      } else {
-        await put(start.url, start.headers, file, onProgress);
-      }
-      // The bytes are stored by now, so a passing failure must not throw them away.
-      await withRetry(() => post(resourceId, confirm));
+      await sendAndComplete(resourceId, start, file, (loaded) => update(key, { loaded }));
       setUploads((all) => all.filter((u) => u.key !== key));
       await revalidate();
     } catch (error) {
-      update(key, { error: messageOf(error) });
+      const hint =
+        ownStorage && error instanceof InterruptedError
+          ? " If it keeps failing, check your bucket and its CORS policy on the Storage page."
+          : "";
+      update(key, { error: messageOf(error) + hint });
       // Cancels it, so its reserved quota is given back once the URL is dead (SPEC §6.2).
       // A multipart upload is aborted with it.
       if (fileId) {
-        await post(resourceId, { intent: "remove", fileId, ...multipart }).catch(() => {});
+        await post(resourceId, { intent: "remove", fileId }).catch(() => {});
       }
     } finally {
       onUpload(-1);
@@ -223,7 +237,19 @@ export function FileUploader({ editable }: { editable: boolean }) {
               for (const file of chosen) void upload(file);
             }}
           />
-          <p className="text-xs text-muted">Trial storage holds up to 50 MB of files.</p>
+          <p className="text-xs text-muted">
+            {ownStorage ? (
+              <>
+                Files go to{" "}
+                <Link to="/storage" className="underline">
+                  your own Cloudflare storage
+                </Link>
+                , up to 2 GB each.
+              </>
+            ) : (
+              "Trial storage holds up to 50 MB of files."
+            )}
+          </p>
         </div>
       )}
     </div>

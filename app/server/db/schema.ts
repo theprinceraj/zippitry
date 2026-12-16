@@ -42,6 +42,7 @@ export const SUSPENDABLE_RESOURCE_STATUSES = [
   "published",
 ] as const satisfies readonly ResourceStatus[];
 export const FILE_LOCATIONS = ["trial", "byo"] as const;
+export type FileLocation = (typeof FILE_LOCATIONS)[number];
 export const FILE_KINDS = ["file", "bundle", "media"] as const;
 export const FILE_STATUSES = ["uploading", "ready", "migrating"] as const;
 export const REPORT_REASONS = [
@@ -438,6 +439,8 @@ export const files = sqliteTable(
     mime: text("mime").notNull(),
     kind: text("kind", { enum: FILE_KINDS }).notNull().default("file"),
     status: text("status", { enum: FILE_STATUSES }).notNull().default("uploading"),
+    // R2's id of a multipart upload (SPEC §6.3), to join or abort it; NULL for a single PUT.
+    uploadId: text("upload_id"),
     createdAt: createdAt(),
   },
   // The index leads with tenant_id, so it is also the tenant_id index.
@@ -449,9 +452,9 @@ export const files = sqliteTable(
   ],
 );
 
-// Trial objects to delete once their presigned PUT can no longer write them (SPEC §6.2). `size`
-// stays counted in `tenants.trial_bytes_used` until then. No resource_id, so a row outlives its
-// resource; `id` is the removed file's id, so a file is queued once.
+// Objects to delete once their presigned PUT can no longer write them (SPEC §6.2). A trial file's
+// `size` stays counted in `tenants.trial_bytes_used` until then. No resource_id, so a row outlives
+// its resource; `id` is the removed file's id, so a file is queued once.
 export const fileDeletions = sqliteTable(
   "file_deletions",
   {
@@ -459,13 +462,18 @@ export const fileDeletions = sqliteTable(
     tenantId: text("tenant_id")
       .notNull()
       .references(() => tenants.id),
+    location: text("location", { enum: FILE_LOCATIONS }).notNull().default("trial"),
     objectKey: text("object_key").notNull(),
+    uploadId: text("upload_id"),
     size: integer("size").notNull(),
     deleteAfter: integer("delete_after", { mode: "timestamp_ms" }).notNull(),
+    // How often the creator's bucket failed to delete it; after some tries we give up.
+    attempts: integer("attempts").notNull().default(0),
   },
   (t) => [
     index("file_deletions_tenant_due_idx").on(t.tenantId, t.deleteAfter),
     index("file_deletions_due_idx").on(t.deleteAfter),
+    check("file_deletions_location", oneOf(t.location, FILE_LOCATIONS)),
   ],
 );
 
