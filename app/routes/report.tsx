@@ -9,6 +9,7 @@ import { REPORT_ACTION, REPORT_DETAILS_MAX, REPORT_REASON_LABELS } from "~/lib/r
 import { siteContext } from "~/lib/site";
 import { creatorTenant } from "~/server/creator";
 import { reportDetailsSchema, reportReasonSchema } from "~/server/db/schema";
+import { carriedQuery } from "~/server/events";
 import { logError } from "~/server/log";
 import { clientNetwork, isRateLimited } from "~/server/rate-limit";
 import { saveReport } from "~/server/repo/reports";
@@ -33,12 +34,17 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   const sent = params.has("sent");
   const slug = sent ? null : params.get("resource");
   const resource = slug ? await getPublishedResourceBySlug(scope, db, slug) : undefined;
+  // Kept for the way back to the creator's pages (SPEC §8a).
+  const query = carriedQuery(request);
   const target = resource ? await reportTarget(env, tenant.id, resource.id) : null;
   return {
     creatorName: tenant.displayName,
     handle: tenant.handle,
+    profileHref: `/${query}`,
     resource:
-      resource && target ? { title: resource.title, href: `/r/${resource.slug}`, target } : null,
+      resource && target
+        ? { title: resource.title, href: `/r/${resource.slug}${query}`, target }
+        : null,
     sent,
     // Public; Turnstile's script loads only when this is set (ADR-0004).
     siteKey: sent ? null : (turnstileKeys(env)?.siteKey ?? null),
@@ -135,7 +141,7 @@ export async function action({ context, request }: Route.ActionArgs) {
     );
   }
   // A new page, so a refresh does not send the report again.
-  return redirect("/report?sent=1", {
+  return redirect(`/report?sent=1${carriedQuery(request).replace("?", "&")}`, {
     status: 303,
     headers: { "Cache-Control": "private, no-store" },
   });
@@ -159,13 +165,16 @@ const fieldClass =
   "w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export default function Report({ loaderData, actionData }: Route.ComponentProps) {
-  const { creatorName, handle, sent, siteKey } = loaderData;
+  const { creatorName, handle, profileHref, sent, siteKey } = loaderData;
   const resource = actionData?.wholePage ? null : loaderData.resource;
   return (
     <main className="mx-auto max-w-xl px-4 py-8 sm:px-8">
       <header className="flex items-center justify-between gap-3">
         {/* A plain link: a full load drops Turnstile's script (ADR-0004). */}
-        <a href={resource?.href ?? "/"} className="min-w-0 truncate text-sm text-muted underline">
+        <a
+          href={resource?.href ?? profileHref}
+          className="min-w-0 truncate text-sm text-muted underline"
+        >
           Back to {resource?.title ?? creatorName}
         </a>
         <ThemeToggle />

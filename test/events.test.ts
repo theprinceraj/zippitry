@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parsePostUrl } from "~/lib/post-url";
+import { sendVisitorEvent } from "~/lib/visitor-event";
 import { getDb } from "~/server/db/client";
 import { files, type Gate, users } from "~/server/db/schema";
 import { addResourcePost } from "~/server/repo/resource-posts";
@@ -327,6 +328,21 @@ describe("the URL's source", () => {
     expect(page).toMatch(/<form[^>]*action="\/r\/guide\?s=x"/);
   });
 
+  it("goes to the report form and back", async () => {
+    const site = await setup();
+    const page = await (await get(`${site.origin}/r/guide?s=x&p=ig.Cabc_-123`)).text();
+    const href = "/report?resource=guide&amp;s=x&amp;p=ig.Cabc_-123";
+    expect(page).toContain(`href="${href}"`);
+    const report = await (await get(site.origin + href.replaceAll("&amp;", "&"))).text();
+    expect(report).toContain('href="/r/guide?s=x&amp;p=ig.Cabc_-123"');
+    mockSiteverify(site, "report");
+    const fields = { reason: "spam", "cf-turnstile-response": "t" };
+    const sent = await post(site, "/report?resource=guide&s=x", fields);
+    expect(sent.headers.get("Location")).toBe("/report?sent=1&s=x");
+    const thanks = await (await get(`${site.origin}/report?sent=1&s=x`)).text();
+    expect(thanks).toContain('href="/?s=x"');
+  });
+
   it("does not come from the referrer: the page is cacheable", async () => {
     const site = await setup();
     const plain = await (await get(`${site.origin}/r/guide`)).text();
@@ -363,6 +379,16 @@ describe("POST /api/e", () => {
     expect(written()).toEqual([
       ["prompt_copy", site.id, "x", "", "", ""],
       ["gate_step_click", site.id, "x", "youtube", "", ""],
+    ]);
+  });
+
+  it("pairs a step with the matched post only on the post's own platform", async () => {
+    const site = await setup();
+    await send(site, CLICK, { path: "/api/e?p=ig.Cabc_-123" });
+    await send(site, CLICK, { path: "/api/e?p=yt.dQw4w9WgXcQ" });
+    expect(written()).toEqual([
+      ["gate_step_click", site.id, "", "youtube", "", ""],
+      ["gate_step_click", site.id, "", "youtube", "dQw4w9WgXcQ", ""],
     ]);
   });
 
@@ -416,6 +442,38 @@ describe("POST /api/e", () => {
     await updateTenant(site.scope, ctx, { status: "suspended" });
     expect(await status(site, COPY)).toBe(451);
     expect(written()).toEqual([]);
+  });
+});
+
+type Beacon = (url: string, body: string) => boolean;
+// Sends a step from a browser with this sendBeacon (none: an old one), offline for fetch.
+const sendStep = (sendBeacon?: Beacon) => {
+  vi.stubGlobal("navigator", { sendBeacon });
+  const fetched = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
+  sendVisitorEvent({ event: "gate_step_click", slug: "guide", step: 1 }, "?s=ig&p=ig.Cabc_-123");
+  return fetched;
+};
+
+describe("sendVisitorEvent", () => {
+  const URL_SENT = "/api/e?s=ig&p=ig.Cabc_-123";
+  const BODY = '{"event":"gate_step_click","slug":"guide","step":1}';
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends one beacon", () => {
+    const beacon = vi.fn<Beacon>(() => true);
+    expect(sendStep(beacon)).not.toHaveBeenCalled();
+    expect(beacon.mock.calls).toEqual([[URL_SENT, BODY]]);
+  });
+
+  it("falls back to a keepalive fetch, whose failure is ignored", () => {
+    const init = { method: "POST", body: BODY, keepalive: true };
+    const refused = vi.fn<Beacon>(() => false);
+    expect(sendStep(refused).mock.calls).toEqual([[URL_SENT, init]]);
+    expect(refused).toHaveBeenCalledOnce();
+    vi.restoreAllMocks();
+    expect(sendStep().mock.calls).toEqual([[URL_SENT, init]]);
   });
 });
 

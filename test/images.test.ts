@@ -253,6 +253,14 @@ describe("/_img/:key on creator hosts", () => {
     expect((await exports.default.fetch(`${APP}/_img/${bob.key}`)).status).toBe(200);
   });
 
+  it("404s on an unknown host without caching its handle", async () => {
+    const { key } = await avatarOf("img-known");
+    expect((await fetchOn("img-unknown", key)).status).toBe(404);
+    const nobodys = key.replace(/[0-9a-f]{8}-/, "00000000-");
+    expect((await fetchOn("img-unknown", nobodys)).status).toBe(404);
+    expect(await env.KV.get("tenant-by-handle:img-unknown")).toBeNull();
+  });
+
   it("refuses a suspended or deleted workspace's images, uncached", async () => {
     const suspended = await avatarOf("img-gone-s");
     const deleted = await avatarOf("img-gone-d");
