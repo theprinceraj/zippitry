@@ -62,6 +62,10 @@ describe("public rate limits", () => {
     ["GET", `${APP}/%61uth/google.data`, 30, "sign-in"],
     ["POST", `${CREATOR}/r/guide.data`, 120, "unlock"],
     ["GET", `${CREATOR}/_.data`, 600, "page"],
+    // Not served as images, so these are pages.
+    ["GET", `${CREATOR}/_IMG/x.png`, 600, "page"],
+    ["GET", `${CREATOR}/%5Fimg/x.png`, 600, "page"],
+    ["GET", `${CREATOR}/_img`, 600, "page"],
   ])("%s %s allows %i a minute per network (%s)", async (method, url, limit, name) => {
     const ip = newIp();
     expect((await send(url, ip, { method })).status).not.toBe(429);

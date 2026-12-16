@@ -54,7 +54,11 @@ export async function limitPublicRequest(
 
   const isPost = request.method !== "GET" && request.method !== "HEAD";
   const rows = PUBLIC_LIMITS.filter(
-    (row) => (!row.site || row.site === site.kind) && (!row.postsOnly || isPost),
+    (row) =>
+      (!row.site || row.site === site.kind) &&
+      (!row.postsOnly || isPost) &&
+      // workers/app.ts serves images only under this exact prefix; other spellings are pages.
+      (row.name !== "image" || pathname.startsWith("/_img/")),
   );
   // Matched as React Router will match it (case, escapes, its client's `.data` form), so another
   // spelling of a path does not escape its limit.
