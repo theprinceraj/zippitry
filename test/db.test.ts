@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { getDb } from "~/server/db/client";
 import { uuidv7 } from "~/server/db/ids";
 import {
+  AUDIT_ACTIONS,
+  AUDIT_TARGETS,
   AUTH_PROVIDERS,
   authAccounts,
   oneOf,
@@ -241,6 +243,35 @@ describe("database rules for raw SQL", () => {
     for (const handle of ["a--b", "abc--d"]) {
       expect(await insertTenant({ handle })).toBe("query succeeded");
     }
+  });
+
+  it("limits suspended_from and the audit enums in raw SQL", async () => {
+    const userId = await rawUser();
+    const tenantId = uuidv7();
+    await raw(
+      "INSERT INTO tenants (id, owner_user_id, handle, display_name) VALUES (?, ?, ?, 'T')",
+      tenantId,
+      userId,
+      `c-${tenantId.slice(-12)}`,
+    );
+    const resource = "INSERT INTO resources (id, tenant_id, slug, title, suspended_from) VALUES";
+    for (const from of [null, "draft", "published"]) {
+      await raw(`${resource} (?, ?, ?, 'R', ?)`, uuidv7(), tenantId, uuidv7(), from);
+    }
+    expect(
+      await rawFailure(`${resource} (?, ?, 'bad', 'R', 'suspended')`, uuidv7(), tenantId),
+    ).toContain("CHECK constraint failed: resources_suspended_from");
+
+    const audit =
+      "INSERT INTO admin_audit (id, admin_user_id, target_id, action, target_type) VALUES (?, ?, 'x', ?, ?)";
+    for (const action of AUDIT_ACTIONS) await raw(audit, uuidv7(), userId, action, "tenant");
+    for (const target of AUDIT_TARGETS) await raw(audit, uuidv7(), userId, "suspend", target);
+    expect(await rawFailure(audit, uuidv7(), userId, "ban", "tenant")).toContain(
+      "CHECK constraint failed: admin_audit_action",
+    );
+    expect(await rawFailure(audit, uuidv7(), userId, "suspend", "user")).toContain(
+      "CHECK constraint failed: admin_audit_target_type",
+    );
   });
 
   it("doubles single quotes in enum CHECK values", () => {

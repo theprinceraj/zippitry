@@ -24,6 +24,9 @@ export default [
   // app.<root> only: the workspace's leads, and all of them as a CSV download.
   route("leads", "routes/leads.tsx"),
   route("leads/export", "routes/leads-export.ts"),
+  // app.<root> only, for admins: reports, counts and the latest actions; what is suspended now.
+  route("admin", "routes/admin.tsx"),
+  route("admin/suspended", "routes/admin-suspended.tsx"),
   // <handle>.<root> only: a published resource's public page.
   route("r/:slug", "routes/public-resource.tsx"),
   // <handle>.<root> only: a file's download, as a redirect to a presigned URL.
