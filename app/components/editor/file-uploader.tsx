@@ -23,6 +23,9 @@ const started = z.union([
 const signedPart = z.object({ url: z.string() });
 export const FALLBACK = "Something went wrong. Try again.";
 
+// The server refused because of what exists now (409), not because of this request.
+export class ConflictError extends NoRetryError {}
+
 // A 4xx answer is final; a network error or a 5xx may pass.
 export async function post(resourceId: string, fields: Record<string, string>): Promise<unknown> {
   const body = new FormData();
@@ -31,6 +34,7 @@ export async function post(resourceId: string, fields: Record<string, string>): 
   const json: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const message = failed.safeParse(json).data?.error ?? FALLBACK;
+    if (res.status === 409) throw new ConflictError(message);
     throw res.status < 500 ? new NoRetryError(message) : new Error(message);
   }
   return json;
