@@ -112,6 +112,15 @@ export function requireWorkspace(
   return { user, tenant, scope: tenantScope(tenant.id) };
 }
 
+// For every loader and action under /admin (SPEC §8): the signed-in admin, who needs no workspace.
+// Anyone else, signed out or on another host (no user there), gets the 404 of an unknown page. The
+// role was read with the session for this request, so taking it away works at once.
+export function requireAdmin(context: Readonly<RouterContextProvider>): SessionUser {
+  const user = context.get(userContext);
+  if (user?.platformRole !== "admin") throw new Response("Not Found", { status: 404 });
+  return user;
+}
+
 // CSRF (SPEC §10): a mutation must come from a page on the same origin. Browsers send Origin on
 // every cross-origin POST and on same-origin POSTs, so a missing header is not a browser form
 // from another site; SameSite=Lax covers that case.

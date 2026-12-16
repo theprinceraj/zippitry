@@ -1,9 +1,88 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e0e7eed7-11d0-47a7-9ed4-e383854f4684",
+  "id": "89659627-4e1f-42ab-bd3a-e58c840b1ec0",
   "prevId": "1fdc24f4-61f9-44bb-90e0-e1f539cfefdf",
   "tables": {
+    "admin_audit": {
+      "name": "admin_audit",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "admin_user_id": {
+          "name": "admin_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_type": {
+          "name": "target_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsec') * 1000 as integer))"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "admin_audit_admin_user_id_users_id_fk": {
+          "name": "admin_audit_admin_user_id_users_id_fk",
+          "tableFrom": "admin_audit",
+          "tableTo": "users",
+          "columnsFrom": ["admin_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "admin_audit_action": {
+          "name": "admin_audit_action",
+          "value": "\"admin_audit\".\"action\" in ('suspend', 'restore', 'dismiss', 'mark_actioned')"
+        },
+        "admin_audit_target_type": {
+          "name": "admin_audit_target_type",
+          "value": "\"admin_audit\".\"target_type\" in ('tenant', 'resource', 'report')"
+        }
+      }
+    },
     "auth_accounts": {
       "name": "auth_accounts",
       "columns": {
@@ -650,6 +729,13 @@
           "autoincrement": false,
           "default": "'draft'"
         },
+        "suspended_from": {
+          "name": "suspended_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "blocks": {
           "name": "blocks",
           "type": "text",
@@ -731,6 +817,10 @@
         "resources_status": {
           "name": "resources_status",
           "value": "\"resources\".\"status\" in ('draft', 'published', 'suspended')"
+        },
+        "resources_suspended_from": {
+          "name": "resources_suspended_from",
+          "value": "\"resources\".\"suspended_from\" in ('draft', 'published')"
         }
       }
     },
@@ -793,102 +883,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "storage_conns": {
-      "name": "storage_conns",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "cf_account_id": {
-          "name": "cf_account_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bucket": {
-          "name": "bucket",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "access_key_id": {
-          "name": "access_key_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "secret_ct": {
-          "name": "secret_ct",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "secret_iv": {
-          "name": "secret_iv",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "key_version": {
-          "name": "key_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'ok'"
-        },
-        "last_checked_at": {
-          "name": "last_checked_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_error": {
-          "name": "last_error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "storage_conns_tenant_id_tenants_id_fk": {
-          "name": "storage_conns_tenant_id_tenants_id_fk",
-          "tableFrom": "storage_conns",
-          "tableTo": "tenants",
-          "columnsFrom": ["tenant_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "storage_conns_status": {
-          "name": "storage_conns_status",
-          "value": "\"storage_conns\".\"status\" in ('ok', 'broken', 'migrating')"
-        }
-      }
     },
     "tenants": {
       "name": "tenants",

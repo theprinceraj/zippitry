@@ -31,7 +31,8 @@ async function bestEffort(action: string, op: Promise<unknown>) {
   }
 }
 
-const forget = (ctx: Ctx, ...handles: string[]) =>
+// For every change of a handle or a status, once it is committed.
+export const forgetHandles = (ctx: Ctx, ...handles: string[]) =>
   bestEffort("delete", Promise.all(handles.map((h) => ctx.kv.delete(cacheKey(h)))));
 
 // Public creator sites: handle -> tenant id and status.
@@ -102,7 +103,7 @@ export async function createTenant(
       throw uniqueConflict(error) ?? error;
     });
   // Drop a cached "unknown handle" so the new site is reachable at once.
-  await forget(ctx, row.handle);
+  await forgetHandles(ctx, row.handle);
   return row;
 }
 
@@ -121,6 +122,6 @@ export async function updateTenant(
     throw uniqueConflict(error) ?? error;
   });
   // Handle or status changes must show on the public site now, not after the TTL.
-  if (before && row) await forget(ctx, before.handle, row.handle);
+  if (before && row) await forgetHandles(ctx, before.handle, row.handle);
   return row;
 }

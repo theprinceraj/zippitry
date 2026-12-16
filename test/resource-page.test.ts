@@ -208,7 +208,7 @@ describe("/resources/:id publish", () => {
     }
     expect((await rowOf(resource.id)).status).toBe("suspended");
     const html = await (await page(resource.id, cookie)).text();
-    expect(html).toContain("so it cannot be published.");
+    expect(html).toContain("so it cannot be published or deleted.");
     expect(html).not.toContain('value="publish"');
   });
 });

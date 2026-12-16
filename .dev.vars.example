@@ -23,3 +23,8 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 TRIAL_R2_ACCOUNT_ID=
 TRIAL_R2_ACCESS_KEY_ID=
 TRIAL_R2_SECRET_ACCESS_KEY=
+
+# Reading analytics events (SPEC §8a): the Cloudflare account ID and an API token with only
+# Account Analytics: Read. Without both, event counts show as not available.
+ANALYTICS_ACCOUNT_ID=
+ANALYTICS_API_TOKEN=

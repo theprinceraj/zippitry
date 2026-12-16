@@ -36,6 +36,11 @@ export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 export const RESOURCE_STATUSES = ["draft", "published", "suspended"] as const;
 export type ResourceStatus = (typeof RESOURCE_STATUSES)[number];
 export const STORAGE_CONN_STATUSES = ["ok", "broken", "migrating"] as const;
+// The statuses an admin can suspend, and a restore returns to.
+export const SUSPENDABLE_RESOURCE_STATUSES = [
+  "draft",
+  "published",
+] as const satisfies readonly ResourceStatus[];
 export const FILE_LOCATIONS = ["trial", "byo"] as const;
 export const FILE_KINDS = ["file", "bundle", "media"] as const;
 export const FILE_STATUSES = ["uploading", "ready", "migrating"] as const;
@@ -50,6 +55,12 @@ export const REPORT_REASONS = [
 ] as const;
 export type ReportReason = (typeof REPORT_REASONS)[number];
 export const REPORT_STATUSES = ["open", "actioned", "dismissed"] as const;
+export type ReportStatus = (typeof REPORT_STATUSES)[number];
+// `dismiss` and `mark_actioned` close a report; the others change a workspace or a resource.
+export const AUDIT_ACTIONS = ["suspend", "restore", "dismiss", "mark_actioned"] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+export const AUDIT_TARGETS = ["tenant", "resource", "report"] as const;
+export type AuditTarget = (typeof AUDIT_TARGETS)[number];
 
 // A CHECK that the column holds one of an `as const` array's values. The values are our own
 // literals, inlined (quotes doubled) because CHECK constraints cannot take bound parameters. NULL passes a
@@ -350,6 +361,8 @@ export const resources = sqliteTable(
     summary: text("summary"),
     coverKey: text("cover_key"),
     status: text("status", { enum: RESOURCE_STATUSES }).notNull().default("draft"),
+    // The status an admin's suspension replaced, for the restore; NULL unless suspended.
+    suspendedFrom: text("suspended_from", { enum: SUSPENDABLE_RESOURCE_STATUSES }),
     blocks: text("blocks", { mode: "json" }).$type<Blocks>().notNull().default([]),
     // The sequence number of the autosave that stored `blocks`; an older save is refused.
     blocksSeq: integer("blocks_seq").notNull().default(0),
@@ -366,6 +379,7 @@ export const resources = sqliteTable(
   (t) => [
     uniqueIndex("resources_tenant_slug_unique").on(t.tenantId, t.slug),
     check("resources_status", oneOf(t.status, RESOURCE_STATUSES)),
+    check("resources_suspended_from", oneOf(t.suspendedFrom, SUSPENDABLE_RESOURCE_STATUSES)),
   ],
 );
 
@@ -509,6 +523,28 @@ export const reports = sqliteTable(
     check("reports_resource", sql`${t.resourceId} is null or ${t.resourceTitle} is null`),
     check("reports_reason", oneOf(t.reason, REPORT_REASONS)),
     check("reports_status", oneOf(t.status, REPORT_STATUSES)),
+  ],
+);
+
+// What admins did (SPEC §8 `/admin`), never changed or deleted. Written only together with the change
+// itself, by app/server/repo/admin.ts. `target_id` has no foreign key: it names one of three tables,
+// and a row outlives its target.
+export const adminAudit = sqliteTable(
+  "admin_audit",
+  {
+    id: id(),
+    adminUserId: text("admin_user_id")
+      .notNull()
+      .references(() => users.id),
+    action: text("action", { enum: AUDIT_ACTIONS }).notNull(),
+    targetType: text("target_type", { enum: AUDIT_TARGETS }).notNull(),
+    targetId: text("target_id").notNull(),
+    note: text("note"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("admin_audit_action", oneOf(t.action, AUDIT_ACTIONS)),
+    check("admin_audit_target_type", oneOf(t.targetType, AUDIT_TARGETS)),
   ],
 );
 

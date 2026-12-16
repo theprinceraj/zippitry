@@ -19,6 +19,8 @@
   // TURNSTILE_SITE_KEY is public too (secret: TURNSTILE_SECRET_KEY); without
   // both, email gates are off. The one here is Cloudflare's always-passing test key, which the
   // Worker refuses outside localhost.
+  // EVENTS_DATASET is the Analytics Engine dataset that app/server/events-query.ts reads (secrets:
+  // ANALYTICS_ACCOUNT_ID, ANALYTICS_API_TOKEN).
   "vars": {
     "ROOT_DOMAIN": "localhost",
     "GOOGLE_CLIENT_ID": "",
@@ -26,6 +28,7 @@
     "CLOUDFLARE_CLIENT_ID": "",
     "TRIAL_BUCKET_NAME": "zippitry-trial-local",
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    "EVENTS_DATASET": "zippitry_events_local",
   },
   "d1_databases": [
     {
@@ -58,6 +61,7 @@
         "CLOUDFLARE_CLIENT_ID": "",
         "TRIAL_BUCKET_NAME": "zippitry-trial-staging",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGwtBkVZU5WLKEKy",
+        "EVENTS_DATASET": "zippitry_events_staging",
       },
       // Needs the watching.cv zone on this account, with proxied `@` and `*` DNS records.
       "routes": [
@@ -98,6 +102,7 @@
         "CLOUDFLARE_CLIENT_ID": "",
         "TRIAL_BUCKET_NAME": "zippitry-trial-production",
         "TURNSTILE_SITE_KEY": "",
+        "EVENTS_DATASET": "zippitry_events_production",
       },
       "d1_databases": [
         {
