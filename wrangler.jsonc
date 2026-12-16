@@ -37,6 +37,8 @@
     { "binding": "IMAGES_BUCKET", "bucket_name": "zippitry-images-local" },
   ],
   "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
+  // Creator stats (SPEC §8a, app/server/events.ts). The first write creates the dataset.
+  "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "zippitry_events_local" }],
   // Rate limits (app/server/rate-limit.ts): FORM_LIMITER for forms visitors post, per network;
   // UPLOAD_LIMITER for starting uploads, per workspace; NETWORK_LIMITER_<a minute> for public
   // routes, per network (the table in app/server/public-limits.tsx). A namespace_id is unique on
@@ -95,6 +97,7 @@
         { "binding": "IMAGES_BUCKET", "bucket_name": "zippitry-images-staging" },
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "964ac6ade70d4f2887cecb105a81b58f" }],
+      "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "zippitry_events_staging" }],
       "ratelimits": [
         { "name": "FORM_LIMITER", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
         {
@@ -149,6 +152,9 @@
         { "binding": "IMAGES_BUCKET", "bucket_name": "zippitry-images-production" },
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "2f6bc8f8c9ef4e0d824907d8228e42c8" }],
+      "analytics_engine_datasets": [
+        { "binding": "EVENTS", "dataset": "zippitry_events_production" },
+      ],
       "ratelimits": [
         { "name": "FORM_LIMITER", "namespace_id": "3001", "simple": { "limit": 10, "period": 60 } },
         {

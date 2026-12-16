@@ -25,6 +25,9 @@ const HOSTS: Record<string, PostPlatform> = {
 const NUMERIC_ID = /^[1-9]\d{0,24}$/;
 const SHORTCODE = /^[\w-]{5,40}$/;
 const VIDEO_ID = /^[\w-]{11}$/;
+const POST_ID = { x: NUMERIC_ID, instagram: SHORTCODE, tiktok: NUMERIC_ID, youtube: VIDEO_ID };
+// Whether `id` has the shape of the platform's post ids: the rule parsePostUrl applies.
+export const isPostId = (platform: PostPlatform, id: string) => POST_ID[platform].test(id);
 const HANDLE = /^[\w.]{1,40}$/;
 
 // Segments of the path, ignoring one trailing slash.

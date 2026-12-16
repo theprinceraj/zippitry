@@ -30,6 +30,8 @@ export default [
   route("d/:fileId", "routes/download.ts"),
   // <handle>.<root> only: report the page or one of its resources to us.
   route("report", "routes/report.tsx"),
+  // <handle>.<root> only: counts a copied prompt or an opened gate step (POST).
+  route("api/e", "routes/visitor-event.ts"),
   // Sign in with Google: start (redirect to Google) and callback.
   route("auth/google", "routes/auth-google.ts"),
   route("auth/google/callback", "routes/auth-google-callback.ts"),

@@ -238,7 +238,7 @@ function customBlock(
   type: CustomBlockType,
   p: Record<string, unknown>,
   content: unknown,
-  { files, bundle }: Page,
+  { files, bundle, onPromptCopy }: Page,
 ) {
   const text = typeof p.text === "string" ? p.text : "";
   const url = typeof p.url === "string" ? p.url : "";
@@ -247,7 +247,7 @@ function customBlock(
       return (
         <figure className="grid gap-2 rounded-md border border-border bg-surface p-3">
           <div className="flex justify-end">
-            <CopyButton text={text} />
+            <CopyButton text={text} onCopy={onPromptCopy} />
           </div>
           <pre className="font-mono text-sm whitespace-pre-wrap">{text}</pre>
         </figure>
@@ -388,7 +388,12 @@ const keyed = (nodes: ReactNode[]) => nodes.map((node, i) => <Fragment key={i}>{
 
 // `files` and `bundle` are what a file list shows; `fileLists` counts the lists that made it into
 // the output.
-type Page = { files: PageFile[]; bundle: PageBundle | null; fileLists: number };
+type Page = {
+  files: PageFile[];
+  bundle: PageBundle | null;
+  fileLists: number;
+  onPromptCopy?: () => void;
+};
 
 function renderBlocks(
   blocks: unknown[],
@@ -475,12 +480,16 @@ export function BlockRenderer({
   showGated = false,
   files = [],
   bundle = null,
+  onPromptCopy,
 }: {
   blocks: unknown;
   showGated?: boolean;
   files?: PageFile[];
   bundle?: PageBundle | null;
+  // A prompt reached the visitor's clipboard.
+  onPromptCopy?: () => void;
 }) {
-  const nodes = renderBlocks(blockList(blocks), showGated, 1, { files, bundle, fileLists: 0 });
+  const page: Page = { files, bundle, fileLists: 0, onPromptCopy };
+  const nodes = renderBlocks(blockList(blocks), showGated, 1, page);
   return <div className="grid gap-3 text-ink">{nodes}</div>;
 }
