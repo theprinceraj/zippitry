@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import { withRetry } from "~/lib/multipart-upload";
-import { FALLBACK, post } from "./file-uploader";
+import { ConflictError, FALLBACK, post } from "./file-uploader";
 
 const sources = z.object({
   files: z.array(z.object({ id: z.string(), name: z.string(), url: z.string() })),
@@ -80,6 +80,7 @@ export async function buildBundle(resourceId: string) {
   } catch (error) {
     // Cancels it, so another attempt can start.
     await post(resourceId, { intent: "remove", fileId }).catch(() => {});
-    throw error;
+    // A 409 here is not "another tab is building": that is only said by the two asks above.
+    throw error instanceof ConflictError ? new Error(error.message) : error;
   }
 }
