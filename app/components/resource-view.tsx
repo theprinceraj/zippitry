@@ -23,17 +23,20 @@ export type ResourceViewData = {
 
 // `<handle>.<root>/r/:slug` (SPEC §8), and the owner's preview of it on the dashboard.
 // `gate` is the gate modal, shown below the blocks while the resource is locked. `reportHref` is
-// the report form for this resource; the preview has none.
+// the report form for this resource, and `onPromptCopy` counts a copied prompt; the preview has
+// neither.
 export function ResourceView({
   view,
   preview,
   gate,
   reportHref,
+  onPromptCopy,
 }: {
   view: ResourceViewData;
   preview?: boolean;
   gate?: ReactNode;
   reportHref?: string;
+  onPromptCopy?: () => void;
 }) {
   const { creator, profileHref, title, summary, coverKey, blocks, files, bundle, unlocked } = view;
   // Shown locked first and unlocked now (the gate modal's post, then revalidation): reveal the
@@ -83,7 +86,13 @@ export function ResourceView({
           />
         )}
         <div className={`mt-6 ${unlocked && loadedLocked ? "motion-safe:animate-unlock" : ""}`}>
-          <BlockRenderer blocks={blocks} showGated={unlocked} files={files} bundle={bundle} />
+          <BlockRenderer
+            blocks={blocks}
+            showGated={unlocked}
+            files={files}
+            bundle={bundle}
+            onPromptCopy={onPromptCopy}
+          />
         </div>
         {gate}
       </article>
