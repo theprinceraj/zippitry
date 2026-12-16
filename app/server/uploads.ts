@@ -1,8 +1,6 @@
 // Uploads to and downloads from our trial bucket (SPEC §6.2, §6.3). The browser PUTs and GETs
 // straight to R2 with presigned URLs; the Worker only signs, and after an upload HEADs the object
 // through the TRIAL_BUCKET binding to confirm its size. It never carries the bytes.
-import { AwsClient } from "aws4fetch";
-
 import { cleanDisplayName } from "../lib/profile";
 import type { Db } from "./db/client";
 import { uuidv7 } from "./db/ids";
@@ -11,6 +9,7 @@ import { logError } from "./log";
 import { dropBundlesFor } from "./repo/bundles";
 import {
   abortMultipart,
+  bucketSigner,
   completeMultipart,
   createMultipart,
   isUploadId,
@@ -127,11 +126,7 @@ function trialSigner(env: TrialEnv) {
     warned = true;
     return null;
   }
-  const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" });
-  const base = `https://${account}.r2.cloudflarestorage.com/${bucket}/`;
-  const objectUrl = (key: string) =>
-    new URL(base + key.split("/").map(encodeURIComponent).join("/"));
-  return { client, objectUrl };
+  return bucketSigner(account, bucket, { accessKeyId, secretAccessKey });
 }
 
 // A file name as stored and used in its key: invisible characters removed, path separators

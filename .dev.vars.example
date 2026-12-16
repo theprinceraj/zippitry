@@ -1,7 +1,8 @@
 # Copy to .dev.vars for local dev. Never commit real values.
 # Names follow SPEC §10; each is a Workers secret in staging and production.
 
-# AES-GCM master key that encrypts creators' R2 secrets (storage_conns.secret_ct)
+# AES-GCM master key that encrypts creators' R2 secrets (storage_conns.secret_ct): 32 random bytes
+# in base64 (openssl rand -base64 32). Without it nobody can connect a bucket.
 STORAGE_KEK=
 # HMAC key that signs the zp_u unlock cookie (32+ bytes; without it nothing unlocks)
 COOKIE_HMAC_KEY=
@@ -9,6 +10,7 @@ COOKIE_HMAC_KEY=
 # OAuth client secrets
 X_CLIENT_SECRET=
 GOOGLE_CLIENT_SECRET=
+# Only if the Cloudflare client has one (token auth method client_secret_basic); else PKCE alone.
 CLOUDFLARE_CLIENT_SECRET=
 
 # Turnstile (email gate, post-link match, report form). This is Cloudflare's published test

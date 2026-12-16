@@ -145,6 +145,11 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "link storage", "BYO setup".
 - Resolved ambiguity: a broken connection (keys revoked, bucket gone) is shown as "Reconnect", never as an R2 error to visitors.
 
+## Probe
+- Definition: writing, reading and deleting the small object `.zippitry-probe` in a creator's bucket, to prove that the stored key works there.
+- Boundary: checks the key and the bucket, not the bucket's CORS policy.
+- Avoid: "ping", "test upload" in code and specs (UI copy may say "test upload" or "test file").
+
 ## Dev sign-in
 - Definition: `/_dev/login` on `app.<root>`, which signs in as a test user named in the form (default "Test Creator") without any provider.
 - Boundary: local dev only: needs the `/_dev/ui` build gate and `ROOT_DOMAIN` `localhost` at runtime, so PR previews, staging and production 404. Dev users have a `<name>@dev.invalid` email and no `auth_accounts`.

@@ -15,6 +15,8 @@ export default [
   route("onboarding", "routes/onboarding.tsx"),
   // app.<root> only: edit the workspace's profile, handle and socials.
   route("settings", "routes/settings.tsx"),
+  // app.<root> only: connect the workspace's own R2 bucket (POST starts OAuth or takes keys).
+  route("storage", "routes/storage.tsx"),
   // app.<root> only: edit, publish, cover and delete one of the workspace's resources.
   route("resources/:id", "routes/resource.tsx"),
   // app.<root> only: the creator's own resource as its public page shows it, in any status.
@@ -43,6 +45,8 @@ export default [
   // Sign in with X: start (redirect to X) and callback.
   route("auth/x", "routes/auth-x.ts"),
   route("auth/x/callback", "routes/auth-x-callback.ts"),
+  // Connect Cloudflare: callback. POST /storage starts it.
+  route("auth/cloudflare/callback", "routes/auth-cloudflare-callback.ts"),
   // Last: unmatched URLs 404 through the root ErrorBoundary with the theme applied.
   route("*", "routes/not-found.tsx"),
 ] satisfies RouteConfig;
