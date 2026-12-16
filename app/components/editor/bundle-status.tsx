@@ -6,13 +6,24 @@ import { useRevalidator } from "react-router";
 import { Button } from "~/components/ui/button";
 import { formatBytes } from "~/lib/format-bytes";
 import { buildBundle } from "./build-bundle";
-import { messageOf } from "./file-uploader";
+import { ConflictError, messageOf } from "./file-uploader";
 import type { BundleInfo, ResourceFile } from "./files-context";
 
 // Files often come and go a few at a time.
 const BUILD_DELAY_MS = 2000;
 // How often to look again while another tab prepares the zip.
 const POLL_MS = 30_000;
+
+type Failure = { files: string; message: string; conflict: boolean };
+
+// The failure to keep showing. One for other files is dropped. So is a refusal because another tab
+// is preparing the zip (409) once the status says so: when that tab is closed the status returns
+// to "wanted" and this one builds. Any other failure stays until a reload, a file change or Retry.
+export function keptFailure(failure: Failure | null, files: string, status: BundleInfo["status"]) {
+  if (failure && (failure.files !== files || (failure.conflict && status !== "wanted")))
+    return null;
+  return failure;
+}
 
 export function BundleNote({
   bundle,
@@ -62,9 +73,10 @@ export function BundleStatus({
   const { revalidate } = useRevalidator();
   const [building, setBuilding] = useState(false);
   // Holds for the files it happened with: another set of files is tried again by itself.
-  const [failure, setFailure] = useState<{ files: string; message: string } | null>(null);
+  const [stored, setFailure] = useState<Failure | null>(null);
   const key = files.map((file) => file.id).join(",");
-  if (failure && failure.files !== key) setFailure(null);
+  const failure = keptFailure(stored, key, bundle.status);
+  if (failure !== stored) setFailure(failure);
 
   const build = useCallback(async () => {
     setBuilding(true);
@@ -72,7 +84,11 @@ export function BundleStatus({
     try {
       await buildBundle(resourceId);
     } catch (error) {
-      setFailure({ files: key, message: messageOf(error) });
+      setFailure({
+        files: key,
+        message: messageOf(error),
+        conflict: error instanceof ConflictError,
+      });
     }
     await revalidate();
     setBuilding(false);
