@@ -60,7 +60,7 @@ import {
 } from "~/server/repo/resource-posts";
 import type { TenantScope } from "~/server/repo/scope";
 import { requireWorkspace } from "~/server/session";
-import { removeResourceFiles } from "~/server/uploads";
+import { processDueDeletions } from "~/server/uploads";
 
 import type { Route } from "./+types/resource";
 
@@ -183,11 +183,13 @@ export async function action(args: Route.ActionArgs) {
   };
   const intent = field("intent");
   if (intent === "delete") {
-    // Checked before its files go; deleteResource checks again.
-    if (resource.status === "suspended") return fail(409, { form: SUSPENDED }, valuesOf(resource));
-    await removeResourceFiles(env, scope, db, resource.id);
     const row = await deleteResource(scope, db, resource.id);
-    if (!row) throw notFound();
+    if (!row) {
+      const current = await getResource(scope, db, resource.id);
+      if (!current) throw notFound();
+      return fail(409, { form: SUSPENDED }, valuesOf(current));
+    }
+    await processDueDeletions(env, scope, db);
     if (row.coverKey) await deleteImage(env, row.coverKey);
     return redirect("/");
   }
@@ -303,7 +305,10 @@ export async function action(args: Route.ActionArgs) {
     if (!(error instanceof SlugTakenError)) throw error;
     return fail(409, { slug: "Another of your resources uses that slug." }, values);
   }
-  if (!row) throw notFound();
+  if (!row) {
+    if (!(await getResource(scope, db, resource.id))) throw notFound();
+    return fail(409, { slug: "The slug cannot be changed while this is suspended." }, values);
+  }
   return saved(row);
 }
 

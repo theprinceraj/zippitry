@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, exists, inArray, like, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, like, lt, ne, or, sql } from "drizzle-orm";
 
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
 import type { Db } from "../db/client";
 import {
   type Blocks,
+  files,
   resourceInsertSchema,
   leads,
   reports,
@@ -13,6 +14,7 @@ import {
   resourceUpdateSchema,
   SUSPENDABLE_RESOURCE_STATUSES,
 } from "../db/schema";
+import { deletionMoves, UPLOAD_GRACE_MS } from "./files";
 import { scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
@@ -140,7 +142,8 @@ export async function getPublishedResourceBySlug(scope: TenantScope, db: Db, slu
 type ResourceUpdate = Parameters<typeof resourceRows.update>[2];
 
 // Undefined when the resource is gone; a slug another resource of the tenant holds throws
-// SlugTakenError (the UNIQUE index decides, so racing edits cannot both win).
+// SlugTakenError (the UNIQUE index decides, so racing edits cannot both win). Also undefined, with
+// nothing saved, for a new slug on a suspended resource: that would free the reported URL for a copy.
 export async function updateResource(
   scope: TenantScope,
   db: Db,
@@ -148,7 +151,17 @@ export async function updateResource(
   set: Omit<ResourceUpdate, "status" | "suspendedFrom">,
 ) {
   const [row] = await resourceRows
-    .update(scope, db, set, eq(resources.id, id))
+    .update(
+      scope,
+      db,
+      set,
+      and(
+        eq(resources.id, id),
+        set.slug === undefined
+          ? undefined
+          : or(ne(resources.status, "suspended"), eq(resources.slug, set.slug)),
+      ),
+    )
     .catch((error: unknown) => {
       throw isSlugConflict(error) ? new SlugTakenError() : error;
     });
@@ -173,7 +186,8 @@ export async function setResourceStatus(
 }
 
 // A hard delete (resources have no deleted_at); returns the deleted row, or undefined. In the
-// same batch (one transaction; foreign keys have no cascades, SPEC §5) its post links go too, and
+// same batch (one transaction; foreign keys have no cascades, SPEC §5) its post links and
+// files go too (their objects are only queued: run processDueDeletions next), and
 // its leads and reports are kept, detached, with the title it has now. A suspended resource is not
 // deleted, nor anything of it: its creator could otherwise create it again, published.
 export async function deleteResource(scope: TenantScope, db: Db, id: string) {
@@ -186,7 +200,8 @@ export async function deleteResource(scope: TenantScope, db: Db, id: string) {
   );
   const title = db.select({ title: resources.title }).from(resources).where(deletable);
   const detached = { resourceId: null, resourceTitle: sql`(${title})` };
-  const [, , , rows] = await db.batch([
+  const [, , , , , rows] = await db.batch([
+    ...deletionMoves(scope, db, UPLOAD_GRACE_MS, and(eq(files.resourceId, id), exists(title))),
     db
       .update(leads)
       .set(detached)

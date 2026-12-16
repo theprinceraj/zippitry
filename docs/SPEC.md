@@ -201,10 +201,10 @@ Creators who can't grant this can paste keys by hand instead.
 - `/settings`: profile, handle, socials. Display name 1–80 characters, bio up to 280 (empty is stored as NULL), socials as bare handles (a leading `@` is dropped; empty removes the link). A handle change re-runs the handle rules, a taken handle (UNIQUE index) is an inline error, the old handle becomes free to claim, and both handles' KV cache entries are cleared. Read-only (POST rejected with 403) while the workspace is suspended.
 - `/admin/*` (only when `platform_role='admin'`, set by hand with `wrangler d1 execute`): reports, suspend or restore a workspace or resource, basic stats. Every action is written to `admin_audit`
   - The role is checked on the server in every loader and action (`requireAdmin`). Anyone else, signed out included, gets the 404 of an unknown page. An admin needs no workspace. Pages are `private, no-store`.
-  - `/admin`: counts (workspaces not deleted, resources, unlocks since midnight UTC), reports of one status (open by default), newest first, 50 per page (`?before=<id>`), and the 20 latest actions. A report's details are shown as plain text. Suspending from a report marks that report `actioned`; Dismiss marks it `dismissed`; an open report about something already suspended can be marked actioned.
+  - `/admin`: counts (workspaces not deleted, resources, unlocks since midnight UTC), reports of one status (open by default), newest first, 50 per page (`?before=<id>`), and the 20 latest actions. A report's details are shown as plain text. Suspending from a report marks that report `actioned`, even one dismissed before; Dismiss marks it `dismissed`; an open report about something already suspended can be marked actioned.
   - `/admin/suspended`: every suspended workspace or resource, reported or not, with Restore.
   - A change and its `admin_audit` row are one D1 transaction, under the same condition: a double submit or a second admin changes nothing, writes no row and is told so (409). Suspending applies only to an active workspace and a draft or published resource. Restoring a resource returns it to the status it was suspended from. A workspace's handle cache is cleared either way.
-  - A creator cannot publish, unpublish or delete a suspended resource.
+  - A creator cannot publish, unpublish or delete a suspended resource. Its slug cannot be changed either, so a copy cannot take the reported URL.
 
 **`<root>`**: marketing page and sign-up CTA.
 
