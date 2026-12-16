@@ -18,15 +18,16 @@ const isDuplicate = (error: unknown) => {
   return false;
 };
 
-// Stores an email given at the resource's email gate. One already stored there is left as it is,
-// and the caller is not told: the visitor must not learn who submitted before. The caller has
-// checked that the resource belongs to the scope. Throws if the resource was deleted meanwhile (the
-// foreign key refuses the row), so no unlock is granted for a lead that was not kept.
+// Stores an email given at the resource's email gate. One already stored there is left as it is
+// and gives false, for our own count only: the visitor must not learn who submitted before. The
+// caller has checked that the resource belongs to the scope. Throws if the resource was deleted
+// meanwhile (the foreign key refuses the row), so no unlock is granted for a lead that was not kept.
 export async function saveLead(scope: TenantScope, db: Db, resourceId: string, email: string) {
   try {
     await leadRows.insert(scope, db, { resourceId, email });
+    return true;
   } catch (error) {
-    if (isDuplicate(error)) return;
+    if (isDuplicate(error)) return false;
     // Drizzle's error quotes the query's values, so it must not reach a log.
     // oxlint-disable-next-line eslint/preserve-caught-error -- the cause holds the email
     throw new Error("Saving a lead failed");

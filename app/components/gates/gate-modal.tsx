@@ -24,12 +24,15 @@ export function GateModal({
   siteKey,
   creatorName,
   result,
+  onOpenStep,
 }: {
   steps: GateStep[];
   // Turnstile's public key; null when no step needs it, or when the resource cannot be unlocked.
   siteKey: string | null;
   creatorName: string;
   result?: { error: string };
+  // The step's link was opened; the platform opens whatever this does.
+  onOpenStep: (step: number) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const timers = useRef<number[]>([]);
@@ -60,6 +63,7 @@ export function GateModal({
   useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
 
   const opened = (i: number) => {
+    onOpenStep(i);
     const timer = window.setTimeout(() => {
       setReady((prev) => prev.map((value, j) => value || j === i));
     }, DONE_DELAY_MS);
