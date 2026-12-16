@@ -198,6 +198,7 @@ Creators who can't grant this can paste keys by hand instead.
 - `/resources/:id/preview`: owner preview, linked from the editor. The resource page as visitors see it (gated blocks Locked), for any status, marked "Preview — not public", `Cache-Control: private, no-store` and `robots` `noindex`. Only the workspace's own resources; any other id is a 404.
 - `/storage`: connection status, trial usage, connect or reconnect
 - `/leads`: the workspace's leads, newest first, 50 per page, filterable by resource or by "Deleted resources" (leads kept after a delete, shown with the saved title). Pages are by lead id (`?before=<id>`), so new leads don't shift them. `/leads/export` streams every lead of the workspace, whatever the filter, as UTF-8 CSV with a BOM: `Email`, `Resource`, `Collected at (UTC)`. Every cell is quoted, and one starting with `=`, `+`, `-`, `@` (or their full-width forms), a tab or a line break gets a leading `'` so a spreadsheet doesn't run it as a formula; the few addresses that start that way carry the `'` too. Both stay available while the workspace is suspended and are sent `private, no-store`.
+- `/stats`: the workspace's numbers (§8a) and its profile's share links, linked from the dashboard. Stays available while the workspace is suspended (without share links) and is sent `private, no-store`.
 - `/settings`: profile, handle, socials. Display name 1–80 characters, bio up to 280 (empty is stored as NULL), socials as bare handles (a leading `@` is dropped; empty removes the link). A handle change re-runs the handle rules, a taken handle (UNIQUE index) is an inline error, the old handle becomes free to claim, and both handles' KV cache entries are cleared. Read-only (POST rejected with 403) while the workspace is suspended.
 - `/admin/*` (only when `platform_role='admin'`, set by hand with `wrangler d1 execute`): reports, suspend or restore a workspace or resource, basic stats. Every action is written to `admin_audit`
   - The role is checked on the server in every loader and action (`requireAdmin`). Anyone else, signed out included, gets the 404 of an unknown page. An admin needs no workspace. Pages are `private, no-store`.
@@ -230,11 +231,14 @@ Creators who can't grant this can paste keys by hand instead.
 - **Reading** goes through `queryEvents` (`app/server/events-query.ts`): `EVENTS_DATASET` is a var per environment, `ANALYTICS_ACCOUNT_ID` and `ANALYTICS_API_TOKEN` are secrets. The API has no bound parameters, so every value goes through `sqlString` (which refuses anything but letters, digits and `_.:-`) or `sqlTime`. Missing secrets, an error or no answer within 2 seconds shows as "not available" and never breaks the page.
 - **Long-term history:** a nightly cron rolls up yesterday's data into `stats_daily` in D1, because Analytics Engine keeps raw data for only about 3 months. Charts older than that come from `stats_daily`.
 - **Creator dashboard shows:**
-  - views → gate clicks → unlocks
-  - top resources
-  - top posts (by unlocks)
-  - breakdown by platform or source
-  - email count
+  - views → gate clicks → unlocks: resource views only (profile views are their own number), over all resources. Counts, with no rates: one visitor can click several steps, email steps send no click, and resources without gates are viewed but never unlocked
+  - profile views, downloads, prompt copies
+  - top resources (10, by unlocks, then views); one deleted since shows as "Deleted resource"
+  - top posts (10, by unlocks), with the link from `resource_posts`, or the post id when it is not linked now
+  - breakdown by source: profile views, resource views and unlocks
+  - email count, from `leads` in D1
+- **`/stats` range:** the last 7, 30 (default) or 90 UTC days, today included (`?days=`). The queries (`app/server/stats.ts`) run together; each goes through `tenantEvents`, which takes a `TenantScope` and adds the tenant filter. One that fails shows as not available without hiding the rest; the email count and the share links don't need Analytics Engine.
+- **Share links:** `https://<handle>.<root>/?s=…` on `/stats` and `https://<handle>.<root>/r/<slug>?s=…` on a published resource's page in the dashboard, each with a copy button. Not shown while the workspace is suspended.
 
 **Our product analytics: PostHog Cloud**
 - Loaded only on `app.<root>` and the marketing site, **never on `<handle>.<root>`**.
