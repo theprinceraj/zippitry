@@ -64,12 +64,8 @@
           "name": "admin_audit_admin_user_id_users_id_fk",
           "tableFrom": "admin_audit",
           "tableTo": "users",
-          "columnsFrom": [
-            "admin_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["admin_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -144,18 +140,13 @@
       "indexes": {
         "auth_accounts_provider_user_unique": {
           "name": "auth_accounts_provider_user_unique",
-          "columns": [
-            "provider",
-            "provider_user_id"
-          ],
+          "columns": ["provider", "provider_user_id"],
           "isUnique": true,
           "where": "deleted_at is null"
         },
         "auth_accounts_user_id_idx": {
           "name": "auth_accounts_user_id_idx",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false
         }
       },
@@ -164,12 +155,8 @@
           "name": "auth_accounts_user_id_users_id_fk",
           "tableFrom": "auth_accounts",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -248,17 +235,12 @@
       "indexes": {
         "file_deletions_tenant_due_idx": {
           "name": "file_deletions_tenant_due_idx",
-          "columns": [
-            "tenant_id",
-            "delete_after"
-          ],
+          "columns": ["tenant_id", "delete_after"],
           "isUnique": false
         },
         "file_deletions_due_idx": {
           "name": "file_deletions_due_idx",
-          "columns": [
-            "delete_after"
-          ],
+          "columns": ["delete_after"],
           "isUnique": false
         }
       },
@@ -267,12 +249,8 @@
           "name": "file_deletions_tenant_id_tenants_id_fk",
           "tableFrom": "file_deletions",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -381,10 +359,7 @@
       "indexes": {
         "files_tenant_resource_idx": {
           "name": "files_tenant_resource_idx",
-          "columns": [
-            "tenant_id",
-            "resource_id"
-          ],
+          "columns": ["tenant_id", "resource_id"],
           "isUnique": false
         }
       },
@@ -393,12 +368,8 @@
           "name": "files_tenant_id_tenants_id_fk",
           "tableFrom": "files",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -406,12 +377,8 @@
           "name": "files_resource_id_resources_id_fk",
           "tableFrom": "files",
           "tableTo": "resources",
-          "columnsFrom": [
-            "resource_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["resource_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -483,26 +450,17 @@
       "indexes": {
         "leads_tenant_resource_email_unique": {
           "name": "leads_tenant_resource_email_unique",
-          "columns": [
-            "tenant_id",
-            "resource_id",
-            "email"
-          ],
+          "columns": ["tenant_id", "resource_id", "email"],
           "isUnique": true
         },
         "leads_resource_idx": {
           "name": "leads_resource_idx",
-          "columns": [
-            "resource_id"
-          ],
+          "columns": ["resource_id"],
           "isUnique": false
         },
         "leads_tenant_id_idx": {
           "name": "leads_tenant_id_idx",
-          "columns": [
-            "tenant_id",
-            "id"
-          ],
+          "columns": ["tenant_id", "id"],
           "isUnique": false
         }
       },
@@ -511,12 +469,8 @@
           "name": "leads_tenant_id_tenants_id_fk",
           "tableFrom": "leads",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -524,12 +478,8 @@
           "name": "leads_resource_id_resources_id_fk",
           "tableFrom": "leads",
           "tableTo": "resources",
-          "columnsFrom": [
-            "resource_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["resource_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -608,24 +558,17 @@
       "indexes": {
         "reports_status_id_idx": {
           "name": "reports_status_id_idx",
-          "columns": [
-            "status",
-            "id"
-          ],
+          "columns": ["status", "id"],
           "isUnique": false
         },
         "reports_tenant_idx": {
           "name": "reports_tenant_idx",
-          "columns": [
-            "tenant_id"
-          ],
+          "columns": ["tenant_id"],
           "isUnique": false
         },
         "reports_resource_idx": {
           "name": "reports_resource_idx",
-          "columns": [
-            "resource_id"
-          ],
+          "columns": ["resource_id"],
           "isUnique": false
         }
       },
@@ -634,12 +577,8 @@
           "name": "reports_tenant_id_tenants_id_fk",
           "tableFrom": "reports",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -647,12 +586,8 @@
           "name": "reports_resource_id_resources_id_fk",
           "tableFrom": "reports",
           "tableTo": "resources",
-          "columnsFrom": [
-            "resource_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["resource_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -738,18 +673,12 @@
       "indexes": {
         "resource_posts_tenant_platform_post_unique": {
           "name": "resource_posts_tenant_platform_post_unique",
-          "columns": [
-            "tenant_id",
-            "platform",
-            "post_id"
-          ],
+          "columns": ["tenant_id", "platform", "post_id"],
           "isUnique": true
         },
         "resource_posts_resource_idx": {
           "name": "resource_posts_resource_idx",
-          "columns": [
-            "resource_id"
-          ],
+          "columns": ["resource_id"],
           "isUnique": false
         }
       },
@@ -758,12 +687,8 @@
           "name": "resource_posts_tenant_id_tenants_id_fk",
           "tableFrom": "resource_posts",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -771,12 +696,8 @@
           "name": "resource_posts_resource_id_resources_id_fk",
           "tableFrom": "resource_posts",
           "tableTo": "resources",
-          "columnsFrom": [
-            "resource_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["resource_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -910,10 +831,7 @@
       "indexes": {
         "resources_tenant_slug_unique": {
           "name": "resources_tenant_slug_unique",
-          "columns": [
-            "tenant_id",
-            "slug"
-          ],
+          "columns": ["tenant_id", "slug"],
           "isUnique": true
         }
       },
@@ -922,12 +840,8 @@
           "name": "resources_tenant_id_tenants_id_fk",
           "tableFrom": "resources",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -981,16 +895,12 @@
       "indexes": {
         "sessions_user_id_idx": {
           "name": "sessions_user_id_idx",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false
         },
         "sessions_expires_at_idx": {
           "name": "sessions_expires_at_idx",
-          "columns": [
-            "expires_at"
-          ],
+          "columns": ["expires_at"],
           "isUnique": false
         }
       },
@@ -999,12 +909,8 @@
           "name": "sessions_user_id_users_id_fk",
           "tableFrom": "sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1094,12 +1000,8 @@
           "name": "storage_conns_tenant_id_tenants_id_fk",
           "tableFrom": "storage_conns",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1210,16 +1112,12 @@
       "indexes": {
         "tenants_owner_user_id_unique": {
           "name": "tenants_owner_user_id_unique",
-          "columns": [
-            "owner_user_id"
-          ],
+          "columns": ["owner_user_id"],
           "isUnique": true
         },
         "tenants_handle_unique": {
           "name": "tenants_handle_unique",
-          "columns": [
-            "handle"
-          ],
+          "columns": ["handle"],
           "isUnique": true
         }
       },
@@ -1228,12 +1126,8 @@
           "name": "tenants_owner_user_id_users_id_fk",
           "tableFrom": "tenants",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1312,9 +1206,7 @@
       "indexes": {
         "users_email_unique": {
           "name": "users_email_unique",
-          "columns": [
-            "email"
-          ],
+          "columns": ["email"],
           "isUnique": true,
           "where": "deleted_at is null"
         }
