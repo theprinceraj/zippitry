@@ -55,6 +55,8 @@ export default defineConfig({
                 X_CLIENT_SECRET: "test-x-secret",
                 // Connect Cloudflare; its endpoints are mocked in test/storage.test.ts.
                 CLOUDFLARE_CLIENT_ID: "test-cf-client",
+                // Empty, so one in .dev.vars does not change what the tests expect.
+                CLOUDFLARE_CLIENT_SECRET: "",
                 STORAGE_KEK: "dGVzdC1zdG9yYWdlLWtlay0wMTIzNDU2Nzg5YWJjZGU=",
                 // Signs zp_u in tests (32+ bytes, a test-only value).
                 COOKIE_HMAC_KEY: "test-unlock-cookie-hmac-key-0123456789",
