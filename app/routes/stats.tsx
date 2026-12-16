@@ -168,16 +168,17 @@ function Funnel({ steps }: { steps: [label: string, value: number][] }) {
   return (
     <dl className="mt-4 grid gap-4">
       {steps.map(([label, value]) => (
-        <div key={label}>
-          <div className="flex items-baseline justify-between gap-3">
-            <dt className="text-sm">{label}</dt>
-            <dd className="font-semibold">{number.format(value)}</dd>
-          </div>
-          <div
-            aria-hidden
-            className="mt-1.5 h-3 rounded-r-sm bg-accent"
-            style={{ width: `${(value / max) * 100}%` }}
-          />
+        // The bar is inside the dd, as a group in a dl holds only dt and dd; it is placed under both.
+        <div key={label} className="relative flex items-baseline justify-between gap-3 pb-4.5">
+          <dt className="text-sm">{label}</dt>
+          <dd className="font-semibold">
+            {number.format(value)}
+            <span
+              aria-hidden
+              className="absolute bottom-0 left-0 h-3 rounded-r-sm bg-accent"
+              style={{ width: `${(value / max) * 100}%` }}
+            />
+          </dd>
         </div>
       ))}
     </dl>
@@ -312,7 +313,7 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
           </Section>
           <Section
             title="Where visitors came from"
-            hint="From your share links, or the site that sent the visitor when their app says so."
+            hint="From your share links, or the site that sent the visitor when their app says so. Without a share link, only the view they arrive with counts under that site: their later views and unlocks are under Other or unknown, so a site can look like it brings fewer unlocks than it does."
           >
             {sources ? (
               <CountTable

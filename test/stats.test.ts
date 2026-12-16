@@ -85,26 +85,18 @@ const TOTALS = {
 };
 
 describe("the events queries", () => {
-  it("are all filtered by the scope's tenant and the start, and weighted by sampling", async () => {
+  // The whole text, so any change to a query, its tenant filter or its weighting shows here.
+  it("send exactly this SQL", async () => {
     const { scope, tenantId } = await workspace();
     const queries = answer({});
     await readStats(scope, new Date("2026-12-10T00:00:00.000Z"));
-    expect(queries).toHaveLength(4);
-    expect(new Set(queries.map(kindOf))).toEqual(
-      new Set(["totals", "resource_id", "platform", "source"]),
-    );
-    for (const sql of queries) {
-      expect(sql).toContain(
-        ` FROM zippitry_events_local WHERE index1 = '${tenantId}' AND timestamp >= toDateTime('2026-12-10 00:00:00')`,
-      );
-      expect(sql).toContain("_sample_interval");
-      expect(sql).not.toMatch(/count\s*\(/i);
-      // Anything after the tenant filter is one bracketed condition.
-      expect(sql).toMatch(/00:00:00'\)( AND \(.*\))?( GROUP BY .*)?$/);
-    }
-    for (const kind of ["platform", "resource_id"]) {
-      expect(queries.find((sql) => kindOf(sql) === kind)).toMatch(/ LIMIT 10$/);
-    }
+    const from = `FROM zippitry_events_local WHERE index1 = '${tenantId}' AND timestamp >= toDateTime('2026-12-10 00:00:00')`;
+    expect(queries).toEqual([
+      `SELECT SUM(if(blob1 = 'view' AND NOT (blob2 != ''), _sample_interval, 0)) AS profile_views, SUM(if(blob1 = 'view' AND blob2 != '', _sample_interval, 0)) AS resource_views, SUM(if(blob1 = 'gate_step_click', _sample_interval, 0)) AS gate_clicks, SUM(if(blob1 = 'unlock', _sample_interval, 0)) AS unlocks, SUM(if(blob1 = 'download', _sample_interval, 0)) AS downloads, SUM(if(blob1 = 'prompt_copy', _sample_interval, 0)) AS prompt_copies ${from}`,
+      `SELECT blob2 AS resource_id, SUM(if(blob1 = 'view', _sample_interval, 0)) AS views, SUM(if(blob1 = 'unlock', _sample_interval, 0)) AS unlocks, SUM(if(blob1 = 'download', _sample_interval, 0)) AS downloads ${from} AND (blob2 != '' AND (blob1 = 'view' OR blob1 = 'unlock' OR blob1 = 'download')) GROUP BY resource_id ORDER BY unlocks DESC, views DESC LIMIT 10`,
+      `SELECT blob4 AS platform, blob5 AS post_id, SUM(_sample_interval) AS unlocks ${from} AND (blob1 = 'unlock' AND blob5 != '') GROUP BY platform, post_id ORDER BY unlocks DESC LIMIT 10`,
+      `SELECT blob3 AS source, SUM(if(blob1 = 'view' AND NOT (blob2 != ''), _sample_interval, 0)) AS profile_views, SUM(if(blob1 = 'view' AND blob2 != '', _sample_interval, 0)) AS resource_views, SUM(if(blob1 = 'unlock', _sample_interval, 0)) AS unlocks ${from} AND (blob1 = 'view' OR blob1 = 'unlock') GROUP BY source`,
+    ]);
   });
 
   it("brackets the caller's condition, so an OR cannot leave the tenant", async () => {
@@ -114,6 +106,20 @@ describe("the events queries", () => {
     expect(queries).toEqual([
       `SELECT blob1 FROM zippitry_events_local WHERE index1 = '${tenantId}' AND timestamp >= toDateTime('1970-01-01 00:00:00') AND (a OR b)`,
     ]);
+  });
+
+  it("are not sent with SQL as a column name or limit", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { scope } = await workspace();
+    const queries = answer({});
+    const anyRow = z.record(z.string(), z.unknown());
+    const sql = "blob1 UNION ALL SELECT blob1 FROM zippitry_events_local";
+    for (const bad of [{ groupBy: [sql] }, { orderBy: [sql] }, { limit: 1.5 }]) {
+      expect(
+        await tenantEvents(scope, new Date(0), anyRow, { select: ["blob1"], ...bad }),
+      ).toBeNull();
+    }
+    expect(queries).toEqual([]);
   });
 
   it("are not sent without a real tenant scope", async () => {
@@ -175,7 +181,16 @@ describe("/stats", () => {
     expect(row(html, "Deleted resource")).toEqual(["200", "10", "0"]);
     expect(row(html, `href="${url}"`)).toEqual(["40"]);
     expect(row(html, "post Cabc123 (not linked to a resource now)")).toEqual(["3"]);
+    // Each dl holds only groups of one dt and one dd.
+    const lists = [...html.matchAll(/<dl[^>]*>(.*?)<\/dl>/g)].map(([, inner]) => inner);
+    expect(lists).toHaveLength(2);
+    for (const inner of lists) {
+      expect(inner).toMatch(
+        /^(<div[^>]*><dt[^>]*>[^<]*<\/dt><dd[^>]*>[^<]*(<span[^>]*><\/span>)?<\/dd><\/div>)+$/,
+      );
+    }
     const sources = html.slice(html.indexOf("Where visitors came from"));
+    expect(sources).toContain("their later views and unlocks are under Other or unknown");
     expect(row(sources, "Instagram")).toEqual(["30", "900", "250"]);
     expect(row(sources, "TikTok")).toEqual(["0", "0", "0"]);
     expect(row(sources, "Other or unknown")).toEqual(["20", "300", "50"]);

@@ -16,12 +16,20 @@ const ON_RESOURCE = `blob2 != ${sqlString("")}`;
 // Rows are sampled, so each one counts for `_sample_interval` events.
 const countOf = (condition: string) => `SUM(if(${condition}, _sample_interval, 0))`;
 
-type Query = {
+// `select` and `where` are SQL; the rest are names of selected columns and a number, never SQL.
+type Query<Column extends string> = {
   select: string[];
   where?: string;
-  // GROUP BY, ORDER BY and LIMIT.
-  rest?: string;
+  groupBy?: Column[];
+  // Highest first.
+  orderBy?: Column[];
+  limit?: number;
 };
+
+function columns(names: string[]) {
+  if (!names.every((name) => /^\w+$/.test(name))) throw new TypeError("Not a column name");
+  return names.join(", ");
+}
 
 // The only way this module reads events: it adds the tenant filter, so no query goes without it.
 // `where` is bracketed, as an OR in it would otherwise get around that filter.
@@ -29,12 +37,22 @@ export function tenantEvents<T>(
   scope: TenantScope,
   since: Date,
   row: z.ZodType<T>,
-  { select, where, rest = "" }: Query,
+  { select, where, groupBy, orderBy, limit }: Query<keyof NoInfer<T> & string>,
 ) {
   return queryEvents(env, row, (dataset) => {
     const tenantId = scopeTenantId(scope);
     if (tenantId === null) throw new TypeError("tenantEvents needs a tenant scope");
-    return `SELECT ${select.join(", ")} FROM ${dataset} WHERE index1 = ${sqlString(tenantId)} AND timestamp >= ${sqlTime(since)}${where ? ` AND (${where})` : ""} ${rest}`.trim();
+    if (limit !== undefined && !Number.isInteger(limit)) throw new TypeError("Not a limit");
+    return [
+      `SELECT ${select.join(", ")} FROM ${dataset}`,
+      `WHERE index1 = ${sqlString(tenantId)} AND timestamp >= ${sqlTime(since)}`,
+      where && `AND (${where})`,
+      groupBy && `GROUP BY ${columns(groupBy)}`,
+      orderBy && `ORDER BY ${orderBy.map((name) => `${columns([name])} DESC`).join(", ")}`,
+      limit !== undefined && `LIMIT ${limit}`,
+    ]
+      .filter(Boolean)
+      .join(" ");
   });
 }
 
@@ -91,17 +109,21 @@ export async function readStats(scope: TenantScope, since: Date) {
     tenantEvents(scope, since, resourceRow, {
       select: ["blob2 AS resource_id", `${countOf(is("view"))} AS views`, unlocks, downloads],
       where: `${ON_RESOURCE} AND (${is("view")} OR ${is("unlock")} OR ${is("download")})`,
-      rest: `GROUP BY resource_id ORDER BY unlocks DESC, views DESC LIMIT ${TOP_ROWS}`,
+      groupBy: ["resource_id"],
+      orderBy: ["unlocks", "views"],
+      limit: TOP_ROWS,
     }),
     tenantEvents(scope, since, postRow, {
       select: ["blob4 AS platform", "blob5 AS post_id", "SUM(_sample_interval) AS unlocks"],
       where: `${is("unlock")} AND blob5 != ${sqlString("")}`,
-      rest: `GROUP BY platform, post_id ORDER BY unlocks DESC LIMIT ${TOP_ROWS}`,
+      groupBy: ["platform", "post_id"],
+      orderBy: ["unlocks"],
+      limit: TOP_ROWS,
     }),
     tenantEvents(scope, since, sourceRow, {
       select: ["blob3 AS source", profileViews, resourceViews, unlocks],
       where: `${is("view")} OR ${is("unlock")}`,
-      rest: "GROUP BY source",
+      groupBy: ["source"],
     }),
   ]);
   return {

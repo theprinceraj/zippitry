@@ -247,9 +247,9 @@ Creators who can't grant this can paste keys by hand instead.
   - profile views, downloads, prompt copies
   - top resources (10, by unlocks, then views); one deleted since shows as "Deleted resource"
   - top posts (10, by unlocks), with the link from `resource_posts`, or the post id when it is not linked now
-  - breakdown by source: profile views, resource views and unlocks
+  - breakdown by source: profile views, resource views and unlocks. A visitor known only by the referrer has just the view they arrive with under their platform; their later views and unlocks are under "Other or unknown", and the page says so (#130)
   - email count, from `leads` in D1
-- **`/stats` range:** the last 7, 30 (default) or 90 UTC days, today included (`?days=`). The queries (`app/server/stats.ts`) run together; each goes through `tenantEvents`, which takes a `TenantScope` and adds the tenant filter. One that fails shows as not available without hiding the rest; the email count and the share links don't need Analytics Engine.
+- **`/stats` range:** the last 7, 30 (default) or 90 UTC days, today included (`?days=`). The queries (`app/server/stats.ts`) run together; each goes through `tenantEvents`, which takes a `TenantScope`, adds the tenant filter, and takes grouping, order and limit as column names and a number, not SQL. One that fails shows as not available without hiding the rest; the email count and the share links don't need Analytics Engine.
 - **Share links:** `https://<handle>.<root>/?s=…` on `/stats` and `https://<handle>.<root>/r/<slug>?s=…` on a published resource's page in the dashboard, each with a copy button. Not shown while the workspace is suspended.
 
 **Our product analytics: PostHog Cloud**
