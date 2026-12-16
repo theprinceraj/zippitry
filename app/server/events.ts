@@ -81,6 +81,8 @@ export function trackEvent(request: Request, tenantId: string, event: TrackedEve
   try {
     const post = "post" in event ? event.post : readQuery(request).post;
     const platform = "platform" in event ? event.platform : post?.platform;
+    // A step on another platform than the post's: the id would read as that platform's.
+    const postId = post?.platform === platform ? post?.postId : undefined;
     const country = request.cf?.country;
     dataset.writeDataPoint({
       indexes: [tenantId],
@@ -89,7 +91,7 @@ export function trackEvent(request: Request, tenantId: string, event: TrackedEve
         ("resourceId" in event && event.resourceId) || "",
         sourceOf(request),
         platform ?? "",
-        post?.postId ?? "",
+        postId ?? "",
         typeof country === "string" ? country : "",
       ],
       doubles: [1],

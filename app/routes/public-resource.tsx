@@ -187,7 +187,7 @@ export default function PublicResource({ loaderData, actionData, params }: Route
       key={slug}
       view={view}
       gate={gate}
-      reportHref={`/report?resource=${slug}`}
+      reportHref={`/report?resource=${slug}${query.replace("?", "&")}`}
       onPromptCopy={() => sendVisitorEvent({ event: "prompt_copy", slug }, query)}
     />
   );
