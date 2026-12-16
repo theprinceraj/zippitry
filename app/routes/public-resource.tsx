@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { data, type HeadersFunction, redirect } from "react-router";
+import { data, redirect } from "react-router";
 
 import { GateModal } from "~/components/gates/gate-modal";
 import { EMAIL_GATE_ACTION, gateSteps, isStepAvailable } from "~/components/gates/steps";
@@ -9,6 +9,7 @@ import { siteContext } from "~/lib/site";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { leadEmailSchema } from "~/server/db/schema";
 import { shownFiles } from "~/server/downloads";
+import { logError } from "~/server/log";
 import { saveLead } from "~/server/repo/leads";
 import { getPublishedResourceBySlug } from "~/server/repo/resources";
 import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
@@ -30,7 +31,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   if (!resource) throw notFound();
   const unlocked = (await readUnlocks(request, env, tenant.id)).has(resource.id);
   const blocks = pageBlocks(resource.blocks, unlocked);
-  const files = await shownFiles(scope, db, resource.id, blocks, unlocked);
+  const { files, bundle } = await shownFiles(scope, db, resource.id, blocks, unlocked);
   // Only public fields leave the server, and gated blocks only after unlock.
   const view: ResourceViewData = {
     creator: {
@@ -44,6 +45,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     coverKey: resource.coverKey,
     blocks,
     files: files.map(({ id, name, size }) => ({ name, size, href: `/d/${id}` })),
+    bundle: bundle && { size: bundle.size, href: `/d/${bundle.id}` },
     unlocked,
   };
   // The gate modal's steps, only while locked: each gate's label and the link it opens.
@@ -123,7 +125,7 @@ export async function action({ context, request, params }: Route.ActionArgs) {
     try {
       await saveLead(scope, db, resource.id, email.data);
     } catch {
-      console.error("saving a lead failed", resource.id);
+      logError("saving a lead failed", undefined, { resourceId: resource.id });
       return fail("Your email could not be saved. Press Unlock again.", 503);
     }
   }
@@ -135,12 +137,7 @@ export async function action({ context, request, params }: Route.ActionArgs) {
 
 // Keeps the root's Vary: Cookie and adds the loader's Cache-Control (200 only: errors skip it);
 // an action's own Cache-Control (private, no-store) wins over the loader's.
-export const headers: HeadersFunction = (args) => {
-  const merged = new Headers(loaderCacheControl(args));
-  const cacheControl = args.actionHeaders.get("Cache-Control");
-  if (cacheControl) merged.set("Cache-Control", cacheControl);
-  return merged;
-};
+export const headers = loaderCacheControl;
 
 export function meta({ loaderData }: Route.MetaArgs) {
   if (!loaderData) return [{ title: "Zippitry" }];
@@ -172,5 +169,12 @@ export default function PublicResource({ loaderData, actionData, params }: Route
     />
   );
   // Keyed by slug: another resource starts with fresh steps and no reveal. The gate is inside it.
-  return <ResourceView key={params.slug} view={view} gate={gate} />;
+  return (
+    <ResourceView
+      key={params.slug}
+      view={view}
+      gate={gate}
+      reportHref={`/report?resource=${params.slug}`}
+    />
+  );
 }

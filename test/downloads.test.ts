@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { BLOCKS_MAX_DEPTH } from "~/lib/blocks";
 import { getDb } from "~/server/db/client";
 import { files, type Gate, users } from "~/server/db/schema";
-import { createFile, deleteFile, markFileReady } from "~/server/repo/files";
+import { createFile } from "~/server/repo/files";
 import {
   createResource,
   setResourceBlocks,
@@ -71,8 +71,8 @@ async function addFile(owner: Creator, resourceId: string, name = NAME, ready = 
     name,
     size: 1536,
     mime: "text/html",
+    status: ready ? "ready" : "uploading",
   });
-  if (ready) await markFileReady(owner.scope, db, id, 1536);
   return id;
 }
 
@@ -86,11 +86,13 @@ const visit = (handle: string, path: string, cookie?: string, method = "GET") =>
     headers: cookie ? { Cookie: cookie } : {},
   });
 
-// Status, body and headers of a refusal; every one must look the same.
+// Status, body and headers of a refusal; every one must look the same. Only the request id, random
+// for each request, differs.
 async function refusal(res: Response) {
   expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   expect(res.headers.get("Location")).toBeNull();
-  return { status: res.status, body: await res.text(), headers: [...res.headers] };
+  const headers = [...res.headers].filter(([name]) => name !== "x-request-id");
+  return { status: res.status, body: await res.text(), headers };
 }
 
 describe("GET /d/:fileId", () => {
@@ -153,7 +155,7 @@ describe("GET /d/:fileId", () => {
     const theirs = await resource(other.scope, "Theirs", [fileList(false)]);
     const locked = await addFile(owner, row.id);
     const removed = await addFile(owner, row.id);
-    await deleteFile(owner.scope, db, removed);
+    await db.delete(files).where(eq(files.id, removed));
     const migrating = await addFile(owner, row.id);
     await db.update(files).set({ status: "migrating" }).where(eq(files.id, migrating));
     const cookie = await cookieFor(owner, row.id);

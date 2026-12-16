@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import { BlockRenderer, type PageFile } from "~/components/blocks/block-renderer";
+import { BlockRenderer, type PageBundle, type PageFile } from "~/components/blocks/block-renderer";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 
 // Only public fields: `blocks` must already be cut to what the visitor may see (visibleBlocks),
@@ -15,22 +15,27 @@ export type ResourceViewData = {
   blocks: unknown;
   // Empty unless `blocks` shows a file list to this visitor (shownFiles).
   files: PageFile[];
+  // The zip of all files; null unless one is ready and the files are shown.
+  bundle: PageBundle | null;
   // True only when the server let gated blocks into `blocks` (the zp_u cookie covers it).
   unlocked: boolean;
 };
 
 // `<handle>.<root>/r/:slug` (SPEC §8), and the owner's preview of it on the dashboard.
-// `gate` is the gate modal, shown below the blocks while the resource is locked.
+// `gate` is the gate modal, shown below the blocks while the resource is locked. `reportHref` is
+// the report form for this resource; the preview has none.
 export function ResourceView({
   view,
   preview,
   gate,
+  reportHref,
 }: {
   view: ResourceViewData;
   preview?: boolean;
   gate?: ReactNode;
+  reportHref?: string;
 }) {
-  const { creator, profileHref, title, summary, coverKey, blocks, files, unlocked } = view;
+  const { creator, profileHref, title, summary, coverKey, blocks, files, bundle, unlocked } = view;
   // Shown locked first and unlocked now (the gate modal's post, then revalidation): reveal the
   // blocks. A page that loads unlocked does not animate.
   const [loadedLocked] = useState(!unlocked);
@@ -78,10 +83,18 @@ export function ResourceView({
           />
         )}
         <div className={`mt-6 ${unlocked && loadedLocked ? "motion-safe:animate-unlock" : ""}`}>
-          <BlockRenderer blocks={blocks} showGated={unlocked} files={files} />
+          <BlockRenderer blocks={blocks} showGated={unlocked} files={files} bundle={bundle} />
         </div>
         {gate}
       </article>
+      {reportHref && (
+        <footer className="mt-12 text-center">
+          {/* A plain link: the form's Turnstile script stays out of this page (ADR-0004). */}
+          <a href={reportHref} rel="nofollow" className="text-xs text-muted underline">
+            Report this resource
+          </a>
+        </footer>
+      )}
     </main>
   );
 }
