@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, like, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, like, lt, ne, sql } from "drizzle-orm";
 
 import { cleanDisplayName } from "../../lib/profile";
 import { SLUG_MAX, slugCandidate, slugify } from "../../lib/slug";
@@ -11,6 +11,7 @@ import {
   resourcePosts,
   resources,
   resourceUpdateSchema,
+  SUSPENDABLE_RESOURCE_STATUSES,
 } from "../db/schema";
 import { scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
@@ -144,7 +145,7 @@ export async function updateResource(
   scope: TenantScope,
   db: Db,
   id: string,
-  set: Omit<ResourceUpdate, "status">,
+  set: Omit<ResourceUpdate, "status" | "suspendedFrom">,
 ) {
   const [row] = await resourceRows
     .update(scope, db, set, eq(resources.id, id))
@@ -166,38 +167,40 @@ export async function setResourceStatus(
     scope,
     db,
     { status },
-    and(eq(resources.id, id), inArray(resources.status, ["draft", "published"])),
+    and(eq(resources.id, id), inArray(resources.status, SUSPENDABLE_RESOURCE_STATUSES)),
   );
   return row;
 }
 
 // A hard delete (resources have no deleted_at); returns the deleted row, or undefined. In the
 // same batch (one transaction; foreign keys have no cascades, SPEC §5) its post links go too, and
-// its leads and reports are kept, detached, with the title it has now.
+// its leads and reports are kept, detached, with the title it has now. A suspended resource is not
+// deleted, nor anything of it: its creator could otherwise create it again, published.
 export async function deleteResource(scope: TenantScope, db: Db, id: string) {
   const tenantId = scopeTenantId(scope);
   if (tenantId === null) throw new TypeError("delete needs a tenant scope");
-  const title = db
-    .select({ title: resources.title })
-    .from(resources)
-    .where(and(eq(resources.tenantId, tenantId), eq(resources.id, id)));
+  const deletable = and(
+    eq(resources.tenantId, tenantId),
+    eq(resources.id, id),
+    ne(resources.status, "suspended"),
+  );
+  const title = db.select({ title: resources.title }).from(resources).where(deletable);
   const detached = { resourceId: null, resourceTitle: sql`(${title})` };
   const [, , , rows] = await db.batch([
     db
       .update(leads)
       .set(detached)
-      .where(and(eq(leads.tenantId, tenantId), eq(leads.resourceId, id))),
+      .where(and(eq(leads.tenantId, tenantId), eq(leads.resourceId, id), exists(title))),
     db
       .update(reports)
       .set(detached)
-      .where(and(eq(reports.tenantId, tenantId), eq(reports.resourceId, id))),
+      .where(and(eq(reports.tenantId, tenantId), eq(reports.resourceId, id), exists(title))),
     db
       .delete(resourcePosts)
-      .where(and(eq(resourcePosts.tenantId, tenantId), eq(resourcePosts.resourceId, id))),
-    db
-      .delete(resources)
-      .where(and(eq(resources.tenantId, tenantId), eq(resources.id, id)))
-      .returning(),
+      .where(
+        and(eq(resourcePosts.tenantId, tenantId), eq(resourcePosts.resourceId, id), exists(title)),
+      ),
+    db.delete(resources).where(deletable).returning(),
   ]);
   return rows[0];
 }
