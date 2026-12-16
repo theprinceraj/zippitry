@@ -66,7 +66,7 @@ import type { Route } from "./+types/resource";
 
 const SUMMARY_MAX = 300;
 const SORT_MAX = 9999;
-const SUSPENDED = "This resource is suspended by Zippitry, so it cannot be published.";
+const SUSPENDED = "This resource is suspended by Zippitry, so it cannot be published or deleted.";
 
 // What a creator may change here; status, blocks and gates are never read from this form.
 const metadataSchema = z.object({
@@ -183,6 +183,8 @@ export async function action(args: Route.ActionArgs) {
   };
   const intent = field("intent");
   if (intent === "delete") {
+    // Checked before its files go; deleteResource checks again.
+    if (resource.status === "suspended") return fail(409, { form: SUSPENDED }, valuesOf(resource));
     await removeResourceFiles(env, scope, db, resource.id);
     const row = await deleteResource(scope, db, resource.id);
     if (!row) throw notFound();
@@ -511,19 +513,21 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             posts={loaderData.posts}
             error={errors.post}
           />
-          <details>
-            <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
-            <Form method="post" className="mt-2 grid justify-items-start gap-2">
-              <input type="hidden" name="intent" value="delete" />
-              <p className="text-sm text-muted">
-                This deletes the resource, its cover, its files and its post links for good. It
-                cannot be undone. Emails collected by its email gate are kept, with its title.
-              </p>
-              <Button type="submit" variant="secondary">
-                Yes, delete it
-              </Button>
-            </Form>
-          </details>
+          {status !== "suspended" && (
+            <details>
+              <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
+              <Form method="post" className="mt-2 grid justify-items-start gap-2">
+                <input type="hidden" name="intent" value="delete" />
+                <p className="text-sm text-muted">
+                  This deletes the resource, its cover, its files and its post links for good. It
+                  cannot be undone. Emails collected by its email gate are kept, with its title.
+                </p>
+                <Button type="submit" variant="secondary">
+                  Yes, delete it
+                </Button>
+              </Form>
+            </details>
+          )}
         </fieldset>
       </Card>
     </main>

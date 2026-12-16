@@ -66,6 +66,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "flag", "complaint", "ticket".
 - Resolved ambiguity: deleting a resource keeps its reports, detached and with the resource's title at that moment, as with leads (#42).
 
+## Suspension
+- Definition: an admin's reversible takedown of a workspace or one resource (`status = 'suspended'`), recorded in `admin_audit`. A restore ends it.
+- Boundary: only an admin lifts it; the creator can neither publish nor delete what is suspended.
+- Avoid: "ban", "block", "delete".
+- Resolved ambiguity: restoring a resource returns it to the status it was suspended from, so a draft stays a draft (#43).
+
 ## Lock badge
 - Definition: the "Locked" marker on a resource card on a creator's profile, shown when the resource has at least one gate.
 - Boundary: says the resource has gates, not whether this visitor has unlocked it; the profile is the same for every visitor.
