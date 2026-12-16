@@ -38,10 +38,32 @@
   ],
   "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
   // Rate limits (app/server/rate-limit.ts): FORM_LIMITER for forms visitors post, per network;
-  // UPLOAD_LIMITER for starting uploads, per workspace. A namespace_id is unique on the account.
+  // UPLOAD_LIMITER for starting uploads, per workspace; NETWORK_LIMITER_<a minute> for public
+  // routes, per network (the table in app/server/public-limits.tsx). A namespace_id is unique on
+  // the account.
   "ratelimits": [
     { "name": "FORM_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
     { "name": "UPLOAD_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
+    {
+      "name": "NETWORK_LIMITER_30",
+      "namespace_id": "1003",
+      "simple": { "limit": 30, "period": 60 },
+    },
+    {
+      "name": "NETWORK_LIMITER_120",
+      "namespace_id": "1004",
+      "simple": { "limit": 120, "period": 60 },
+    },
+    {
+      "name": "NETWORK_LIMITER_600",
+      "namespace_id": "1005",
+      "simple": { "limit": 600, "period": 60 },
+    },
+    {
+      "name": "NETWORK_LIMITER_3000",
+      "namespace_id": "1006",
+      "simple": { "limit": 3000, "period": 60 },
+    },
   ],
   "env": {
     // Worker zippitry-staging: `main` deploys here; PR previews are versions of it, so they share these bindings.
@@ -80,6 +102,26 @@
           "namespace_id": "2002",
           "simple": { "limit": 120, "period": 60 },
         },
+        {
+          "name": "NETWORK_LIMITER_30",
+          "namespace_id": "2003",
+          "simple": { "limit": 30, "period": 60 },
+        },
+        {
+          "name": "NETWORK_LIMITER_120",
+          "namespace_id": "2004",
+          "simple": { "limit": 120, "period": 60 },
+        },
+        {
+          "name": "NETWORK_LIMITER_600",
+          "namespace_id": "2005",
+          "simple": { "limit": 600, "period": 60 },
+        },
+        {
+          "name": "NETWORK_LIMITER_3000",
+          "namespace_id": "2006",
+          "simple": { "limit": 3000, "period": 60 },
+        },
       ],
       // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 3 * * *"] },
@@ -113,6 +155,26 @@
           "name": "UPLOAD_LIMITER",
           "namespace_id": "3002",
           "simple": { "limit": 120, "period": 60 },
+        },
+        {
+          "name": "NETWORK_LIMITER_30",
+          "namespace_id": "3003",
+          "simple": { "limit": 30, "period": 60 },
+        },
+        {
+          "name": "NETWORK_LIMITER_120",
+          "namespace_id": "3004",
+          "simple": { "limit": 120, "period": 60 },
+        },
+        {
+          "name": "NETWORK_LIMITER_600",
+          "namespace_id": "3005",
+          "simple": { "limit": 600, "period": 60 },
+        },
+        {
+          "name": "NETWORK_LIMITER_3000",
+          "namespace_id": "3006",
+          "simple": { "limit": 3000, "period": 60 },
         },
       ],
       // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
