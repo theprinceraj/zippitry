@@ -174,18 +174,23 @@ describe("<handle>.<root>/ profile", () => {
     const { handle, scope } = await creator();
     await resource(scope, "My Guide");
     const batch = vi.spyOn(env.DB, "batch");
+    const prepare = vi.spyOn(env.DB, "prepare");
     try {
       for (const path of ["/", "/r/my-guide"]) {
         await env.KV.delete(`tenant-by-handle:${handle}`);
         for (let visits = 1; visits <= 2; visits++) {
           batch.mockClear();
+          prepare.mockClear();
           expect((await visit(handle, path)).status).toBe(200);
           expect(batch).toHaveBeenCalledTimes(1);
+          // Both statements went in that batch; nothing ran on its own.
+          expect(prepare).toHaveBeenCalledTimes(2);
           await handleCacheEntry(handle);
         }
       }
     } finally {
       batch.mockRestore();
+      prepare.mockRestore();
     }
   });
 

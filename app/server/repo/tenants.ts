@@ -32,7 +32,8 @@ async function bestEffort(action: string, op: Promise<unknown>) {
   }
 }
 
-const forget = (ctx: Ctx, ...handles: string[]) =>
+// For every change of a handle or a status, once it is committed.
+export const forgetHandles = (ctx: Ctx, ...handles: string[]) =>
   bestEffort("delete", Promise.all(handles.map((h) => ctx.kv.delete(cacheKey(h)))));
 
 // What a creator page reads along with its tenant: a statement for the scope it is given.
@@ -41,6 +42,7 @@ export type PageQuery<Row> = (scope: TenantScope | HandleScope, db: Db) => State
 type CreatorSite<Row> = TenantRef & {
   // Missing only when the cache already says the workspace is not active.
   tenant?: typeof tenants.$inferSelect;
+  // Empty unless the workspace is active.
   rows: Row[];
 };
 
@@ -81,7 +83,8 @@ export async function findTenantByHandle<Row = never>(
   }
   // A stale cache entry can still point at a tenant that renamed away.
   if (!tenant || tenant.handle !== handle.toLowerCase()) return null;
-  return { id: tenant.id, status: tenant.status, tenant, rows };
+  const { id, status } = tenant;
+  return { id, status, tenant, rows: status === "active" ? rows : [] };
 }
 
 // The id of the workspace `userId` owns, or null. Not scoped: like the handle lookup, this is
@@ -125,7 +128,7 @@ export async function createTenant(
       throw uniqueConflict(error) ?? error;
     });
   // Drop a cached "unknown handle" so the new site is reachable at once.
-  await forget(ctx, row.handle);
+  await forgetHandles(ctx, row.handle);
   return row;
 }
 
@@ -144,6 +147,6 @@ export async function updateTenant(
     throw uniqueConflict(error) ?? error;
   });
   // Handle or status changes must show on the public site now, not after the TTL.
-  if (before && row) await forget(ctx, before.handle, row.handle);
+  if (before && row) await forgetHandles(ctx, before.handle, row.handle);
   return row;
 }

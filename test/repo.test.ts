@@ -284,6 +284,20 @@ describe("tenants repo", () => {
         expect(prepare).toHaveBeenCalledTimes(2);
         await handleCacheEntry("one-trip");
       }
+      // Suspended or deleted behind the cache's back: its rows are dropped, cached or not.
+      for (const status of ["suspended", "deleted"]) {
+        await env.DB.prepare("UPDATE tenants SET status = ? WHERE id = ?")
+          .bind(status, tenant.id)
+          .run();
+        await env.KV.put(
+          "tenant-by-handle:one-trip",
+          JSON.stringify({ ref: { id: tenant.id, status: "active" } }),
+        );
+        expect(await lookup()).toMatchObject({ status, rows: [] });
+        await env.KV.delete("tenant-by-handle:one-trip");
+        expect(await lookup()).toMatchObject({ status, rows: [] });
+        await handleCacheEntry("one-trip");
+      }
       batch.mockClear();
       await env.KV.put("tenant-by-handle:one-trip", JSON.stringify({ ref: null }));
       expect(await lookup()).toBeNull();

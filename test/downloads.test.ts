@@ -19,6 +19,8 @@ import { startSession } from "~/server/session";
 import { unlockCookie } from "~/server/unlock";
 import { attachmentDisposition, trialDownloadUrl } from "~/server/uploads";
 
+import { handleCacheEntry } from "./handle-cache";
+
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
 const APP = "http://app.localhost";
@@ -204,6 +206,7 @@ describe("GET /d/:fileId", () => {
     expect((await refusal(await visit("no-such-one", `/d/${id}`, cookie))).status).toBe(404);
     await updateTenant(owner.scope, ctx, { status: "suspended" });
     expect((await refusal(await visit(owner.handle, `/d/${id}`, cookie))).status).toBe(451);
+    await handleCacheEntry(owner.handle);
     await updateTenant(owner.scope, ctx, { status: "deleted" });
     expect((await refusal(await visit(owner.handle, `/d/${id}`, cookie))).status).toBe(404);
   });

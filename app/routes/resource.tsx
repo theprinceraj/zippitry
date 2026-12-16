@@ -60,13 +60,13 @@ import {
 } from "~/server/repo/resource-posts";
 import type { TenantScope } from "~/server/repo/scope";
 import { requireWorkspace } from "~/server/session";
-import { removeResourceFiles } from "~/server/uploads";
+import { processDueDeletions } from "~/server/uploads";
 
 import type { Route } from "./+types/resource";
 
 const SUMMARY_MAX = 300;
 const SORT_MAX = 9999;
-const SUSPENDED = "This resource is suspended by Zippitry, so it cannot be published.";
+const SUSPENDED = "This resource is suspended by Zippitry, so it cannot be published or deleted.";
 
 // What a creator may change here; status, blocks and gates are never read from this form.
 const metadataSchema = z.object({
@@ -183,9 +183,13 @@ export async function action(args: Route.ActionArgs) {
   };
   const intent = field("intent");
   if (intent === "delete") {
-    await removeResourceFiles(env, scope, db, resource.id);
     const row = await deleteResource(scope, db, resource.id);
-    if (!row) throw notFound();
+    if (!row) {
+      const current = await getResource(scope, db, resource.id);
+      if (!current) throw notFound();
+      return fail(409, { form: SUSPENDED }, valuesOf(current));
+    }
+    await processDueDeletions(env, scope, db);
     if (row.coverKey) await deleteImage(env, row.coverKey);
     return redirect("/");
   }
@@ -301,7 +305,10 @@ export async function action(args: Route.ActionArgs) {
     if (!(error instanceof SlugTakenError)) throw error;
     return fail(409, { slug: "Another of your resources uses that slug." }, values);
   }
-  if (!row) throw notFound();
+  if (!row) {
+    if (!(await getResource(scope, db, resource.id))) throw notFound();
+    return fail(409, { slug: "The slug cannot be changed while this is suspended." }, values);
+  }
   return saved(row);
 }
 
@@ -511,19 +518,21 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             posts={loaderData.posts}
             error={errors.post}
           />
-          <details>
-            <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
-            <Form method="post" className="mt-2 grid justify-items-start gap-2">
-              <input type="hidden" name="intent" value="delete" />
-              <p className="text-sm text-muted">
-                This deletes the resource, its cover, its files and its post links for good. It
-                cannot be undone. Emails collected by its email gate are kept, with its title.
-              </p>
-              <Button type="submit" variant="secondary">
-                Yes, delete it
-              </Button>
-            </Form>
-          </details>
+          {status !== "suspended" && (
+            <details>
+              <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
+              <Form method="post" className="mt-2 grid justify-items-start gap-2">
+                <input type="hidden" name="intent" value="delete" />
+                <p className="text-sm text-muted">
+                  This deletes the resource, its cover, its files and its post links for good. It
+                  cannot be undone. Emails collected by its email gate are kept, with its title.
+                </p>
+                <Button type="submit" variant="secondary">
+                  Yes, delete it
+                </Button>
+              </Form>
+            </details>
+          )}
         </fieldset>
       </Card>
     </main>
