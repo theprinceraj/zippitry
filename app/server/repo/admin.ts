@@ -150,7 +150,8 @@ const auditRow = (by: By, action: AuditAction, targetType: AuditTarget, targetId
 });
 
 // Suspends or restores a workspace; false when it was not in the state this changes. Suspending it
-// from a report (`reportId`, ignored unless it is about this workspace) marks that report actioned.
+// from a report (`reportId`, ignored unless it is about this workspace) marks that report
+// actioned, also one dismissed before.
 export async function setTenantSuspended(
   scope: PlatformScope,
   ctx: Ctx,
@@ -185,7 +186,7 @@ export async function setTenantSuspended(
         and(
           eq(reports.id, suspend && reportId ? reportId : ""),
           eq(reports.tenantId, tenantId),
-          eq(reports.status, "open"),
+          ne(reports.status, "actioned"),
           exists(db.select({ id: tenants.id }).from(tenants).where(target)),
         ),
       ),
@@ -237,7 +238,7 @@ export async function setResourceSuspended(
         and(
           eq(reports.id, suspend && reportId ? reportId : ""),
           eq(reports.resourceId, resourceId),
-          eq(reports.status, "open"),
+          ne(reports.status, "actioned"),
           exists(db.select({ id: resources.id }).from(resources).where(target)),
         ),
       ),

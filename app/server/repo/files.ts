@@ -188,6 +188,11 @@ function tenantIdOf(scope: TenantScope) {
   return id;
 }
 
+// How long after signing an upload may still write its object: the URL's TTL plus a wide margin,
+// because R2 checks the expiry when a PUT starts and a slow one ends later. Until then a removed
+// file keeps its reservation, and an unconfirmed upload is not swept.
+export const UPLOAD_GRACE_MS = 60 * 60 * 1000;
+
 // D1 allows 100 bound parameters per query; releasing a batch binds each id twice.
 export const DELETION_BATCH_SIZE = 25;
 
@@ -205,7 +210,7 @@ export async function queueDeletions(
 }
 
 // Its two statements, to run in one batch.
-function deletionMoves(scope: Scope, db: Db, graceMs: number, filter: SQL | undefined) {
+export function deletionMoves(scope: Scope, db: Db, graceMs: number, filter: SQL | undefined) {
   const tenantId = scopeTenantId(scope);
   const where = and(
     tenantId === null ? undefined : eq(files.tenantId, tenantId),
@@ -241,13 +246,6 @@ export const queueFileDeletion = (scope: TenantScope, db: Db, id: string, graceM
 // The same, but only while it is still `uploading`.
 export const queueUploadDeletion = (scope: TenantScope, db: Db, id: string, graceMs: number) =>
   queueDeletions(scope, db, graceMs, and(eq(files.id, id), eq(files.status, "uploading")));
-
-export const queueResourceFileDeletions = (
-  scope: TenantScope,
-  db: Db,
-  resourceId: string,
-  graceMs: number,
-) => queueDeletions(scope, db, graceMs, eq(files.resourceId, resourceId));
 
 // One batch of the scope's uploads still `uploading` `graceMs` after they were signed.
 export function queueStaleUploads(scope: Scope, db: Db, now: number, graceMs: number) {

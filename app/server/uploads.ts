@@ -27,10 +27,10 @@ import {
   listDueDeletions,
   postponeDeletions,
   queueFileDeletion,
-  queueResourceFileDeletions,
   queueStaleUploads,
   queueUploadDeletion,
   reserveTrialFile,
+  UPLOAD_GRACE_MS,
 } from "./repo/files";
 import { PLATFORM_SCOPE, type Scope, scopeTenantId, type TenantScope } from "./repo/scope";
 
@@ -49,10 +49,7 @@ declare global {
 export const TRIAL_QUOTA_BYTES = 50 * 1024 * 1024;
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 export const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
-// How long after signing an upload may still write its object: the URL's TTL plus a wide margin,
-// because R2 checks the expiry when a PUT starts and a slow one ends later. Until then a removed
-// file keeps its reservation, and an unconfirmed upload is not swept.
-export const UPLOAD_GRACE_MS = 60 * 60 * 1000;
+export { UPLOAD_GRACE_MS };
 // D1 allows 1,000 queries per Worker invocation (a db.batch counts as one). A deletion batch
 // takes 2, a batch of stale uploads 1, so a request spends at most 5 on them, the cron 300.
 export const REQUEST_BATCHES = 2;
@@ -423,17 +420,6 @@ export async function removeTrialFile(
   await queueFileDeletion(scope, db, fileId, UPLOAD_GRACE_MS);
   await processDueDeletions(env, scope, db);
   return { ok: true };
-}
-
-// Before a resource is deleted: its files go too (the foreign key would refuse otherwise).
-export async function removeResourceFiles(
-  env: TrialEnv,
-  scope: TenantScope,
-  db: Db,
-  resourceId: string,
-) {
-  await queueResourceFileDeletions(scope, db, resourceId, UPLOAD_GRACE_MS);
-  await processDueDeletions(env, scope, db);
 }
 
 // The daily sweep (workers/app.ts, SPEC §6.2): carries out due deletions, then queues uploads never
