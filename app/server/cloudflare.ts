@@ -35,9 +35,8 @@ const CF_API = "https://api.cloudflare.com/client/v4";
 const SCOPES = ["account-settings.read", "workers-r2.write", "account-api-tokens.write"];
 // "Workers R2 Storage Bucket Item Write" (ADR-0002).
 const BUCKET_ITEM_WRITE = "2efd5506f9c8494dacb1fa10a3e7d5b6";
-// R2's error codes: no R2 subscription on the account, and a bucket name it already has.
+// R2's error code for an account without an R2 subscription.
 const R2_NOT_ENTITLED = 10042;
-const R2_BUCKET_CONFLICT = 10073;
 // Counted from the start of the callback. Once the creator closes the tab the Worker has 30 s
 // left at most, so connecting stops early enough to undo it and then revoke the grant.
 const CONNECT_MS = 17_000;
@@ -227,17 +226,19 @@ async function setCors(api: Api, bucketPath: string, origin: string, isNew: bool
 }
 
 // Deletes what a failed run made. `id` undefined: the answer that had it was lost, so the key is
-// looked up by its name, which is unique. False when something may be left.
+// looked up by its name, which is unique. False when something may be left: also when a lost
+// answer's key or bucket is not there, because Cloudflare may still be making it.
 async function undoConnect(
   api: Api,
   account: string,
-  made: { bucketPath?: string; key?: { name: string; id?: string } },
+  made: { bucket?: { path: string; confirmed: boolean }; key?: { name: string; id?: string } },
 ): Promise<boolean> {
-  const remove = async (path: string) => {
+  const remove = async (path: string, confirmed: boolean) => {
     const res = await api("DELETE", path);
-    if (!res.ok && res.status !== 404) throw new Error(`delete answered ${res.status}`);
+    if (res.ok || (confirmed && res.status === 404)) return;
+    throw new Error(`delete answered ${res.status}`);
   };
-  const { bucketPath, key } = made;
+  const { bucket, key } = made;
   let clean = true;
   const attempt = async (step: () => Promise<void>) => {
     try {
@@ -256,10 +257,11 @@ async function undoConnect(
         const keys = parseResult(tokenListSchema, "list keys", listed);
         id = keys.find(({ name }) => name === key.name)?.id;
       }
-      if (id) await remove(`${account}/tokens/${id}`);
+      if (!id) throw new Error("the key whose answer was lost is not listed");
+      await remove(`${account}/tokens/${id}`, true);
     });
   }
-  if (bucketPath) await attempt(() => remove(bucketPath));
+  if (bucket) await attempt(() => remove(bucket.path, bucket.confirmed));
   return clean;
 }
 
@@ -292,15 +294,25 @@ async function connectAccount(
   const account = `/accounts/${accountId}`;
   const bucketPath = `${account}/r2/buckets/${bucket}`;
   const made: Parameters<typeof undoConnect>[2] = {};
+  let unsure = false;
   try {
-    // Only a new bucket, whose name is random, is ever deleted; a saved one may hold files.
-    if (!saved) made.bucketPath = bucketPath;
-    const created = await api("POST", `${account}/r2/buckets`, { name: bucket });
-    if (refusedOutright(created)) made.bucketPath = undefined;
-    if (!created.ok && !(saved && created.codes.includes(R2_BUCKET_CONFLICT))) {
-      throw stepError("create bucket", created, "missing_r2_role");
+    let exists = false;
+    if (saved) {
+      const found = await api("GET", bucketPath);
+      if (!found.ok && found.status !== 404) {
+        throw stepError("read bucket", found, "missing_r2_role");
+      }
+      exists = found.ok;
     }
-    await setCors(api, bucketPath, origin, created.ok);
+    if (!exists) {
+      // Only a new bucket, whose name is random, is ever deleted; a saved one may hold files.
+      if (!saved) made.bucket = { path: bucketPath, confirmed: false };
+      const created = await api("POST", `${account}/r2/buckets`, { name: bucket });
+      if (refusedOutright(created)) made.bucket = undefined;
+      if (!created.ok) throw stepError("create bucket", created, "missing_r2_role");
+      if (made.bucket) made.bucket.confirmed = true;
+    }
+    await setCors(api, bucketPath, origin, !exists);
 
     const key: { name: string; id?: string } = {
       name: `zippitry-key-${bucket}-${crypto.randomUUID().slice(0, 8)}`,
@@ -327,11 +339,23 @@ async function connectAccount(
     const signer = bucketSigner(accountId, bucket, keys);
     const problem = await probeBucket(signer, startedAt + CONNECT_MS);
     if (problem) throw new ConnectError("probe_failed", new Error(`probe: ${problem}`));
-    if (!(await saveConnection(env, scope, db, keys, current))) throw new ConnectError("changed");
+    let stored: boolean;
+    try {
+      stored = await saveConnection(env, scope, db, keys, current);
+    } catch (error) {
+      // Only the answer may be lost. What a saved connection uses must not be deleted, so nothing
+      // is undone while that is not known.
+      unsure = true;
+      stored = (await getStorageConn(scope, db))?.accessKeyId === id;
+      unsure = false;
+      if (!stored) throw error;
+    }
+    if (!stored) throw new ConnectError("changed");
   } catch (error) {
     const failure =
       error instanceof ConnectError ? error : new ConnectError("provider_failed", error);
-    failure.leftover = !(await undoConnect(apiWith(token, startedAt + UNDO_MS), account, made));
+    failure.leftover =
+      unsure || !(await undoConnect(apiWith(token, startedAt + UNDO_MS), account, made));
     throw failure;
   }
 }

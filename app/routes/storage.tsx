@@ -275,7 +275,7 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
         <p className="mt-2 text-sm">{used}</p>
         <progress
           aria-label="Trial storage used"
-          className="mt-2 h-2 w-full accent-accent"
+          className="mt-2 h-2 w-full appearance-none overflow-hidden rounded-full bg-subtle [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-subtle [&::-webkit-progress-value]:bg-accent"
           value={loaderData.trialBytesUsed}
           max={loaderData.trialQuota}
         />
