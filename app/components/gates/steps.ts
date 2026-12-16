@@ -53,12 +53,14 @@ export function gateStep(gate: Gate): GateStep {
   return { type: "link", label, href };
 }
 
-// The resource's steps. Asking for the email twice adds nothing, so only the first email gate
-// makes a step; the modal and the action share this list, so their step numbers agree.
-export function gateSteps(gates: Gate[]): GateStep[] {
+// The gates that make a step. Asking for the email twice adds nothing, so only the first email gate
+// does; the modal, its action and `/api/e` share this list, so their step numbers agree.
+export function stepGates(gates: Gate[]): Gate[] {
   const firstEmail = gates.findIndex((gate) => gate.type === "email");
-  return gates.filter((gate, i) => gate.type !== "email" || i === firstEmail).map(gateStep);
+  return gates.filter((gate, i) => gate.type !== "email" || i === firstEmail);
 }
+
+export const gateSteps = (gates: Gate[]): GateStep[] => stepGates(gates).map(gateStep);
 
 // A step that cannot be completed keeps the resource locked.
 export const isStepAvailable = (step: GateStep, turnstile: boolean) =>

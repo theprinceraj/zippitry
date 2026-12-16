@@ -5,6 +5,7 @@ import { data, redirect } from "react-router";
 import { parsePostUrl, POST_MATCH_ACTION } from "~/lib/post-url";
 
 import { creatorTenant } from "./creator";
+import { carriedQuery, trackEvent } from "./events";
 import { clientNetwork, isRateLimited } from "./rate-limit";
 import { findPublishedResourceByPost } from "./repo/resource-posts";
 import { getSuggestedResource } from "./repo/resources";
@@ -13,6 +14,9 @@ import { verifyTurnstile } from "./turnstile";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 type MatchFailure = { error: string; suggestion: { title: string; href: string } | null };
+
+const fail = (error: string, status: number, suggestion: MatchFailure["suggestion"] = null) =>
+  data<MatchFailure>({ error, suggestion }, { status, headers: NO_STORE });
 
 // 303 to the published resource the pasted post belongs to, or a message. A post linked to a
 // draft or suspended resource answers exactly like an unknown one, so it does not leak.
@@ -23,8 +27,6 @@ export async function matchPost(request: Request, handle: string) {
     throw new Response("Forbidden", { status: 403 });
   }
   const { tenant, scope, db } = await creatorTenant(handle);
-  const fail = (error: string, status: number, suggestion: MatchFailure["suggestion"] = null) =>
-    data<MatchFailure>({ error, suggestion }, { status, headers: NO_STORE });
 
   if (await isRateLimited(env.FORM_LIMITER, `match:${tenant.id}:${clientNetwork(request)}`)) {
     return fail("Too many tries. Wait a minute, then try again.", 429);
@@ -50,11 +52,18 @@ export async function matchPost(request: Request, handle: string) {
     return fail("The bot check could not run. Wait a moment, then try again.", 503);
   }
   const match = await findPublishedResourceByPost(scope, db, post);
-  if (match) return redirect(`/r/${match.slug}`, { status: 303, headers: NO_STORE });
+  if (match) {
+    trackEvent(request, tenant.id, { event: "match_success", resourceId: match.id, post });
+    const href = `/r/${match.slug}${carriedQuery(request, post)}`;
+    return redirect(href, { status: 303, headers: NO_STORE });
+  }
+  trackEvent(request, tenant.id, { event: "match_fail", post });
   const suggested = await getSuggestedResource(scope, db);
   return fail(
     "We couldn't find a resource for that post.",
     404,
-    suggested ? { title: suggested.title, href: `/r/${suggested.slug}` } : null,
+    suggested
+      ? { title: suggested.title, href: `/r/${suggested.slug}${carriedQuery(request)}` }
+      : null,
   );
 }
