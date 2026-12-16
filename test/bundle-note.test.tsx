@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
-import { BundleNote } from "~/components/editor/bundle-status";
+import { BundleNote, keptFailure } from "~/components/editor/bundle-status";
 import type { BundleInfo } from "~/components/editor/files-context";
 
 const note = (status: BundleInfo["status"], failure: string | null = null) =>
@@ -36,4 +36,23 @@ it("gives the reason and a Retry button only while the zip is missing", () => {
   for (const status of ["none", "building", "ready"] as const) {
     expect(note(status, "No room.")).not.toContain("No room.");
   }
+});
+
+it("drops a 409 once another tab is preparing the zip, so this tab builds when it is wanted again", () => {
+  const conflict = { files: "a,b", message: "Another tab.", conflict: true };
+  expect(keptFailure(conflict, "a,b", "wanted")).toBe(conflict);
+  for (const status of ["building", "ready", "none"] as const) {
+    expect(keptFailure(conflict, "a,b", status)).toBeNull();
+  }
+  // Wanted again after the other tab closed: nothing left to hold the build back.
+  expect(keptFailure(keptFailure(conflict, "a,b", "building"), "a,b", "wanted")).toBeNull();
+});
+
+it("keeps a real failure for its files, whatever the status, so it never retries in a loop", () => {
+  const real = { files: "a,b", message: "No room.", conflict: false };
+  for (const status of ["wanted", "building", "ready", "none"] as const) {
+    expect(keptFailure(real, "a,b", status)).toBe(real);
+  }
+  expect(keptFailure(real, "a,b,c", "wanted")).toBeNull();
+  expect(keptFailure(null, "a,b", "wanted")).toBeNull();
 });
