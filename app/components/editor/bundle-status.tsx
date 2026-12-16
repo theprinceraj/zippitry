@@ -20,7 +20,8 @@ type Failure = { files: string; message: string; conflict: boolean };
 // is preparing the zip (409) once the status says so: when that tab is closed the status returns
 // to "wanted" and this one builds. Any other failure stays until a reload, a file change or Retry.
 export function keptFailure(failure: Failure | null, files: string, status: BundleInfo["status"]) {
-  if (failure && (failure.files !== files || (failure.conflict && status !== "wanted"))) return null;
+  if (failure && (failure.files !== files || (failure.conflict && status !== "wanted")))
+    return null;
   return failure;
 }
 
