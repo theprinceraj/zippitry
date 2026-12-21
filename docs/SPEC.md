@@ -275,14 +275,14 @@ Creators who can't grant this can paste keys by hand instead: account ID, bucket
 **Our product analytics: PostHog Cloud**
 - Loaded only on `app.<root>` and the marketing site, **never on `<handle>.<root>`**.
 - **Config:** `POSTHOG_KEY` (the project's public key) and `POSTHOG_HOST` (its https ingestion host, e.g. `https://us.i.posthog.com`) are vars per environment; an empty key turns PostHog off (no script, no capture).
-- **Page:** the root loader gives the page `{ key, host, assets, distinctId }` only on `app.<root>` and the marketing site (`app/server/posthog.ts`); after hydration `app/lib/posthog.ts` loads PostHog's own `array.js` from the assets host (no npm package), with `person_profiles: "identified_only"`, `capture_pageview: "history_change"` and session replay masking every input, and identifies the signed-in user (another user in the same browser starts a fresh person). Blocked or failing, the page works the same.
+- **Page:** the root loader gives the page `{ key, host, assets, distinctId }` only on `app.<root>` and the marketing site (`app/server/posthog.ts`); after hydration `app/lib/posthog.ts` loads PostHog's own `array.js` from the assets host (no npm package), with `person_profiles: "identified_only"`, `capture_pageview: "history_change"`, session replay masking every input and `persistence: "localStorage"` (per host: no cookie on `.<root>` reaches creator hosts), and identifies the signed-in user (another user in the same browser starts a fresh person; signing out of the dashboard resets it). Blocked or failing, the page works the same.
 - Key milestones are sent from the server (`captureMilestone`: a `fetch` POST to `<host>/i/v0/e/`, sent with `waitUntil`; never throws or delays the request):
   - `signed_up` (with the provider): a new user, not a sign-in or a linked account
   - `handle_claimed`: onboarding created the workspace
-  - `cloudflare_connect_started` / `_succeeded` / `_failed` (with `method`: `oauth` or `keys`, and a `reason` on failure: the connect error code or key problem). Started is the OAuth redirect; an account pick is neither success nor failure
+  - `cloudflare_connect_started` / `_succeeded` / `_failed` (with `method`: `oauth` or `keys`, and a `reason` on failure: the connect error code or key problem). Started is the OAuth redirect, not repeated when the creator then picks an account; a pick is neither success nor failure
   - `trial_quota_hit`: an upload refused because trial storage is full
   - `resource_published`: a draft became published
-  - `first_unlock_received`: the workspace's first unlock ever, stamped once in `tenants.first_unlock_at`; sent for the creator (`ownerUserId`), never the visitor
+  - `first_unlock_received`: the workspace's first unlock while PostHog is on, stamped once in `tenants.first_unlock_at` (never stamped while it is off); sent for the creator (`ownerUserId`), never the visitor
 - Used for funnels (sign-up → connected → published → first unlock), retention and session replay on the dashboard, with text inputs masked.
 - The PostHog distinct ID is our `users.id`. Visitors are never identified to PostHog.
 

@@ -49,13 +49,13 @@ export const links: Route.LinksFunction = () => [
 // After hydration, on app.<root> and the marketing site only (SPEC §8a). A lazy import: creator
 // pages never name or fetch the module. Primitives as deps: the client object is new every load.
 function usePostHog(client: PostHogClient | null) {
-  const { key = "", host = "", assets = "", distinctId = null } = client ?? {};
+  const { key = "", host = "", assets = "", distinctId = null, dashboard = false } = client ?? {};
   useEffect(() => {
     if (!key) return;
     void import("./lib/posthog").then(({ startPostHog }) =>
-      startPostHog({ key, host, assets, distinctId }),
+      startPostHog({ key, host, assets, distinctId, dashboard }),
     );
-  }, [key, host, assets, distinctId]);
+  }, [key, host, assets, distinctId, dashboard]);
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {

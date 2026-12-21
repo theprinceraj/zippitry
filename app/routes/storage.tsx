@@ -160,7 +160,8 @@ export async function action(args: Route.ActionArgs) {
       user.id,
       account,
     );
-    captureMilestone(user.id, "cloudflare_connect_started", { method: "oauth" });
+    // A picked account continues an attempt already counted.
+    if (!account) captureMilestone(user.id, "cloudflare_connect_started", { method: "oauth" });
     return redirect(url, { headers: { "Set-Cookie": setCookie } });
   }
   if (field("intent") !== "keys") return fail(400, { form: "Unknown action." });
@@ -199,8 +200,8 @@ export async function action(args: Route.ActionArgs) {
     return fail(conflict ? 409 : 400, KEY_PROBLEMS[result.problem], values);
   }
   // Trial files move to the new bucket in the background (SPEC §6.4).
-  await queueMigration(env, scope.tenantId);
   captureMilestone(user.id, "cloudflare_connect_succeeded", { method: "keys" });
+  await queueMigration(env, scope.tenantId);
   return redirect(result.corsSet ? "/storage?connected=1" : "/storage?connected=cors");
 }
 

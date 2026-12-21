@@ -5,6 +5,8 @@ export type PostHogClient = {
   host: string;
   assets: string;
   distinctId: string | null;
+  // Only the dashboard has sessions: signed out there means the person is gone.
+  dashboard: boolean;
 };
 
 // The few calls we make on PostHog's own script (array.js), which sets `window.posthog`.
@@ -37,6 +39,8 @@ function load({ key, host, assets }: PostHogClient): Promise<PostHog | undefined
         capture_pageview: "history_change",
         // Session replay never records what a creator types.
         session_recording: { maskAllInputs: true },
+        // Per host, never a cookie on .<root>: creator hosts stay cookieless (CLAUDE.md).
+        persistence: "localStorage",
       });
       resolve(window.posthog);
     });
@@ -52,8 +56,15 @@ function load({ key, host, assets }: PostHogClient): Promise<PostHog | undefined
 // only when the page has a client, so creator pages never fetch it.
 export async function startPostHog(client: PostHogClient) {
   const posthog = await load(client);
-  const { distinctId } = client;
-  if (!posthog || !distinctId || posthog.get_distinct_id() === distinctId) return;
-  if (posthog.get_property("$user_state") === "identified") posthog.reset();
+  const { distinctId, dashboard } = client;
+  if (!posthog) return;
+  const identified = posthog.get_property("$user_state") === "identified";
+  if (!distinctId) {
+    // Signed out: later activity here is not the last user's.
+    if (dashboard && identified) posthog.reset();
+    return;
+  }
+  if (posthog.get_distinct_id() === distinctId) return;
+  if (identified) posthog.reset();
   posthog.identify(distinctId);
 }

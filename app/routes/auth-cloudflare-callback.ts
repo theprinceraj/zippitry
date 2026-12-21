@@ -44,8 +44,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     // Trial files move to the new bucket in the background (SPEC §6.4).
     // A pick starts the flow again for the chosen account: neither success nor failure yet.
     if (!pick) {
-      await queueMigration(env, tenant.id);
+      // Connected already: recorded even if queueing the move fails.
       captureMilestone(user.id, "cloudflare_connect_succeeded", { method: "oauth" });
+      await queueMigration(env, tenant.id);
     }
     return back(pick ? `/storage?pick=${pick}` : "/storage?connected=1");
   } catch (error) {

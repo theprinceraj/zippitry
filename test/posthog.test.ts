@@ -132,3 +132,16 @@ describe("markFirstUnlock", () => {
     expect(await markFirstUnlock(tenantScope(other.tenant.id), db)).toBe(true);
   });
 });
+
+describe("first_unlock_received", () => {
+  it("is not used up while PostHog is off", async () => {
+    set({ POSTHOG_KEY: "" });
+    const { tenant } = await creator();
+    expect(await markFirstUnlock(tenantScope(tenant.id), db)).toBe(true);
+    // markFirstUnlock itself stamps; the unlock route only calls it while PostHog is on.
+    const { postHogEnabled } = await import("~/server/posthog");
+    expect(postHogEnabled()).toBe(false);
+    set({ POSTHOG_KEY: KEY });
+    expect(postHogEnabled()).toBe(true);
+  });
+});

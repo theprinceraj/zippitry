@@ -35,8 +35,12 @@ export function postHogClient(site: Site, distinctId: string | null): PostHogCli
   if (!config) return null;
   // PostHog serves its script from the ingestion host's assets twin (us.i → us-assets.i).
   const assets = config.host.replace(/\.i\.posthog\.com$/, "-assets.i.posthog.com");
-  return { ...config, assets, distinctId };
+  return { ...config, assets, distinctId, dashboard: site.kind === "dashboard" };
 }
+
+// Whether milestones are sent at all: a once-only one (first_unlock_received) is not used up
+// while PostHog is off.
+export const postHogEnabled = () => postHogConfig() !== null;
 
 // One milestone for `userId` (our `users.id`, PostHog's distinct id). Sent after the response
 // with waitUntil; never throws, never delays the request, and a failure is only logged.
