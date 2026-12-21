@@ -13,6 +13,8 @@ import {
 } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 
+import { handleCacheEntry } from "./handle-cache";
+
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
 const APP = "http://app.localhost";
@@ -192,7 +194,9 @@ describe("/settings handle change", () => {
   it("moves the site to the new handle and clears both handles' cache entries", async () => {
     const { tenant, cookie } = await workspace("hop-old");
     expect(await findTenantByHandle(ctx, "hop-old")).toMatchObject({ id: tenant.id });
-    expect(await findTenantByHandle(ctx, "hop-new")).toBeNull(); // cached as unknown
+    expect(await findTenantByHandle(ctx, "hop-new")).toBeNull();
+    await handleCacheEntry("hop-old");
+    await handleCacheEntry("hop-new"); // cached as unknown
 
     const res = await fetchApp("/settings", cookie, formFor("Hop-New"));
     expect(res.status).toBe(200);
@@ -205,6 +209,7 @@ describe("/settings handle change", () => {
   it("leaves the cache alone when the handle does not change", async () => {
     const { cookie } = await workspace("stay-put");
     await findTenantByHandle(ctx, "stay-put");
+    await handleCacheEntry("stay-put");
     await fetchApp("/settings", cookie, formFor("stay-put", { displayName: "Other" }));
     expect(await env.KV.get("tenant-by-handle:stay-put", "json")).not.toBeNull();
   });

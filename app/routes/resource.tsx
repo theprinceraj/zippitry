@@ -14,6 +14,7 @@ import { ResourceEditor } from "~/components/editor/resource-editor";
 import { draftOf, editGates } from "~/components/gates/edit";
 import { GatesPanel } from "~/components/gates/gates-panel";
 import { PostLinksPanel } from "~/components/post-links-panel";
+import { ShareLinks } from "~/components/share-links";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
@@ -31,7 +32,7 @@ import {
 import { pageBlocks } from "~/lib/blocks";
 import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
-import { siteContext } from "~/lib/site";
+import { creatorSiteUrl, siteContext } from "~/lib/site";
 import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
 import { readOnlyMessage } from "~/lib/workspace";
 import { bundleInfo } from "~/server/bundles";
@@ -136,6 +137,10 @@ export async function loader(args: Route.LoaderArgs) {
     gates: resource.gates.map(draftOf),
     posts: await listResourcePosts(scope, getDb(env.DB), resource.id),
     id: resource.id,
+    publicUrl: new URL(
+      `/r/${resource.slug}`,
+      creatorSiteUrl(args.request.url, env.ROOT_DOMAIN, tenant.handle),
+    ).toString(),
     blocks: resource.blocks,
     blocksSeq: resource.blocksSeq,
     readOnly: readOnlyMessage(tenant.status, "its resources"),
@@ -520,6 +525,13 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             posts={loaderData.posts}
             error={errors.post}
           />
+          {/* Only a published resource of an active workspace has a page to share. */}
+          {status === "published" && readOnly === null && (
+            <ShareLinks
+              pageUrl={loaderData.publicUrl}
+              hint="Use the matching link on each platform, so your stats show where visitors came from."
+            />
+          )}
           {status !== "suspended" && (
             <details>
               <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>

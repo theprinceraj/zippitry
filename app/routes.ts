@@ -26,6 +26,8 @@ export default [
   // app.<root> only: the workspace's leads, and all of them as a CSV download.
   route("leads", "routes/leads.tsx"),
   route("leads/export", "routes/leads-export.ts"),
+  // app.<root> only: the workspace's stats and the share links of its page.
+  route("stats", "routes/stats.tsx"),
   // app.<root> only, for admins: reports, counts and the latest actions; what is suspended now.
   route("admin", "routes/admin.tsx"),
   route("admin/suspended", "routes/admin-suspended.tsx"),

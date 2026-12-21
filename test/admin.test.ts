@@ -24,6 +24,8 @@ import { PLATFORM_SCOPE, tenantScope } from "~/server/repo/scope";
 import { createTenant, findTenantByHandle } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 
+import { handleCacheEntry } from "./handle-cache";
+
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
 const APP = "http://app.localhost";
@@ -216,6 +218,7 @@ describe("suspending and restoring a workspace", () => {
     const site = `http://${c.handle}.localhost`;
     // Caches the handle as active.
     expect((await get("/", "", site)).status).toBe(200);
+    await handleCacheEntry(c.handle);
 
     const res = await post("/admin", a.cookie, {
       intent: "suspend-tenant",
@@ -227,6 +230,7 @@ describe("suspending and restoring a workspace", () => {
     expect(await res.text()).toContain("Workspace suspended.");
     expect((await get("/", "", site)).status).toBe(451);
     expect(await findTenantByHandle(ctx, c.handle)).toMatchObject({ status: "suspended" });
+    expect(await handleCacheEntry(c.handle)).toMatchObject({ ref: { status: "suspended" } });
     expect(await reportStatus(about)).toBe("actioned");
     expect(await reportStatus(second)).toBe("open");
     expect(await tenantStatus(other.tenantId)).toBe("active");

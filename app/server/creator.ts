@@ -3,7 +3,7 @@ import type { HeadersFunction } from "react-router";
 
 import { getDb } from "./db/client";
 import { tenantScope } from "./repo/scope";
-import { findTenantByHandle, getTenant } from "./repo/tenants";
+import { findTenantByHandle, type PageQuery } from "./repo/tenants";
 
 const notFound = () => new Response("Not Found", { status: 404 });
 const unavailable = () => new Response("Unavailable", { status: 451 });
@@ -14,22 +14,15 @@ const unavailable = () => new Response("Unavailable", { status: 451 });
 // 60 s matches the handle cache, so edits show within the lag SPEC §4 already allows.
 export const CREATOR_CACHE_CONTROL = "public, max-age=60";
 
-// `<handle>.<root>` pages (SPEC §4, §8): anonymous, so no session lookup. The handle lookup
-// (KV-cached) gives the scope; the row read through it has the current status, which wins over
-// the cache. Throws 404 for an unknown or deleted workspace and 451 for a suspended one.
-export async function creatorTenant(handle: string) {
-  const ctx = { db: getDb(env.DB), kv: env.KV };
-  const ref = await findTenantByHandle(ctx, handle);
-  if (!ref || ref.status === "deleted") throw notFound();
-  if (ref.status === "suspended") throw unavailable();
-  const scope = tenantScope(ref.id);
-  const tenant = await getTenant(scope, ctx);
-  // A stale handle cache can still point at a tenant that renamed away.
-  if (!tenant || tenant.status === "deleted" || tenant.handle !== handle.toLowerCase()) {
-    throw notFound();
-  }
-  if (tenant.status === "suspended") throw unavailable();
-  return { tenant, scope, db: ctx.db };
+// `<handle>.<root>` pages (SPEC §4, §8): anonymous, so no session lookup. `rows` are those of
+// `page`, read together with the tenant, whose current status wins over the cache.
+// Throws 404 for an unknown or deleted workspace and 451 for a suspended one.
+export async function creatorTenant<Row = never>(handle: string, page?: PageQuery<Row>) {
+  const db = getDb(env.DB);
+  const site = await findTenantByHandle({ db, kv: env.KV }, handle, page);
+  if (!site || site.status === "deleted") throw notFound();
+  if (site.status === "suspended" || !site.tenant) throw unavailable();
+  return { tenant: site.tenant, rows: site.rows, scope: tenantScope(site.id), db };
 }
 
 // A route `headers` that keeps the parent's (the root's Vary: Cookie) and adds the action's

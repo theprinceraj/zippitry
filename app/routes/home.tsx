@@ -14,7 +14,7 @@ import { getDb } from "~/server/db/client";
 import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
 import { carriedQuery, trackView } from "~/server/events";
 import { matchPost } from "~/server/post-match";
-import { createResource, listPublishedResources, listResources } from "~/server/repo/resources";
+import { createResource, listResources, publishedResources } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
 import { turnstileKeys } from "~/server/turnstile";
 
@@ -22,8 +22,7 @@ import type { Route } from "./+types/home";
 
 // `<handle>.<root>/` (SPEC §8): the profile and its published resources.
 async function creatorProfile(request: Request, handle: string) {
-  const { tenant, scope, db } = await creatorTenant(handle);
-  const resources = await listPublishedResources(scope, db);
+  const { tenant, rows: resources } = await creatorTenant(handle, publishedResources);
   // Only public fields leave the server.
   const profile: CreatorProfileData = {
     handle: tenant.handle,
@@ -164,6 +163,9 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       )}
       {workspace && (
         <p className="mt-2 flex gap-4">
+          <Link className="font-medium underline" to="/stats">
+            Stats
+          </Link>
           <Link className="font-medium underline" to="/leads">
             Leads
           </Link>

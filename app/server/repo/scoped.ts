@@ -1,9 +1,11 @@
 // The scoped repository helper (SPEC §4, ADR-0003). Every select, update and delete on a
 // tenant table ANDs in `scopeColumn = scope.tenantId`; every insert stamps it. Callers can't
 // pass the scope column: it is removed from the input types and overwritten at runtime.
-// Every method runs its query and returns rows, never a builder: a builder's `.where()` (or
-// `$dynamic().where()`) would replace the tenant filter.
+// No method returns a builder: its `.where()` (or `$dynamic().where()`) would replace the tenant
+// filter. All run their query and return rows, except `statement`, whose type hides the builder.
 import { and, eq, getTableColumns, sql, type SQL } from "drizzle-orm";
+import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
+import type { RunnableQuery } from "drizzle-orm/runnable-query";
 import type {
   SelectedFields,
   SQLiteColumn,
@@ -13,7 +15,14 @@ import type {
 import type { z } from "zod";
 
 import type { Db } from "../db/client";
-import { type Scope, scopeTenantId, type TenantScope } from "./scope";
+import { tenants } from "../db/schema";
+import {
+  type HandleScope,
+  isHandleScope,
+  type Scope,
+  scopeTenantId,
+  type TenantScope,
+} from "./scope";
 
 type ColumnKey<T extends SQLiteTable> = keyof T["_"]["columns"] & string;
 
@@ -33,6 +42,9 @@ export type SelectOptions = {
   limit?: number;
   offset?: number;
 };
+
+// A read to run in `db.batch`. The type hides the builder, so its filter cannot be replaced.
+export type Statement<Row> = RunnableQuery<Row[], "sqlite">;
 
 // Applied inside the helper only; the dynamic builder never reaches a caller.
 function applyOptions<Q extends SQLiteSelect>(query: Q, opts: SelectOptions): Q {
@@ -90,6 +102,25 @@ export function scopedTable<T extends SQLiteTable, K extends ColumnKey<T>>(
         // Reject, like the other methods, instead of throwing synchronously.
         return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }
+    },
+
+    // A partial select that is not run yet, so one `db.batch` (one round trip, one transaction)
+    // can hold several. The only method that takes a HandleScope.
+    statement: <F extends SelectedFields>(
+      scope: Scope | HandleScope,
+      db: Db,
+      fields: F,
+      opts: SelectOptions = {},
+    ) => {
+      const where = isHandleScope(scope)
+        ? and(
+            sql`${scopeColumn} = (select ${tenants.id} from ${tenants} where ${tenants.handle} = ${scope.handle})`,
+            opts.where && sql`(${opts.where})`,
+          )
+        : scoped(scope, opts.where);
+      const query = applyOptions(db.select(fields).from(table).where(where).$dynamic(), opts);
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- same rows, builder hidden
+      return query as unknown as Statement<SelectResultFields<F>>;
     },
 
     // Tenant scope only: a platform job inserts into a tenant by building that tenant's scope.

@@ -2,15 +2,17 @@ import { env } from "cloudflare:workers";
 import { desc, eq, sql } from "drizzle-orm";
 import { sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { createInsertSchema, createUpdateSchema } from "drizzle-zod";
-import { beforeAll, describe, expect, expectTypeOf, it } from "vitest";
+import { beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 
 import { getDb } from "~/server/db/client";
 import { uuidv7 } from "~/server/db/ids";
 import { userInsertSchema, users, userUpdateSchema } from "~/server/db/schema";
-import { PLATFORM_SCOPE, tenantScope, type TenantScope } from "~/server/repo/scope";
+import { handleScope, PLATFORM_SCOPE, tenantScope, type TenantScope } from "~/server/repo/scope";
 import { scopedTable } from "~/server/repo/scoped";
 import { createTenant, findTenantByHandle, getTenant, updateTenant } from "~/server/repo/tenants";
+
+import { handleCacheEntry } from "./handle-cache";
 
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
@@ -172,6 +174,27 @@ describe("scoped repository helper", () => {
     ).toHaveProperty("insert");
   });
 
+  it("scopes a statement to the tenant that holds the handle", async () => {
+    const mine = await newTenant("by-handle");
+    const theirs = await newTenant("by-handle-other");
+    const [note] = await noteRows.insert(tenantScope(mine.id), db, { body: "mine" });
+    await noteRows.insert(tenantScope(theirs.id), db, { body: "theirs" });
+    const read = (handle: string, where?: ReturnType<typeof sql>) =>
+      db.batch([noteRows.statement(handleScope(handle), db, { id: notes.id }, { where })]);
+    expect(await read("By-Handle")).toEqual([[{ id: note.id }]]);
+    expect(await read("by-handle", sql`1 = 0 or 1 = 1`)).toEqual([[{ id: note.id }]]);
+    expect(await read("nobody-has-this")).toEqual([[]]);
+  });
+
+  it("takes a handle scope only for statements, and only one it issued", async () => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- misuse under test
+    const misused = handleScope("by-handle") as unknown as TenantScope;
+    await expect(noteRows.select(misused, db)).rejects.toThrow("Not a scope issued");
+    await expect(noteRows.delete(misused, db)).rejects.toThrow("Not a scope issued");
+    const copied = { ...handleScope("by-handle") };
+    expect(() => noteRows.statement(copied, db, { id: notes.id })).toThrow("Not a scope issued");
+  });
+
   it("rejects scopes it did not issue at runtime, failing closed", async () => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the forgery under test
     const forged = { kind: "tenant", tenantId: "tenant-b" } as unknown as TenantScope;
@@ -223,23 +246,71 @@ describe("tenants repo", () => {
   it("finds a tenant by handle and caches the answer for 60 s", async () => {
     const tenant = await newTenant("cached");
     const before = Date.now();
-    expect(await findTenantByHandle(ctx, "cached")).toEqual({ id: tenant.id, status: "active" });
+    expect(await findTenantByHandle(ctx, "cached")).toMatchObject({
+      id: tenant.id,
+      status: "active",
+      tenant: { handle: "cached" },
+    });
+    expect(await handleCacheEntry("cached")).toEqual({ ref: { id: tenant.id, status: "active" } });
 
     const { keys } = await env.KV.list({ prefix: "tenant-by-handle:cached" });
     const expiresMs = (keys[0]?.expiration ?? 0) * 1000;
     expect(expiresMs).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000 + 59_000);
     expect(expiresMs).toBeLessThanOrEqual(Date.now() + 61_000);
 
-    // Served from KV now: a change that skips the repo is not seen until the entry expires.
+    // The row's current status wins over the cached one.
     await env.DB.prepare("UPDATE tenants SET status = 'suspended' WHERE id = ?")
       .bind(tenant.id)
       .run();
-    expect(await findTenantByHandle(ctx, "cached")).toMatchObject({ status: "active" });
+    expect(await findTenantByHandle(ctx, "cached")).toMatchObject({ status: "suspended" });
+  });
+
+  it("reads the tenant and a page's rows in one D1 round trip, cached or not", async () => {
+    const tenant = await newTenant("one-trip");
+    const scope = tenantScope(tenant.id);
+    const [note] = await noteRows.insert(scope, db, { body: "n" });
+    await noteRows.insert(tenantScope((await newTenant("one-trip-other")).id), db, { body: "o" });
+    const batch = vi.spyOn(env.DB, "batch");
+    const prepare = vi.spyOn(env.DB, "prepare");
+    const lookup = () =>
+      findTenantByHandle(ctx, "one-trip", (by, d1) => noteRows.statement(by, d1, { id: notes.id }));
+    try {
+      for (const cached of [false, true]) {
+        batch.mockClear();
+        prepare.mockClear();
+        expect(await lookup()).toMatchObject({ id: tenant.id, rows: [{ id: note.id }] });
+        expect(batch, `cached: ${cached}`).toHaveBeenCalledTimes(1);
+        // Both statements went in that batch; nothing ran on its own.
+        expect(prepare).toHaveBeenCalledTimes(2);
+        await handleCacheEntry("one-trip");
+      }
+      // Suspended or deleted behind the cache's back: its rows are dropped, cached or not.
+      for (const status of ["suspended", "deleted"]) {
+        await env.DB.prepare("UPDATE tenants SET status = ? WHERE id = ?")
+          .bind(status, tenant.id)
+          .run();
+        await env.KV.put(
+          "tenant-by-handle:one-trip",
+          JSON.stringify({ ref: { id: tenant.id, status: "active" } }),
+        );
+        expect(await lookup()).toMatchObject({ status, rows: [] });
+        await env.KV.delete("tenant-by-handle:one-trip");
+        expect(await lookup()).toMatchObject({ status, rows: [] });
+        await handleCacheEntry("one-trip");
+      }
+      batch.mockClear();
+      await env.KV.put("tenant-by-handle:one-trip", JSON.stringify({ ref: null }));
+      expect(await lookup()).toBeNull();
+      expect(batch).not.toHaveBeenCalled();
+    } finally {
+      batch.mockRestore();
+      prepare.mockRestore();
+    }
   });
 
   it("caches unknown handles and clears that entry when the handle is claimed", async () => {
     expect(await findTenantByHandle(ctx, "later")).toBeNull();
-    expect(await env.KV.get("tenant-by-handle:later", "json")).toEqual({ ref: null });
+    expect(await handleCacheEntry("later")).toEqual({ ref: null });
     const tenant = await newTenant("later");
     expect(await findTenantByHandle(ctx, "later")).toMatchObject({ id: tenant.id });
   });
@@ -248,10 +319,13 @@ describe("tenants repo", () => {
     const tenant = await newTenant("before");
     const scope = tenantScope(tenant.id);
     await findTenantByHandle(ctx, "before");
-    expect(await findTenantByHandle(ctx, "after")).toBeNull(); // now cached as unknown
+    await handleCacheEntry("before");
+    expect(await findTenantByHandle(ctx, "after")).toBeNull();
+    await handleCacheEntry("after"); // cached as unknown
 
     await updateTenant(scope, ctx, { status: "suspended" });
     expect(await findTenantByHandle(ctx, "before")).toMatchObject({ status: "suspended" });
+    await handleCacheEntry("before");
 
     await updateTenant(scope, ctx, { handle: "after" });
     expect(await findTenantByHandle(ctx, "before")).toBeNull();

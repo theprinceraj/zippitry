@@ -111,6 +111,11 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Boundary: says what happened to which resource, never who did it; bots and the owner preview are not counted. Our own product analytics (PostHog) are separate.
 - Avoid: "hit", "tracking event".
 
+## Share link
+- Definition: the address of a creator's profile or published resource with `?s=x|ig|tt|yt`, one per platform, so visits through it are counted under that source (SPEC §8a).
+- Boundary: made from the page's address, never stored; not a post link, which points to a social post.
+- Avoid: "tracking link", "campaign link".
+
 ## Source
 - Definition: the platform a visitor came from: `x`, `ig`, `tt` or `yt`, from a share link's `?s=`, else a known referrer, else unknown.
 - Boundary: not the post: the exact post is known only after "paste the post link", and travels as `?p=`.

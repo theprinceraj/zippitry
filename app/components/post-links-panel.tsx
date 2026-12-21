@@ -4,7 +4,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import type { PostPlatform } from "~/lib/post-url";
 
-const PLATFORM_LABELS: Record<PostPlatform, string> = {
+export const PLATFORM_LABELS: Record<PostPlatform, string> = {
   x: "X",
   instagram: "Instagram",
   tiktok: "TikTok",
