@@ -32,7 +32,7 @@ const guarded = (until: number) => ({ redirect: "manual" as const, signal: signa
 // secret is wrong.
 export type ProbeProblem = "unauthorized" | "denied" | "signature" | "no_bucket" | "failed";
 
-function problemOf(res: { status: number; code?: string }): ProbeProblem {
+export function problemOf(res: { status: number; code?: string }): ProbeProblem {
   if (res.status === 401) return "unauthorized";
   if (res.code === "SignatureDoesNotMatch") return "signature";
   if (res.status === 403) return "denied";

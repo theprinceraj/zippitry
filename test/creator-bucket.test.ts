@@ -15,6 +15,7 @@ import { getStorageConn } from "~/server/repo/storage-conns";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 import { saveConnection } from "~/server/storage";
+import { checkStorageConns } from "~/server/storage-health";
 import {
   BYO_DELETE_TRIES,
   BYO_UNAVAILABLE,
@@ -373,6 +374,29 @@ describe("downloading from the creator's bucket", () => {
     refuse = () => undefined;
     objects.clear();
     expect(await answer(ws, id)).toEqual(clean);
+  });
+});
+
+describe("a bucket the health check found broken", () => {
+  it("tells visitors downloads are unavailable, and works again once it answers", async () => {
+    const ws = await connected();
+    const id = await upload(ws);
+    refuse = ({ method }) => (method === "GET" ? s3Error(403, "AccessDenied") : undefined);
+    await checkStorageConns(env, db);
+    expect((await getStorageConn(ws.scope, db))?.status).toBe("broken");
+    sent = [];
+    const body = "Downloads are unavailable right now. Try again later.";
+    expect(await answer(ws, id)).toEqual({
+      status: 503,
+      location: null,
+      cache: "private, no-store",
+      body,
+    });
+    // Without asking the bucket.
+    expect(sent).toEqual([]);
+    refuse = ({ method }) => (method === "GET" ? s3Error(404, "NoSuchKey") : undefined);
+    await checkStorageConns(env, db);
+    expect((await answer(ws, id)).status).toBe(302);
   });
 });
 

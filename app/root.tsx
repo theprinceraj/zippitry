@@ -1,5 +1,6 @@
 import {
   isRouteErrorResponse,
+  Link,
   Links,
   Meta,
   Outlet,
@@ -13,10 +14,15 @@ import type { Route } from "./+types/root";
 import "./app.css";
 import { TooManyRequests } from "./components/too-many-requests";
 import { isThemePreference, parseThemeCookie, THEME_FETCHER_KEY } from "./lib/theme";
+import { storageBrokenContext } from "./server/session";
 
 // Theme from the cookie, so the first paint is already in the chosen theme (null = System).
-export function loader({ request }: Route.LoaderArgs) {
-  return { theme: parseThemeCookie(request.headers.get("Cookie")) };
+// `storageBroken` is set only on app.<root>, from the session lookup, so it costs no query.
+export function loader({ request, context }: Route.LoaderArgs) {
+  return {
+    theme: parseThemeCookie(request.headers.get("Cookie")),
+    storageBroken: context.get(storageBrokenContext),
+  };
 }
 
 // The HTML differs by the theme cookie; keep any cache from serving one theme to everyone.
@@ -36,7 +42,8 @@ export const links: Route.LinksFunction = () => [
 
 export function Layout({ children }: { children: React.ReactNode }) {
   // Undefined when the root loader itself failed; the page then falls back to System.
-  const saved = useRouteLoaderData<typeof loader>("root")?.theme ?? undefined;
+  const root = useRouteLoaderData<typeof loader>("root");
+  const saved = root?.theme ?? undefined;
   // While the toggle's request is in flight, show the chosen theme at once instead of waiting
   // for the cookie round trip and the loader revalidation that follows it.
   const pending = useFetcher({ key: THEME_FETCHER_KEY }).formData?.get("theme");
@@ -50,6 +57,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
       </head>
       <body>
+        {root?.storageBroken && (
+          <p role="alert" className="bg-danger-soft px-4 py-2 text-center text-sm text-danger">
+            Your Cloudflare storage stopped working, so visitors can't download files kept there.{" "}
+            <Link to="/storage" className="font-medium underline">
+              Reconnect
+            </Link>
+          </p>
+        )}
         {children}
         <ScrollRestoration />
         <Scripts />

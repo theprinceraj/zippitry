@@ -1,4 +1,4 @@
-import { and, eq, exists, notExists, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, notExists, or, type SQL, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import {
@@ -10,7 +10,7 @@ import {
   tenants,
 } from "../db/schema";
 import { fileRows } from "./files";
-import { scopeTenantId, type TenantScope } from "./scope";
+import { type PlatformScope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 const connRows = scopedTable(storageConns, {
@@ -107,4 +107,49 @@ export async function saveStorageConn(
       .where(and(eq(tenants.id, tenantId), stored(eq(storageConns.secretIv, values.secretIv)))),
   ]);
   return saved.length > 0;
+}
+
+// The health check's next connections (SPEC §6.4): those checked longest ago first. Not those
+// whose files are being moved, which the move itself looks after.
+const CHECKED_STATUSES = ["ok", "broken"] as const;
+
+export const listConnsToCheck = (_scope: PlatformScope, db: Db, limit: number) =>
+  db
+    .select()
+    .from(storageConns)
+    .where(inArray(storageConns.status, CHECKED_STATUSES))
+    .orderBy(asc(storageConns.lastCheckedAt))
+    .limit(limit);
+
+// `refused` is what the bucket's refusal was (it is then broken), null when it answered (ok again),
+// undefined when that is not known (only the time is kept). Each row is written only while it is
+// still the one checked (`secretIv`) and not being moved. One D1 query for all of them.
+export type ConnCheck = {
+  tenantId: string;
+  secretIv: string;
+  checkedAt: Date;
+  refused: string | null | undefined;
+};
+
+export async function recordConnChecks(_scope: PlatformScope, db: Db, checks: ConnCheck[]) {
+  const [first, ...rest] = checks.map(({ tenantId, secretIv, checkedAt, refused }) => {
+    const set = storageConnUpdateSchema.parse({
+      lastCheckedAt: checkedAt,
+      ...(refused !== undefined && {
+        status: refused === null ? "ok" : "broken",
+        lastError: refused,
+      }),
+    });
+    return db
+      .update(storageConns)
+      .set(set)
+      .where(
+        and(
+          eq(storageConns.tenantId, tenantId),
+          eq(storageConns.secretIv, secretIv),
+          inArray(storageConns.status, CHECKED_STATUSES),
+        ),
+      );
+  });
+  if (checks.length > 0) await db.batch([first, ...rest]);
 }
