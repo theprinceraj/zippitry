@@ -12,4 +12,12 @@ describe("worker fetch", () => {
     const res = await exports.default.fetch("http://localhost/nope");
     expect(res.status).toBe(404);
   });
+
+  it("forbids sniffing and framing on every answer", async () => {
+    for (const path of ["/", "/nope"]) {
+      const res = await exports.default.fetch(`http://localhost${path}`);
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    }
+  });
 });

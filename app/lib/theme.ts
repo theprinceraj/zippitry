@@ -61,6 +61,7 @@ export function safeRedirectPath(
 }
 
 // Resolving first matters: the URL parser drops tabs/newlines, so "/\t/evil.com" becomes "//evil.com".
+// Dot segments and %2e collapse while parsing too ("/.//evil.com"), so the result is checked again.
 function sameOriginPath(target: string, requestUrl: URL): string | null {
   let url: URL;
   try {
@@ -68,5 +69,7 @@ function sameOriginPath(target: string, requestUrl: URL): string | null {
   } catch {
     return null;
   }
-  return url.origin === requestUrl.origin ? url.pathname + url.search + url.hash : null;
+  if (url.origin !== requestUrl.origin) return null;
+  const path = url.pathname + url.search + url.hash;
+  return /^\/[/\\]/.test(path) ? null : path;
 }

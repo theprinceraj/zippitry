@@ -59,6 +59,9 @@ describe("safeRedirectPath", () => {
       "evil.com",
       "javascript:alert(1)",
       "/\t/evil.com",
+      "/.//evil.com",
+      "/%2e//evil.com",
+      "/a/..//evil.com",
     ]) {
       expect(safeRedirectPath(target, null, origin)).toBe("/");
     }
@@ -67,6 +70,7 @@ describe("safeRedirectPath", () => {
   it("falls back to a same-origin Referer, never a foreign one", () => {
     expect(safeRedirectPath(null, "https://app.example.test/a?b=1", origin)).toBe("/a?b=1");
     expect(safeRedirectPath("//evil.com", "https://evil.com/x", origin)).toBe("/");
+    expect(safeRedirectPath(null, "https://app.example.test//evil.com", origin)).toBe("/");
   });
 });
 
