@@ -208,23 +208,24 @@ const External = ({ href, children }: { href: string; children: ReactNode }) => 
 const R2_DASHBOARD = "https://dash.cloudflare.com/?to=/:account/r2/overview";
 
 // Where the files uploaded before connecting are (SPEC §6.4). They keep working while they move.
-function movingText(
-  working: boolean,
-  toMove: { files: number; bytes: number } | null,
-  used: number,
-) {
+type ToMove = { files: number; bytes: number; missing: number } | null;
+const filesText = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+function movingText(working: boolean, toMove: ToMove, used: number) {
   const left = toMove?.files ?? 0;
+  const missing = toMove?.missing
+    ? ` ${filesText(toMove.missing)} could not be moved, because ${toMove.missing === 1 ? "its copy here is" : "their copies here are"} missing. Remove ${toMove.missing === 1 ? "it" : "them"} and upload again.`
+    : "";
   if (left > 0 && working) {
-    const files = left === 1 ? "1 file" : `${left} files`;
-    return `Moving ${files} (${formatBytes(toMove?.bytes ?? 0)}) from here to your bucket. They keep working meanwhile.`;
+    return `Moving ${filesText(left)} (${formatBytes(toMove?.bytes ?? 0)}) from here to your bucket. They keep working meanwhile.${missing}`;
   }
   if (left > 0) {
-    return "Files you uploaded before connecting are still kept here and keep working. They move to your bucket once it works again.";
+    return `Files you uploaded before connecting are still kept here and keep working. They move to your bucket once it works again.${missing}`;
   }
   if (used > 0) {
-    return "Your files are in your bucket. The space they used here is freed within an hour. New uploads don't count toward this.";
+    const yours = missing ? "Your other files" : "Your files";
+    return `${yours} are in your bucket. The space they used here is freed within an hour.${missing}`;
   }
-  return "New uploads don't count toward this.";
+  return `New uploads don't count toward this.${missing}`;
 }
 
 export default function Storage({ loaderData, actionData }: Route.ComponentProps) {

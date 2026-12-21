@@ -86,7 +86,8 @@ resource_posts   id, tenant_id, resource_id, platform 'x'|'instagram'|'tiktok'|'
                  UNIQUE(tenant_id, platform, post_id)
 files            id, tenant_id, resource_id, location 'trial'|'byo', object_key, name, size, mime,
                  kind 'file'|'bundle'|'media', status 'uploading'|'ready'|'migrating',
-                 upload_id NULL (R2's id of a multipart upload), created_at
+                 upload_id NULL (R2's id of a multipart upload), created_at,
+                 missing_at NULL (moving found its trial object missing, §6.4)
 file_deletions   id (the removed file's), tenant_id, location 'trial'|'byo', object_key,
                  upload_id NULL, size, delete_after, attempts
                  objects to delete later (§6.2, §6.3)
@@ -171,11 +172,11 @@ Creators who can't grant this can paste keys by hand instead: account ID, bucket
 
 ### 6.4 Migration and health
 - **Migration job** (Queue `JOBS`, `app/server/migrate.ts`): for each trial file, stream GET (ours) → PUT (theirs), switch `files.location`, delete ours, and reset `trial_bytes_used`. It can be repeated safely. Decided in #36:
-  - Queued when a connection is saved (OAuth or pasted keys), and by the daily cron for every workspace in `byo` mode with a working connection and `ready` trial files left (at most 100 a run, one `sendBatch`), in case a message expired (Free keeps one 24 h) or ran out of its 5 tries (a minute apart). Without the `JOBS` binding nothing is queued and files stay in trial storage, still working.
-  - Workers Free (#133): the consumer takes one message an invocation, and a message moves at most 5 files (14 D1 queries and 17 subrequests at most), then queues the next one with the last file id it reached, so a file whose object is missing is logged and passed over instead of being tried forever. Only `ready` files move; uploads still in progress move on a later run.
+  - Queued when a connection is saved (OAuth or pasted keys), and by the daily cron for every workspace in `byo` mode with a working connection and `ready` trial files left (at most 100 a run, one `sendBatch`), in case a message expired (Free keeps one 24 h) or ran out of its 5 tries (a minute apart), the longest waiting first. Without the `JOBS` binding nothing is queued and files stay in trial storage, still working.
+  - Workers Free (#133): the consumer takes one message an invocation, and a message moves at most 5 files (14 D1 queries and 17 subrequests at most), then queues the next one with the last file id it reached. A file whose trial object is missing gets `missing_at`, is logged, and is never picked again, by messages or the cron. Only `ready` files move; uploads still in progress move on a later run. A message queues another only after a full batch, a switch, or a full batch of deletions, so every run ends.
   - The copy goes to the file's usual key in their bucket (`zippitry/files/{fileId}/{name}`), streamed with its length, never held in memory. Then one D1 transaction points the row there and makes our object a pending deletion with a new id, only while the row is still that trial file and the connection still names that bucket. So of two runs at once only one switches, a file removed meanwhile is not switched (its unused copy is deleted), and a bucket swapped meanwhile gets nothing. A copy that fails throws, and the queue retries the message; files already moved stay moved.
-  - Our copy is deleted an hour after the switch, so URLs signed before it (preview media live 1 h) keep working; deleting it releases its bytes once, as for any pending deletion (§6.2). After a run's last file, one more message an hour later does that; the daily sweep catches what it misses.
-  - `/storage` shows how many files and bytes are left to move, and afterwards that the trial space is freed within an hour.
+  - Our copy is deleted an hour after the switch, so URLs signed before it (preview media live 1 h) keep working; deleting it releases its bytes once, as for any pending deletion (§6.2). When a run switched any file (the job carries that from message to message), its last message queues one more an hour later, which does that; the daily sweep catches what it misses.
+  - `/storage` shows how many of the creator's files (uploads in progress too, not "Download all" zips, which move as well) and bytes are left to move, how many could not be moved because their copy is missing, and afterwards that the trial space is freed within an hour.
 - **Daily cron health check:** HEAD the probe object per connection. On failure, set `status=broken`; the dashboard shows a banner with a reconnect button, and visitors see "temporarily unavailable" instead of an R2 error.
 
 ## 7. Gates and unlock

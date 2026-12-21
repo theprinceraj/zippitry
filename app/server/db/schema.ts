@@ -442,6 +442,9 @@ export const files = sqliteTable(
     // R2's id of a multipart upload (SPEC §6.3), to join or abort it; NULL for a single PUT.
     uploadId: text("upload_id"),
     createdAt: createdAt(),
+    // When moving it to the creator's bucket found its trial object missing (SPEC §6.4): it is not
+    // tried again, and the storage page counts it as not moved.
+    missingAt: integer("missing_at", { mode: "timestamp_ms" }),
   },
   // The index leads with tenant_id, so it is also the tenant_id index.
   (t) => [

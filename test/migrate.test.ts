@@ -155,6 +155,21 @@ function jobsEnv() {
   return { env: { ...env, JOBS } satisfies JobsEnv, queued };
 }
 
+// Runs the queued messages, and those they queue, as the queue would, a delayed one that much
+// later. Returns how many ran; fails if the run does not end.
+async function drain(jobs: JobsEnv, queued: { body: Job; delaySeconds?: number }[], ws: Workspace) {
+  let now = Date.now();
+  let ran = 0;
+  while (queued.length > 0) {
+    const next = queued.shift()!;
+    expect(next.body.tenantId).toBe(ws.tenantId);
+    now += (next.delaySeconds ?? 0) * 1000;
+    await migrateTrialFiles(jobs, ws.scope, db, next.body, now);
+    if (++ran > 20) throw new Error("the run does not end");
+  }
+  return ran;
+}
+
 // One message through the Worker's queue handler.
 async function deliver(body: unknown) {
   const batch = createMessageBatch("zippitry-jobs-local", [
@@ -173,7 +188,7 @@ describe("moving trial files", () => {
     await connect(ws);
     const { env: jobs, queued } = jobsEnv();
     const now = Date.now();
-    await migrateTrialFiles(jobs, ws.scope, db, undefined, now);
+    await migrateTrialFiles(jobs, ws.scope, db, {}, now);
 
     expect(await fileRow(a.id)).toMatchObject({
       location: "byo",
@@ -198,7 +213,7 @@ describe("moving trial files", () => {
     ]);
 
     queued.length = 0;
-    await migrateTrialFiles(jobs, ws.scope, db, undefined, now + MOVED_GRACE_MS);
+    await migrateTrialFiles(jobs, ws.scope, db, {}, now + MOVED_GRACE_MS);
     expect(await env.TRIAL_BUCKET.head(a.objectKey)).toBeNull();
     expect(await env.TRIAL_BUCKET.head(b.objectKey)).toBeNull();
     expect(await bytesUsed(ws)).toBe(0);
@@ -239,7 +254,7 @@ describe("moving trial files", () => {
       new Set([a.objectKey, b.objectKey]),
     );
     expect(pending).toHaveLength(2);
-    await migrateTrialFiles(jobsEnv().env, ws.scope, db, undefined, Date.now() + MOVED_GRACE_MS);
+    await migrateTrialFiles(jobsEnv().env, ws.scope, db, {}, Date.now() + MOVED_GRACE_MS);
     expect(await bytesUsed(ws)).toBe(0);
   });
 
@@ -253,16 +268,16 @@ describe("moving trial files", () => {
     const { env: jobs } = jobsEnv();
     const now = Date.now();
     await Promise.all([
-      migrateTrialFiles(jobs, ws.scope, db, undefined, now),
-      migrateTrialFiles(jobs, ws.scope, db, undefined, now),
+      migrateTrialFiles(jobs, ws.scope, db, {}, now),
+      migrateTrialFiles(jobs, ws.scope, db, {}, now),
     ]);
-    await migrateTrialFiles(jobs, ws.scope, db, undefined, now);
+    await migrateTrialFiles(jobs, ws.scope, db, {}, now);
     expect(await fileRow(a.id)).toMatchObject({ location: "byo" });
     expect(await fileRow(b.id)).toMatchObject({ location: "byo" });
     expect(objects.get(theirPath(ws, a.id))).toBe(10);
     expect(await deletionsOf(ws)).toHaveLength(2);
-    await migrateTrialFiles(jobs, ws.scope, db, undefined, now + MOVED_GRACE_MS);
-    await migrateTrialFiles(jobs, ws.scope, db, undefined, now + MOVED_GRACE_MS);
+    await migrateTrialFiles(jobs, ws.scope, db, {}, now + MOVED_GRACE_MS);
+    await migrateTrialFiles(jobs, ws.scope, db, {}, now + MOVED_GRACE_MS);
     expect(await bytesUsed(ws)).toBe(5);
   });
 
@@ -285,24 +300,52 @@ describe("moving trial files", () => {
     ]);
   });
 
-  it("passes over a file whose object is missing, and goes on in batches", async () => {
+  it("passes over a file whose object is missing for good, and the run ends", async () => {
     const ws = await workspace();
-    const moved: string[] = [];
-    for (let i = 0; i < MOVE_BATCH + 1; i++) moved.push((await trialFile(ws, 1)).id);
-    await env.TRIAL_BUCKET.delete((await fileRow(moved[0])).objectKey);
+    const ids: string[] = [];
+    for (let i = 0; i < MOVE_BATCH + 1; i++) ids.push((await trialFile(ws, 1)).id);
+    await env.TRIAL_BUCKET.delete((await fileRow(ids[0])).objectKey);
     await connect(ws);
     const { env: jobs, queued } = jobsEnv();
     await migrateTrialFiles(jobs, ws.scope, db);
-    expect(await fileRow(moved[0])).toMatchObject({ location: "trial" });
+    const lost = await fileRow(ids[0]);
+    expect(lost.location).toBe("trial");
+    expect(lost.missingAt).toBeInstanceOf(Date);
     expect(said.some((line) => line.includes("a trial file's object is missing"))).toBe(true);
     expect(queued).toEqual([
       {
-        body: { kind: "migrate-trial", tenantId: ws.tenantId, after: moved[MOVE_BATCH - 1] },
+        body: {
+          kind: "migrate-trial",
+          tenantId: ws.tenantId,
+          after: ids[MOVE_BATCH - 1],
+          moved: true,
+        },
         delaySeconds: undefined,
       },
     ]);
-    await migrateTrialFiles(jobs, ws.scope, db, queued[0].body.after);
-    for (const id of moved.slice(1)) expect(await fileRow(id)).toMatchObject({ location: "byo" });
+    const messages = await drain(jobs, queued, ws);
+    for (const id of ids.slice(1)) expect(await fileRow(id)).toMatchObject({ location: "byo" });
+    // The next, the delayed one that deletes our copies, and nothing after.
+    expect(messages).toBe(2);
+    expect(await bytesUsed(ws)).toBe(1);
+    // The cron and later messages do not pick it again.
+    await migrateTrialFiles(jobs, ws.scope, db);
+    expect(queued).toEqual([]);
+    const cron = jobsEnv();
+    await queueMigrations(cron.env, db);
+    expect(cron.queued.map((m) => m.body.tenantId)).not.toContain(ws.tenantId);
+  });
+
+  it("deletes our copies within the hour when the files fill whole batches", async () => {
+    const ws = await workspace();
+    for (let i = 0; i < MOVE_BATCH; i++) await trialFile(ws, 1);
+    await connect(ws);
+    const { env: jobs, queued } = jobsEnv();
+    await migrateTrialFiles(jobs, ws.scope, db);
+    // The second finds no file left, and still queues the delayed message for the copies.
+    expect(await drain(jobs, queued, ws)).toBe(2);
+    expect(await bytesUsed(ws)).toBe(0);
+    expect(await deletionsOf(ws)).toEqual([]);
   });
 
   it("waits while the bucket is not connected or not working", async () => {
@@ -364,14 +407,32 @@ describe("queueing moves", () => {
   it("does nothing, and says so once, without the JOBS binding", async () => {
     await queueMigration({}, "t");
     await queueMigrations({}, db);
-    expect(
-      said.filter((line) => line.includes("JOBS queue is not bound")).length,
-    ).toBeLessThanOrEqual(1);
+    expect(said.filter((line) => line.includes("JOBS queue is not bound")).length).toBe(1);
   });
 
-  it("the storage page shows what is left to move", async () => {
+  it("the cron queues the workspace waiting longest first", async () => {
+    const later = await workspace();
+    const first = await workspace();
+    await trialFile(first, 1);
+    await trialFile(later, 1);
+    await connect(first);
+    await connect(later);
+    const { env: jobs, queued } = jobsEnv();
+    await queueMigrations(jobs, db);
+    const ids = queued.map((m) => m.body.tenantId);
+    expect(ids.indexOf(first.tenantId)).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf(first.tenantId)).toBeLessThan(ids.indexOf(later.tenantId));
+  });
+
+  it("the storage page shows what is left to move, and what cannot move", async () => {
     const ws = await workspace();
     await trialFile(ws, 2048);
+    await trialFile(ws, 100, "c.zip", "uploading");
+    // A "Download all" zip moves too, but is not one of the creator's files.
+    const zip = await trialFile(ws, 3000, "guide.zip");
+    await db.update(files).set({ kind: "bundle" }).where(eq(files.id, zip.id));
+    const lost = await trialFile(ws, 10, "lost.pdf");
+    await env.TRIAL_BUCKET.delete(lost.objectKey);
     await connect(ws);
     const page = async () =>
       (
@@ -379,8 +440,27 @@ describe("queueing moves", () => {
           headers: { Cookie: ws.cookie },
         })
       ).text();
-    expect(await page()).toContain("Moving 1 file (2.0 KB) from here to your bucket.");
+    expect(await page()).toContain("Moving 3 files (2.1 KB) from here to your bucket.");
     await migrateTrialFiles(jobsEnv().env, ws.scope, db);
-    expect(await page()).toContain("The space they used here is freed within an hour.");
+    expect(await fileRow(zip.id)).toMatchObject({ location: "byo" });
+    const text = await page();
+    // The upload in progress moves once confirmed.
+    expect(text).toContain("Moving 1 file (100 B) from here to your bucket.");
+    expect(text).toContain("1 file could not be moved, because its copy here is missing.");
+  });
+
+  it("the storage page says when everything has moved", async () => {
+    const ws = await workspace();
+    await trialFile(ws, 2048);
+    await connect(ws);
+    await migrateTrialFiles(jobsEnv().env, ws.scope, db);
+    const html = await (
+      await exports.default.fetch("http://app.localhost/storage", {
+        headers: { Cookie: ws.cookie },
+      })
+    ).text();
+    expect(html).toContain(
+      "Your files are in your bucket. The space they used here is freed within an hour.",
+    );
   });
 });

@@ -8,16 +8,23 @@ import { z } from "zod";
 import type { Db } from "./db/client";
 import { type ByoStore, objectKey, openStore, type StoreEnv } from "./file-store";
 import { logError } from "./log";
-import { getFile, listTenantsToMigrate, listTrialFilesToMove, switchToByo } from "./repo/files";
+import {
+  getFile,
+  listTenantsToMigrate,
+  listTrialFilesToMove,
+  markTrialFileMissing,
+  switchToByo,
+} from "./repo/files";
 import { PLATFORM_SCOPE, type TenantScope, tenantScope } from "./repo/scope";
 import { deleteDueTrialFiles } from "./uploads";
 
-// `after`: the last file id an earlier message of this run got to, so a file that cannot move
-// (its object is missing) is passed over instead of being tried forever.
+// `after`: the last file id an earlier message of this run got to. `moved`: an earlier message of
+// this run switched files, whose copies in our bucket are still to delete.
 const jobSchema = z.object({
   kind: z.literal("migrate-trial"),
   tenantId: z.string().min(1),
   after: z.string().min(1).optional(),
+  moved: z.literal(true).optional(),
 });
 export type Job = z.infer<typeof jobSchema>;
 // Only what is used, so tests can stand in a queue.
@@ -25,10 +32,10 @@ export type JobsEnv = StoreEnv & { JOBS?: Pick<Queue<Job>, "send" | "sendBatch">
 
 // Workers Free allows an invocation 50 D1 queries and 50 subrequests (#133); the queue gives each
 // message an invocation of its own (wrangler.jsonc). A message spends 2 queries and 1 subrequest
-// on a batch of our due copies, 2 queries on the connection and the list, per file 2 queries (the
-// switch, and the file's row when it did not switch) and 3 subrequests (GET ours, PUT theirs,
-// DELETE a copy nobody uses), and 1 subrequest on the next message: for 5 files 14 queries and 17
-// subrequests.
+// on a batch of our due copies, 2 queries on the connection and the list, per file at most 2
+// queries (the switch and, when it did not switch, the file's row; or marking it missing) and 3
+// subrequests (GET ours, PUT theirs, DELETE a copy nobody uses), and 1 subrequest on the next
+// message: for 5 files 14 queries and 17 subrequests.
 export const MOVE_BATCH = 5;
 // The cron queues this many workspaces a run at most: one sendBatch holds 100 messages.
 export const CRON_MIGRATIONS = 100;
@@ -49,14 +56,14 @@ function jobsOf(env: Pick<JobsEnv, "JOBS">) {
 export async function queueMigration(
   env: Pick<JobsEnv, "JOBS">,
   tenantId: string,
-  options: { after?: string; delaySeconds?: number } = {},
+  options: { after?: string; moved?: true; delaySeconds?: number } = {},
 ) {
   const jobs = jobsOf(env);
   if (!jobs) return;
-  const { after, delaySeconds } = options;
+  const { after, moved, delaySeconds } = options;
   try {
     await jobs.send(
-      { kind: "migrate-trial", tenantId, after },
+      { kind: "migrate-trial", tenantId, after, moved },
       delaySeconds ? { delaySeconds } : {},
     );
   } catch (error) {
@@ -65,7 +72,8 @@ export async function queueMigration(
 }
 
 // Copies one file, then switches it. False when it was not moved: removed meanwhile, or its object
-// is missing. Throws when the creator's bucket did not take it.
+// is missing, which is recorded so it is not tried again. Throws when the creator's bucket did not
+// take it.
 async function moveFile(
   env: StoreEnv,
   scope: TenantScope,
@@ -77,6 +85,7 @@ async function moveFile(
   const source = await env.TRIAL_BUCKET.get(file.objectKey);
   if (!source) {
     logError("migrate: a trial file's object is missing", undefined, { fileId: file.id });
+    await markTrialFileMissing(scope, db, file, now);
     return false;
   }
   const key = objectKey("byo", scope, file.id, file.name);
@@ -84,31 +93,36 @@ async function moveFile(
   if (await switchToByo(scope, db, file, key, store, now + MOVED_GRACE_MS)) return true;
   // Another run switched it first, to this same copy, or it was removed and the copy is unused.
   const current = await getFile(scope, db, file.id);
-  if (current?.location === "byo" && current.objectKey === key) return true;
+  if (current?.location === "byo" && current.objectKey === key) return false;
   await store.remove([key]);
   return false;
 }
 
 // One message: deletes a batch of our copies that are due, then moves up to MOVE_BATCH files and
-// queues the next message for the rest. After the last file, one more message an hour on deletes
-// the copies still waiting, and queues another while more are due. Throws when a file could not be copied, so the queue tries the message again;
-// the files moved so far stay moved.
+// queues the next message for the rest. When the run has switched files, its last message queues
+// one more an hour on, which deletes their copies; a message queues another while more copies are
+// due. Each queues the next only after moving a full batch, switching files or deleting a full
+// batch, so a run ends. Throws when a file could not be copied, so the queue tries the message
+// again; the files moved so far stay moved.
 export async function migrateTrialFiles(
   env: JobsEnv,
   scope: TenantScope,
   db: Db,
-  after?: string,
+  from: { after?: string; moved?: true } = {},
   now = Date.now(),
 ) {
   const { behind } = await deleteDueTrialFiles(env, scope, db, 1, now);
   // Not connected, or not working: the daily cron queues it again.
   const store = await openStore(env, scope, db, "byo");
   if (!store) return;
-  const due = await listTrialFilesToMove(scope, db, MOVE_BATCH, after);
-  for (const file of due) await moveFile(env, scope, db, store, file, now);
+  const due = await listTrialFilesToMove(scope, db, MOVE_BATCH, from.after);
+  let moved = from.moved;
+  for (const file of due) {
+    if (await moveFile(env, scope, db, store, file, now)) moved = true;
+  }
   if (due.length === MOVE_BATCH) {
-    await queueMigration(env, scope.tenantId, { after: due.at(-1)?.id });
-  } else if (due.length > 0) {
+    await queueMigration(env, scope.tenantId, { after: due.at(-1)?.id, moved });
+  } else if (moved) {
     await queueMigration(env, scope.tenantId, { delaySeconds: MOVED_GRACE_MS / 1000 });
   } else if (behind) {
     await queueMigration(env, scope.tenantId);
@@ -122,7 +136,8 @@ export async function runJob(env: JobsEnv, db: Db, body: unknown) {
     logError("jobs: dropped a message that is not a job");
     return;
   }
-  await migrateTrialFiles(env, tenantScope(job.data.tenantId), db, job.data.after);
+  const { tenantId, ...from } = job.data;
+  await migrateTrialFiles(env, tenantScope(tenantId), db, from);
 }
 
 // The daily cron (workers/app.ts): queues the workspaces whose trial files have not all moved, in
