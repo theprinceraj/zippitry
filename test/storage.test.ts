@@ -21,6 +21,8 @@ const APP = "http://app.localhost";
 const CALLBACK = `${APP}/auth/cloudflare/callback`;
 const OAUTH = "https://dash.cloudflare.com/oauth2";
 const API = "https://api.cloudflare.com/client/v4";
+// What JOBS answers a send with.
+const QUEUED = { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
 const ALL_SCOPES = "account-settings.read workers-r2.write account-api-tokens.write";
 const A = "a".repeat(32);
 const B = "b".repeat(32);
@@ -384,7 +386,9 @@ describe("/auth/cloudflare/callback", () => {
     const ws = await workspace();
     const { state } = await start(ws);
     const cf = mockCloudflare();
+    const send = vi.spyOn(env.JOBS, "send").mockResolvedValue(QUEUED);
     expect(await callback(ws, state)).toBe("/storage?connected=1");
+    expect(send).toHaveBeenCalledWith({ kind: "migrate-trial", tenantId: ws.tenant.id }, {});
 
     const conn = await connOf(ws);
     const bucket = conn?.bucket ?? "";
@@ -1014,8 +1018,11 @@ describe("pasting keys", () => {
   it("probes the bucket, sets its CORS and saves the keys encrypted", async () => {
     const ws = await workspace();
     const cf = mockCloudflare();
+    const send = vi.spyOn(env.JOBS, "send").mockResolvedValue(QUEUED);
     const res = await post({ ...keys, accountId: ` ${A.toUpperCase()} ` }, ws.cookie);
     expect(res.headers.get("Location")).toBe("/storage?connected=1");
+    // Then its trial files move (SPEC §6.4).
+    expect(send).toHaveBeenCalledWith({ kind: "migrate-trial", tenantId: ws.tenant.id }, {});
     const conn = await connOf(ws);
     expect(conn).toMatchObject({ cfAccountId: A, bucket: "my-bucket", accessKeyId: KEY_ID });
     expect(conn && (await decryptSecret(env, ws.tenant.id, conn))).toBe(PASTED_SECRET);

@@ -123,7 +123,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 
 ## Trial storage
 - Definition: up to 50 MB of a creator's files kept on our R2 before they connect Cloudflare.
-- Boundary: moved automatically to the creator's bucket on connect, then deleted from ours.
+- Boundary: moved automatically to the creator's bucket on connect (the migration job, SPEC §6.4), then deleted from ours an hour later.
 - Avoid: "free tier".
 - Resolved ambiguity: avatars and covers are not trial storage; they always live on our R2.
 

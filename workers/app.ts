@@ -4,6 +4,7 @@ import { routeHost, siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { serveImage } from "~/server/images";
 import { logError, newRequestId, withRequestId } from "~/server/log";
+import { queueMigrations, runJob } from "~/server/migrate";
 import { limitPublicRequest } from "~/server/public-limits";
 import { deleteStaleSessions } from "~/server/repo/sessions";
 import {
@@ -97,7 +98,7 @@ export default {
 
   // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
   // of soft-deleted users (SPEC §10), and uploads never confirmed or
-  // removed earlier (SPEC §6.2).
+  // removed earlier (SPEC §6.2), and queues trial files still to move (SPEC §6.4).
   scheduled(controller, env) {
     return withRequestId(newRequestId(), async () => {
       const db = getDb(env.DB);
@@ -106,8 +107,9 @@ export default {
       const results = await Promise.allSettled([
         deleteStaleSessions(db, controller.scheduledTime),
         sweepUploads(env, db, controller.scheduledTime),
+        queueMigrations(env, db),
       ]);
-      const labels = ["session sweep failed", "upload sweep failed"];
+      const labels = ["session sweep failed", "upload sweep failed", "migration sweep failed"];
       results.forEach((result, i) => {
         if (result.status === "rejected") logError(labels[i], result.reason);
       });
@@ -115,5 +117,21 @@ export default {
       // Not the error itself: Cloudflare records what is thrown here unredacted.
       if (failed >= 0) throw new Error(labels[failed]);
     });
+  },
+
+  // The JOBS queue (app/server/migrate.ts), one message at a time (wrangler.jsonc). A failed one is
+  // tried again later by the queue.
+  async queue(batch, env) {
+    for (const message of batch.messages) {
+      await withRequestId(newRequestId(), async () => {
+        try {
+          await runJob(env, getDb(env.DB), message.body);
+          message.ack();
+        } catch (error) {
+          logError("job failed, tried again later", error, { attempts: message.attempts });
+          message.retry();
+        }
+      });
+    }
   },
 } satisfies ExportedHandler<Env>;

@@ -44,4 +44,6 @@ npx wrangler r2 bucket create zippitry-images-staging
 npx wrangler r2 bucket create zippitry-images-production
 npx wrangler kv namespace create zippitry-staging
 npx wrangler kv namespace create zippitry-production
+npx wrangler queues create zippitry-jobs-staging
+npx wrangler queues create zippitry-jobs-production
 ```
