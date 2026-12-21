@@ -318,7 +318,7 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
           </Section>
           <Section
             title="Where visitors came from"
-            hint="From your share links, or the site that sent the visitor when their app says so. Without a share link, only the view they arrive with counts under that site: their later views and unlocks are under Other or unknown, so a site can look like it brings fewer unlocks than it does."
+            hint="From your share links, or the site that sent the visitor when their app says so. Some in-app browsers hide that site; their visitors count under Other or unknown, so share links count best."
           >
             {sources ? (
               <CountTable

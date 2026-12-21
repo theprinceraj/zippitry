@@ -14,6 +14,7 @@ import type { Route } from "./+types/root";
 import "./app.css";
 import { TooManyRequests } from "./components/too-many-requests";
 import { isThemePreference, parseThemeCookie, THEME_FETCHER_KEY } from "./lib/theme";
+import { skipSourceRevalidation } from "./lib/use-referrer-source";
 import { storageBrokenContext } from "./server/session";
 
 // Theme from the cookie, so the first paint is already in the chosen theme (null = System).
@@ -29,6 +30,9 @@ export function loader({ request, context }: Route.LoaderArgs) {
 // React Router uses the deepest route's `headers`: a child route that exports its own must keep
 // `parentHeaders` (or at least Vary: Cookie).
 export const headers: Route.HeadersFunction = () => ({ Vary: "Cookie" });
+
+// A creator page adding `s` to its URL (#130) changes nothing here either.
+export const shouldRevalidate = skipSourceRevalidation;
 
 export const links: Route.LinksFunction = () => [
   {

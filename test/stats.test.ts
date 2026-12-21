@@ -190,7 +190,9 @@ describe("/stats", () => {
       );
     }
     const sources = html.slice(html.indexOf("Where visitors came from"));
-    expect(sources).toContain("their later views and unlocks are under Other or unknown");
+    expect(sources).toContain(
+      "their visitors count under Other or unknown, so share links count best",
+    );
     expect(row(sources, "Instagram")).toEqual(["30", "900", "250"]);
     expect(row(sources, "TikTok")).toEqual(["0", "0", "0"]);
     expect(row(sources, "Other or unknown")).toEqual(["20", "300", "50"]);
