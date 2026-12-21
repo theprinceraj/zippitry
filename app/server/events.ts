@@ -5,6 +5,7 @@ import { env } from "cloudflare:workers";
 import { isbot } from "isbot";
 
 import { isPostId, type ParsedPost, type PostPlatform } from "~/lib/post-url";
+import { isSource, SOURCES, type Source, sourceOfReferrer } from "~/lib/source";
 
 import { logError } from "./log";
 
@@ -17,22 +18,6 @@ export type TrackedEvent =
   | { event: "gate_step_click"; resourceId: string; platform: PostPlatform }
   | { event: "match_success"; resourceId: string; post: Post }
   | { event: "match_fail"; post: Post };
-
-// The share links' `?s=` values (SPEC §8a), and the platform each stands for.
-const SOURCES = { x: "x", ig: "instagram", tt: "tiktok", yt: "youtube" } as const;
-type Source = keyof typeof SOURCES;
-const isSource = (value: string): value is Source => Object.hasOwn(SOURCES, value);
-
-// Referrers that name a source, subdomains (l.instagram.com) included.
-const REFERRER_HOSTS: [string, Source][] = [
-  ["x.com", "x"],
-  ["twitter.com", "x"],
-  ["t.co", "x"],
-  ["instagram.com", "ig"],
-  ["tiktok.com", "tt"],
-  ["youtube.com", "yt"],
-  ["youtu.be", "yt"],
-];
 
 const refererOf = (request: Request) => URL.parse(request.headers.get("Referer") ?? "");
 
@@ -66,11 +51,7 @@ export function carriedQuery(request: Request, matched?: Post): string {
 }
 
 function sourceOf(request: Request): Source | "" {
-  const { source } = readQuery(request);
-  if (source) return source;
-  const host = refererOf(request)?.hostname;
-  const known = REFERRER_HOSTS.find(([name]) => host === name || host?.endsWith(`.${name}`));
-  return known?.[1] ?? "";
+  return readQuery(request).source ?? sourceOfReferrer(request.headers.get("Referer")) ?? "";
 }
 
 // Never throws and never waits: without the binding, or when the write fails, the request goes on.
