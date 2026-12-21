@@ -95,7 +95,14 @@ export async function loader(args: Route.LoaderArgs) {
   return data(
     {
       // Only these fields: the row also holds the key and its encrypted secret.
-      conn: conn ? { bucket: conn.bucket, accountId: conn.cfAccountId, status: conn.status } : null,
+      conn: conn
+        ? {
+            bucket: conn.bucket,
+            accountId: conn.cfAccountId,
+            status: conn.status,
+            lastError: conn.lastError,
+          }
+        : null,
       ownStorage: tenant.storageMode === "byo",
       trialBytesUsed: tenant.trialBytesUsed,
       trialQuota: TRIAL_QUOTA_BYTES,
@@ -198,6 +205,14 @@ const CONN_STATUS = {
   migrating: { tone: "neutral", label: "Moving files" },
 } as const;
 
+// Why the daily check marked the connection broken (`last_error`, a ProbeProblem).
+const BROKEN_REASONS: Record<string, string> = {
+  unauthorized: "Cloudflare no longer knows its key. It may have been deleted.",
+  signature: "Its key's secret no longer matches.",
+  denied: "Its key may no longer read and write in the bucket.",
+  no_bucket: "The bucket no longer exists.",
+};
+
 const External = ({ href, children }: { href: string; children: ReactNode }) => (
   <a className="font-medium underline" href={href} target="_blank" rel="noreferrer">
     {children}
@@ -286,6 +301,12 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
                 <dd className="font-mono break-all">{conn.accountId}</dd>
               </div>
             </dl>
+            {conn.status === "broken" && (
+              <p className="mt-4 text-sm text-danger">
+                Visitors can't download files kept in this bucket.{" "}
+                {conn.lastError && BROKEN_REASONS[conn.lastError]} Reconnect it below.
+              </p>
+            )}
             {conn.status === "ok" && loaderData.ownStorage && (
               <p className="mt-4 text-sm">New uploads go to this bucket, up to 2 GB a file.</p>
             )}

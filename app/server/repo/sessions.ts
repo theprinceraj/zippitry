@@ -3,7 +3,7 @@
 import { eq, inArray, isNotNull, lte, or } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { sessions, tenants, users } from "../db/schema";
+import { sessions, storageConns, tenants, users } from "../db/schema";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SESSION_TTL_MS = 30 * DAY_MS;
@@ -35,7 +35,8 @@ export async function createSession(db: Db, userId: string, now = Date.now()) {
   return { token, expiresAt };
 }
 
-// The signed-in user and their workspace (null before onboarding) for a token, or null.
+// The signed-in user, their workspace (null before onboarding) and its connection's status (null
+// without one) for a token, or null.
 // One query (SPEC §4): not scoped, because this lookup is what produces the dashboard's scope.
 // Expired sessions and sessions of soft-deleted users are deleted on sight; a session whose
 // expiry was last pushed back over a day ago gets a new 30-day expiry (`refreshed`).
@@ -43,10 +44,16 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
   if (!TOKEN_PATTERN.test(token)) return null;
   const id = await hashSessionToken(token);
   const [row] = await db
-    .select({ user: users, tenant: tenants, expiresAt: sessions.expiresAt })
+    .select({
+      user: users,
+      tenant: tenants,
+      storageStatus: storageConns.status,
+      expiresAt: sessions.expiresAt,
+    })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .leftJoin(tenants, eq(tenants.ownerUserId, users.id))
+    .leftJoin(storageConns, eq(storageConns.tenantId, tenants.id))
     .where(eq(sessions.id, id));
   if (!row) return null;
   if (row.expiresAt.getTime() <= now || row.user.deletedAt !== null) {
@@ -54,11 +61,11 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
     return null;
   }
   if (row.expiresAt.getTime() - now > SESSION_TTL_MS - REFRESH_AFTER_MS) {
-    return { user: row.user, tenant: row.tenant, expiresAt: row.expiresAt, refreshed: false };
+    return { ...row, refreshed: false };
   }
   const expiresAt = new Date(now + SESSION_TTL_MS);
   await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
-  return { user: row.user, tenant: row.tenant, expiresAt, refreshed: true };
+  return { ...row, expiresAt, refreshed: true };
 }
 
 // The scheduled sweep (workers/app.ts): sessions that expired or belong to a soft-deleted user,
