@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { searchWithReferrerSource, sourceOfReferrer } from "~/lib/source";
+import {
+  onlyAddsSource,
+  searchWithReferrerSource,
+  sourceOfReferrer,
+  withSearchSource,
+} from "~/lib/source";
 
 describe("sourceOfReferrer", () => {
   it("names the platform of a known referrer, subdomains included", () => {
@@ -34,5 +39,31 @@ describe("searchWithReferrerSource", () => {
   it("changes nothing when the referrer names no platform", () => {
     expect(searchWithReferrerSource("", "https://example.com/")).toBeNull();
     expect(searchWithReferrerSource("", "")).toBeNull();
+  });
+});
+
+describe("withSearchSource", () => {
+  it("adds the URL's known `s` to a query without one, before `p`", () => {
+    expect(withSearchSource("", "?s=x")).toBe("?s=x");
+    expect(withSearchSource("?p=ig.Cabc123", "?p=ig.Cabc123&s=ig")).toBe("?s=ig&p=ig.Cabc123");
+  });
+
+  it("keeps the query when it has a source or the URL has no known one", () => {
+    expect(withSearchSource("?s=tt", "?s=x")).toBe("?s=tt");
+    expect(withSearchSource("", "?s=zz")).toBe("");
+    expect(withSearchSource("", "")).toBe("");
+  });
+});
+
+const u = (path: string) => new URL(path, "http://a.localhost");
+
+describe("onlyAddsSource", () => {
+  it("is true only when a known `s` is the only change", () => {
+    expect(onlyAddsSource(u("/r/a"), u("/r/a?s=x"))).toBe(true);
+    expect(onlyAddsSource(u("/r/a?p=ig.C1"), u("/r/a?p=ig.C1&s=ig"))).toBe(true);
+    expect(onlyAddsSource(u("/r/a"), u("/r/b?s=x"))).toBe(false);
+    expect(onlyAddsSource(u("/r/a?s=yt"), u("/r/a?s=x"))).toBe(false);
+    expect(onlyAddsSource(u("/r/a"), u("/r/a?s=zz"))).toBe(false);
+    expect(onlyAddsSource(u("/r/a"), u("/r/a?s=x&p=ig.C1"))).toBe(false);
   });
 });

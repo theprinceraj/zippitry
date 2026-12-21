@@ -9,7 +9,11 @@ import { Pill, type PillProps } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { cleanDisplayName } from "~/lib/profile";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
-import { useReferrerSource } from "~/lib/use-referrer-source";
+import {
+  skipSourceRevalidation,
+  useCarriedQuery,
+  useReferrerSource,
+} from "~/lib/use-referrer-source";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
 import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
@@ -77,6 +81,8 @@ export async function loader({ context, request }: Route.LoaderArgs) {
 // Keeps the root's Vary: Cookie and adds the creator profile's Cache-Control.
 export const headers = loaderCacheControl;
 
+export const shouldRevalidate = skipSourceRevalidation;
+
 // Creator host: the "Paste the post link" box. Dashboard: create a draft resource from its
 // title, then show it in the list.
 export async function action({ context, request }: Route.ActionArgs) {
@@ -133,11 +139,12 @@ export function meta({ loaderData }: Route.MetaArgs) {
 export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const { site, userName, workspace, resources, creator } = loaderData;
   useReferrerSource(creator !== null);
+  const query = useCarriedQuery(creator?.profile.query ?? "");
   if (creator) {
     const { profile, siteKey } = creator;
     return (
       <CreatorProfile
-        profile={profile}
+        profile={{ ...profile, query }}
         postMatch={siteKey && <PostMatch siteKey={siteKey} result={actionData} />}
       />
     );

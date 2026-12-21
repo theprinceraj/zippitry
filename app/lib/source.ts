@@ -15,9 +15,15 @@ const REFERRER_HOSTS: [string, Source][] = [
   ["youtu.be", "yt"],
 ];
 
+// `new URL`, not URL.parse: this also runs in older in-app browsers.
 export function sourceOfReferrer(referrer: string | null): Source | null {
-  const host = URL.parse(referrer ?? "")?.hostname;
-  if (!host) return null;
+  if (!referrer) return null;
+  let host: string;
+  try {
+    host = new URL(referrer).hostname;
+  } catch {
+    return null;
+  }
   return REFERRER_HOSTS.find(([name]) => host === name || host.endsWith(`.${name}`))?.[1] ?? null;
 }
 
@@ -30,4 +36,26 @@ export function searchWithReferrerSource(search: string, referrer: string): stri
   if (!source) return null;
   params.set("s", source);
   return `?${params}`;
+}
+
+// The carried query (`carriedQuery` on the server) with the page URL's `s` added when the server
+// could not know it: the page added it after the HTML was made (useReferrerSource).
+export function withSearchSource(query: string, search: string): string {
+  const s = new URLSearchParams(search).get("s") ?? "";
+  const params = new URLSearchParams(query);
+  if (isSource(params.get("s") ?? "") || !isSource(s)) return query;
+  const next = new URLSearchParams({ s });
+  for (const [key, value] of params) if (key !== "s") next.append(key, value);
+  return `?${next}`;
+}
+
+// True when `next` is `current` with only a known `s` added: what useReferrerSource does.
+export function onlyAddsSource(current: URL, next: URL): boolean {
+  if (current.pathname !== next.pathname) return false;
+  const before = new URLSearchParams(current.search);
+  const after = new URLSearchParams(next.search);
+  if (isSource(before.get("s") ?? "") || !isSource(after.get("s") ?? "")) return false;
+  before.delete("s");
+  after.delete("s");
+  return before.toString() === after.toString();
 }

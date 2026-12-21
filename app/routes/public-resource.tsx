@@ -6,7 +6,11 @@ import { EMAIL_GATE_ACTION, gateSteps, isStepAvailable } from "~/components/gate
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
 import { mediaIdsOf, pageBlocks } from "~/lib/blocks";
 import { siteContext } from "~/lib/site";
-import { useReferrerSource } from "~/lib/use-referrer-source";
+import {
+  skipSourceRevalidation,
+  useCarriedQuery,
+  useReferrerSource,
+} from "~/lib/use-referrer-source";
 import { sendVisitorEvent } from "~/lib/visitor-event";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { leadEmailSchema } from "~/server/db/schema";
@@ -163,6 +167,8 @@ export async function action({ context, request, params }: Route.ActionArgs) {
 // an action's own Cache-Control (private, no-store) wins over the loader's.
 export const headers = loaderCacheControl;
 
+export const shouldRevalidate = skipSourceRevalidation;
+
 export function meta({ loaderData }: Route.MetaArgs) {
   if (!loaderData) return [{ title: "Zippitry" }];
   const { view, url, image } = loaderData;
@@ -183,9 +189,25 @@ export function meta({ loaderData }: Route.MetaArgs) {
 }
 
 export default function PublicResource({ loaderData, actionData, params }: Route.ComponentProps) {
-  const { view, steps, siteKey, query } = loaderData;
+  const { steps, siteKey } = loaderData;
   const { slug } = params;
   useReferrerSource();
+  // The loader's hrefs end with its query; the page may have added `s` since (#130).
+  const query = useCarriedQuery(loaderData.query);
+  const carry = (href: string) => href.slice(0, href.length - loaderData.query.length) + query;
+  const { view: loaded } = loaderData;
+  const view =
+    query === loaderData.query
+      ? loaded
+      : {
+          ...loaded,
+          profileHref: carry(loaded.profileHref),
+          files: loaded.files.map((file) => ({ ...file, href: file.href && carry(file.href) })),
+          bundle: loaded.bundle && {
+            ...loaded.bundle,
+            href: loaded.bundle.href && carry(loaded.bundle.href),
+          },
+        };
   const gate = steps.length > 0 && (
     <GateModal
       steps={steps}
