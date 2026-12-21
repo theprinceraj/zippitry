@@ -122,8 +122,7 @@ export default function Terms() {
       <h2>Limitation of liability</h2>
       <p>
         As far as the law allows, we are not liable for indirect or consequential losses, lost
-        profits, lost data or lost revenue, and our total liability to you for any claim about
-        Zippitry is limited to INR 5,000. Nothing in these terms limits liability that cannot be
+        profits, lost data or lost revenue. Nothing in these terms limits liability that cannot be
         limited by law.
       </p>
 
