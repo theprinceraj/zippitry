@@ -47,6 +47,9 @@ export default [
   route("auth/x/callback", "routes/auth-x-callback.ts"),
   // Connect Cloudflare: callback. POST /storage starts it.
   route("auth/cloudflare/callback", "routes/auth-cloudflare-callback.ts"),
+  // <root> only (the marketing site): the privacy policy and the terms of service.
+  route("privacy", "routes/privacy.tsx"),
+  route("terms", "routes/terms.tsx"),
   // Last: unmatched URLs 404 through the root ErrorBoundary with the theme applied.
   route("*", "routes/not-found.tsx"),
 ] satisfies RouteConfig;

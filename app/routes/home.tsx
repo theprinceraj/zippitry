@@ -224,6 +224,16 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
           </Button>
         </Form>
       )}
+      {site.kind === "marketing" && (
+        <footer className="mt-10 flex gap-4 text-sm text-muted">
+          <Link className="underline" to="/privacy">
+            Privacy
+          </Link>
+          <Link className="underline" to="/terms">
+            Terms
+          </Link>
+        </footer>
+      )}
     </main>
   );
 }
