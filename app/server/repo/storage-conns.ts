@@ -121,25 +121,19 @@ export const listConnsToCheck = (_scope: PlatformScope, db: Db, limit: number) =
     .orderBy(asc(storageConns.lastCheckedAt))
     .limit(limit);
 
-// `refused` is what the bucket's refusal was (it is then broken), null when it answered (ok again),
-// undefined when that is not known (only the time is kept). Each row is written only while it is
-// still the one checked (`secretIv`) and not being moved. One D1 query for all of them.
+// `result` is what the check found (status and last error), undefined when it is not known: only
+// the time is kept. Each row is written only while it is still the one checked (`secretIv`) and
+// not being moved. One D1 query for all of them.
 export type ConnCheck = {
   tenantId: string;
   secretIv: string;
   checkedAt: Date;
-  refused: string | null | undefined;
+  result: { status: "ok" | "broken"; lastError: string | null } | undefined;
 };
 
 export async function recordConnChecks(_scope: PlatformScope, db: Db, checks: ConnCheck[]) {
-  const [first, ...rest] = checks.map(({ tenantId, secretIv, checkedAt, refused }) => {
-    const set = storageConnUpdateSchema.parse({
-      lastCheckedAt: checkedAt,
-      ...(refused !== undefined && {
-        status: refused === null ? "ok" : "broken",
-        lastError: refused,
-      }),
-    });
+  const [first, ...rest] = checks.map(({ tenantId, secretIv, checkedAt, result }) => {
+    const set = storageConnUpdateSchema.parse({ lastCheckedAt: checkedAt, ...result });
     return db
       .update(storageConns)
       .set(set)

@@ -382,6 +382,8 @@ describe("a bucket the health check found broken", () => {
     const ws = await connected();
     const id = await upload(ws);
     refuse = ({ method }) => (method === "GET" ? s3Error(403, "AccessDenied") : undefined);
+    // Two runs in a row: one refusal may be a key changed just before.
+    await checkStorageConns(env, db);
     await checkStorageConns(env, db);
     expect((await getStorageConn(ws.scope, db))?.status).toBe("broken");
     sent = [];

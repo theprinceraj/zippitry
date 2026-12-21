@@ -8,6 +8,7 @@ import worker from "../workers/app";
 
 import { getDb } from "~/server/db/client";
 import { storageConns, tenants, users } from "~/server/db/schema";
+import * as multipart from "~/server/multipart";
 import { tenantScope } from "~/server/repo/scope";
 import { getStorageConn } from "~/server/repo/storage-conns";
 import { createTenant } from "~/server/repo/tenants";
@@ -49,12 +50,14 @@ const s3Error = (status: number, code: string) =>
 // Each bucket answers as `answers` says for its account, NoSuchKey by default.
 let answers = new Map<string, () => Response | Promise<Response>>();
 let asked: string[] = [];
+let ranges: (string | null)[] = [];
 let said: string[] = [];
 beforeEach(async () => {
   // Only this test's connections are listed.
   await db.delete(storageConns);
   answers = new Map();
   asked = [];
+  ranges = [];
   said = [];
   vi.spyOn(console, "error").mockImplementation((...line: unknown[]) => {
     said.push(JSON.stringify(line));
@@ -68,6 +71,7 @@ beforeEach(async () => {
     }
     const account = url.host.split(".")[0];
     asked.push(`${request.method} ${account}${url.pathname}`);
+    ranges.push(request.headers.get("Range"));
     return (await answers.get(account)?.()) ?? s3Error(404, "NoSuchKey");
   });
 });
@@ -82,6 +86,8 @@ describe("the storage health check", () => {
     const now = Date.now() + DAY_MS;
     await checkStorageConns(env, db, now);
     expect(asked).toEqual([`GET ${ws.accountId}/${BUCKET}/.zippitry-probe`]);
+    // A probe object left behind is not read whole.
+    expect(ranges).toEqual(["bytes=0-0"]);
     expect(await connOf(ws)).toMatchObject({
       status: "ok",
       lastError: null,
@@ -89,7 +95,7 @@ describe("the storage health check", () => {
     });
   });
 
-  it("marks a connection broken only when the bucket refuses for good", async () => {
+  it("marks a connection broken when the bucket refuses on two runs in a row", async () => {
     const refusals = {
       unauthorized: () => s3Error(401, "Unauthorized"),
       denied: () => s3Error(403, "AccessDenied"),
@@ -100,12 +106,54 @@ describe("the storage health check", () => {
       const ws = await connected();
       answers.set(ws.accountId, answer);
       await checkStorageConns(env, db);
+      // Not yet: the key may have changed seconds before the run.
+      expect(await connOf(ws)).toMatchObject({ status: "ok", lastError: problem });
+      await checkStorageConns(env, db);
       expect(await connOf(ws)).toMatchObject({ status: "broken", lastError: problem });
     }
   });
 
-  it("changes nothing but the time on a timeout, a network error or a 5xx", async () => {
+  it("forgets a single refusal once the bucket answers, also across unclear runs", async () => {
+    const ws = await connected();
+    answers.set(ws.accountId, () => s3Error(401, "Unauthorized"));
+    await checkStorageConns(env, db);
+    answers.delete(ws.accountId);
+    await checkStorageConns(env, db);
+    expect(await connOf(ws)).toMatchObject({ status: "ok", lastError: null });
+    answers.set(ws.accountId, () => s3Error(401, "Unauthorized"));
+    await checkStorageConns(env, db);
+    expect((await connOf(ws))?.status).toBe("ok");
+    // No answer in between is no answer: the next refusal confirms the first.
+    answers.set(ws.accountId, () => s3Error(503, "ServiceUnavailable"));
+    await checkStorageConns(env, db);
+    expect(await connOf(ws)).toMatchObject({ status: "ok", lastError: "unauthorized" });
+    answers.set(ws.accountId, () => s3Error(401, "Unauthorized"));
+    await checkStorageConns(env, db);
+    expect((await connOf(ws))?.status).toBe("broken");
+  });
+
+  it("records the others when checking one connection throws", async () => {
+    const [bad, good] = [await connected(), await connected()];
+    // Signing then fails before any request.
+    const real = multipart.bucketSigner;
+    vi.spyOn(multipart, "bucketSigner").mockImplementation((account, ...rest) => {
+      if (account === bad.accountId) throw new TypeError("cannot sign");
+      return real(account, ...rest);
+    });
+    const now = Date.now() + DAY_MS;
+    await checkStorageConns(env, db, now);
+    const lastCheckedAt = new Date(now);
+    expect(await connOf(bad)).toMatchObject({ status: "ok", lastError: null, lastCheckedAt });
+    expect(await connOf(good)).toMatchObject({ status: "ok", lastError: null, lastCheckedAt });
+    expect(asked).toEqual([`GET ${good.accountId}/${BUCKET}/.zippitry-probe`]);
+    expect(said.some((line) => line.includes("storage check of a connection failed"))).toBe(true);
+  });
+
+  it("changes nothing but the time on a timeout, a network error, a 5xx or no S3 code", async () => {
     const unclear = [
+      // In front of the bucket: a Cloudflare error or challenge page.
+      () => new Response("<html>Just a moment...</html>", { status: 403 }),
+      () => new Response(null, { status: 401 }),
       () => Promise.reject(new DOMException("timed out", "TimeoutError")),
       () => Promise.reject(new TypeError("network connection lost")),
       () => s3Error(500, "InternalError"),
@@ -134,12 +182,13 @@ describe("the storage health check", () => {
     const ws = await connected();
     answers.set(ws.accountId, () => s3Error(401, "Unauthorized"));
     await checkStorageConns(env, db);
+    await checkStorageConns(env, db);
     expect((await connOf(ws))?.status).toBe("broken");
     answers.delete(ws.accountId);
     await checkStorageConns(env, db);
     expect(await connOf(ws)).toMatchObject({ status: "ok", lastError: null });
     // A probe object left behind answers too.
-    answers.set(ws.accountId, () => new Response("zippitry 1"));
+    answers.set(ws.accountId, () => new Response("z", { status: 206 }));
     await checkStorageConns(env, db);
     expect((await connOf(ws))?.status).toBe("ok");
   });
@@ -155,6 +204,7 @@ describe("the storage health check", () => {
 
   it("does not overwrite a connection saved again while it was being checked", async () => {
     const ws = await connected();
+    await setConn(ws, { lastError: "unauthorized" });
     answers.set(ws.accountId, async () => {
       expect(await saveConnection(env, ws.scope, db, ws.keys, await connOf(ws))).toBe(true);
       return s3Error(401, "Unauthorized");
@@ -238,6 +288,8 @@ describe("the dashboard banner", () => {
     const other = await connected();
     expect(await page(ws)).not.toContain(BANNER);
     answers.set(ws.accountId, () => s3Error(403, "AccessDenied"));
+    await checkStorageConns(env, db);
+    expect(await page(ws)).not.toContain(BANNER);
     await checkStorageConns(env, db);
     const html = await page(ws);
     expect(html).toContain(BANNER);

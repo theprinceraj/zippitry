@@ -21,6 +21,15 @@ const CHECKS_AT_ONCE = 5;
 
 type Conn = Awaited<ReturnType<typeof listConnsToCheck>>[number];
 
+// S3 codes that, with a 401 or 403, mean the key or bucket refuses us. Without one, the answer may
+// be from in front of the bucket (a Cloudflare error or challenge page), so it is unclear.
+const REFUSAL_CODES = new Set([
+  "AccessDenied",
+  "InvalidAccessKeyId",
+  "SignatureDoesNotMatch",
+  "Unauthorized",
+]);
+
 // What the bucket refused (`ProbeProblem`), null when it answered, undefined when it did not say:
 // a timeout, a network error or a 5xx changes nothing, so a short outage never shows the banner.
 async function checkConn(env: { STORAGE_KEK?: string }, conn: Conn) {
@@ -42,23 +51,35 @@ async function checkConn(env: { STORAGE_KEK?: string }, conn: Conn) {
   try {
     // A GET, which every key we accept may send (Object Read & Write, or Bucket Item Write made
     // by connecting with Cloudflare), and which names the problem, unlike a HEAD. The probe object
-    // was deleted on connect, so the usual answer is NoSuchKey.
+    // was deleted on connect, so the usual answer is NoSuchKey; if one was left, only its first
+    // byte is read.
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    res = await send(signer, PROBE_KEY, {}, { method: "GET", redirect: "manual", signal });
+    const headers = { Range: "bytes=0-0" };
+    res = await send(signer, PROBE_KEY, {}, { method: "GET", headers, redirect: "manual", signal });
   } catch (error) {
     logError("storage check: no answer", error, { tenantId: conn.tenantId });
     return undefined;
   }
-  if (res.ok || res.code === "NoSuchKey") return null;
-  if (res.status === 401 || res.status === 403 || res.code === "NoSuchBucket") {
-    return problemOf(res);
-  }
+  if (res.ok || res.code === "NoSuchKey" || res.code === "InvalidRange") return null;
+  const refused =
+    res.code === "NoSuchBucket" ||
+    ((res.status === 401 || res.status === 403) && REFUSAL_CODES.has(res.code ?? ""));
+  if (refused) return problemOf(res);
   logError("storage check: unclear answer", undefined, {
     tenantId: conn.tenantId,
     status: res.status,
     code: res.code,
   });
   return undefined;
+}
+
+// A refusal marks the connection broken only if the run before was refused too (`last_error` set
+// and no answer since), so a key changed seconds before the run is not taken for a broken one.
+function resultOf(conn: Conn, refused: string | null | undefined): ConnCheck["result"] {
+  if (refused === undefined) return undefined;
+  if (refused === null) return { status: "ok", lastError: null };
+  const confirmed = conn.status === "broken" || conn.lastError !== null;
+  return { status: confirmed ? "broken" : "ok", lastError: refused };
 }
 
 export async function checkStorageConns(
@@ -70,16 +91,22 @@ export async function checkStorageConns(
   const conns = await listConnsToCheck(PLATFORM_SCOPE, db, limit);
   const checks: ConnCheck[] = [];
   for (let i = 0; i < conns.length; i += CHECKS_AT_ONCE) {
-    const batch = conns.slice(i, i + CHECKS_AT_ONCE);
-    const results = await Promise.all(batch.map((conn) => checkConn(env, conn)));
-    batch.forEach(({ tenantId, secretIv }, j) => {
-      checks.push({
-        tenantId,
-        secretIv,
-        checkedAt: new Date(now),
-        refused: results[j],
-      });
-    });
+    await Promise.all(
+      conns.slice(i, i + CHECKS_AT_ONCE).map(async (conn) => {
+        // One connection that fails here costs only its own result.
+        const refused = await checkConn(env, conn).catch((error: unknown) => {
+          logError("storage check of a connection failed", error, { tenantId: conn.tenantId });
+          return undefined;
+        });
+        const { tenantId, secretIv } = conn;
+        checks.push({
+          tenantId,
+          secretIv,
+          checkedAt: new Date(now),
+          result: resultOf(conn, refused),
+        });
+      }),
+    );
   }
   await recordConnChecks(PLATFORM_SCOPE, db, checks);
   if (conns.length >= limit) logError("storage check is behind", undefined, { limit });
