@@ -154,8 +154,8 @@
           "simple": { "limit": 3000, "period": 60 },
         },
       ],
-      // Hourly sweeps (sessions, uploads; trial files to move at 03:00 UTC), and the daily storage
-      // check (workers/app.ts `scheduled`).
+      // Hourly sweeps (sessions, uploads; the stats rollup at 01:00 UTC, trial files to move at
+      // 03:00), and the daily storage check (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 * * * *", "30 3 * * *"] },
     },
     // Worker zippitry-production: on workers.dev until the root domain and routes land (#46).
@@ -225,8 +225,8 @@
           "simple": { "limit": 3000, "period": 60 },
         },
       ],
-      // Hourly sweeps (sessions, uploads; trial files to move at 03:00 UTC), and the daily storage
-      // check (workers/app.ts `scheduled`).
+      // Hourly sweeps (sessions, uploads; the stats rollup at 01:00 UTC, trial files to move at
+      // 03:00), and the daily storage check (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 * * * *", "30 3 * * *"] },
     },
   },

@@ -6,6 +6,7 @@ import {
   check,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -562,6 +563,38 @@ export const adminAudit = sqliteTable(
   ],
 );
 
+// The `?s=` values events are counted under (SPEC §8a); empty when no source is known.
+export const STAT_SOURCES = ["", "x", "ig", "tt", "yt"] as const;
+
+// One UTC day of a workspace's events, per resource and source (SPEC §5, §8a), rolled up each night
+// from Analytics Engine, which keeps raw events for about 3 months. `resource_id` is empty for
+// profile views. Neither id has a foreign key: the numbers outlive the resource, and one event of an
+// unknown tenant (a reset staging D1 shares its dataset) would otherwise fail the whole night.
+export const statsDaily = sqliteTable(
+  "stats_daily",
+  {
+    tenantId: text("tenant_id").notNull(),
+    resourceId: text("resource_id").notNull(),
+    // YYYY-MM-DD, in UTC.
+    day: text("day").notNull(),
+    source: text("source", { enum: STAT_SOURCES }).notNull(),
+    views: integer("views").notNull(),
+    gateClicks: integer("gate_clicks").notNull(),
+    unlocks: integer("unlocks").notNull(),
+    downloads: integer("downloads").notNull(),
+    promptCopies: integer("prompt_copies").notNull(),
+    emails: integer("emails").notNull(),
+  },
+  // The dashboard reads one workspace's days, which the primary key's order serves. The day index
+  // serves the rollup, which replaces whole days.
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.resourceId, t.day, t.source] }),
+    index("stats_daily_day_idx").on(t.day),
+    check("stats_daily_source", oneOf(t.source, STAT_SOURCES)),
+    check("stats_daily_day", sql`${t.day} glob '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'`),
+  ],
+);
+
 // Write schemas (ADR-0003), for the repo layer. They accept every column, including
 // id, platformRole, status and deletedAt, so never parse a request body with them directly:
 // .pick the fields a form or API may set.
@@ -644,3 +677,21 @@ export const reportDetailsSchema = z
 const details = reportDetailsSchema.nullable().optional();
 export const reportInsertSchema = createInsertSchema(reports, { details });
 export const reportUpdateSchema = createUpdateSchema(reports, { details });
+const statCount = z.number().int().nonnegative();
+const statOverrides = {
+  views: statCount,
+  gateClicks: statCount,
+  unlocks: statCount,
+  downloads: statCount,
+  promptCopies: statCount,
+  emails: statCount,
+};
+export const statsDailyInsertSchema = createInsertSchema(statsDaily, statOverrides);
+export const statsDailyUpdateSchema = createUpdateSchema(statsDaily, {
+  views: statCount.optional(),
+  gateClicks: statCount.optional(),
+  unlocks: statCount.optional(),
+  downloads: statCount.optional(),
+  promptCopies: statCount.optional(),
+  emails: statCount.optional(),
+});

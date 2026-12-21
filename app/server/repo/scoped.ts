@@ -38,6 +38,7 @@ export type ScopedTableConfig<T extends SQLiteTable, K extends ColumnKey<T>> = {
 
 export type SelectOptions = {
   where?: SQL;
+  groupBy?: (SQL | SQLiteColumn)[];
   orderBy?: (SQL | SQLiteColumn)[];
   limit?: number;
   offset?: number;
@@ -48,6 +49,7 @@ export type Statement<Row> = RunnableQuery<Row[], "sqlite">;
 
 // Applied inside the helper only; the dynamic builder never reaches a caller.
 function applyOptions<Q extends SQLiteSelect>(query: Q, opts: SelectOptions): Q {
+  if (opts.groupBy?.length) query.groupBy(...opts.groupBy);
   if (opts.orderBy?.length) query.orderBy(...opts.orderBy);
   // SQLite needs a LIMIT before OFFSET, so an offset alone gets an unbounded limit.
   if (opts.offset !== undefined) {

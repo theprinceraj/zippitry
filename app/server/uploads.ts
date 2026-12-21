@@ -75,7 +75,8 @@ export const REQUEST_BYO_SUBREQUESTS = 30;
 // The hourly sweep (workers/app.ts), whose jobs share one invocation: 5 batches of each of our two
 // queues (15 queries), then 4 creators' buckets at most, sharing 36 subrequests (17 queries), and
 // a batch of unused images (1 query); with the session sweep (4) and, once a day, queueing moves
-// (1 query, 1 subrequest), 38 queries and 37 subrequests.
+// (1 query, 1 subrequest) or rolling up the stats (1 query, 2 subrequests, stats-rollup.ts), at most
+// 38 queries and 38 subrequests.
 export const CRON_BATCHES = 5;
 export const CRON_BYO_TENANTS = 4;
 export const CRON_BYO_SUBREQUESTS = 36;
