@@ -37,6 +37,7 @@ import { SLUG_MAX, SLUG_PATTERN } from "~/lib/slug";
 import { readOnlyMessage } from "~/lib/workspace";
 import { bundleInfo } from "~/server/bundles";
 import { getDb } from "~/server/db/client";
+import { captureMilestone } from "~/server/posthog";
 import {
   BLOCKS_MAX_BYTES,
   blocksSchema,
@@ -118,10 +119,10 @@ const notFound = () => new Response("Not Found", { status: 404 });
 // app.<root> only, for the signed-in creator's own resources: any other id is a 404.
 async function load({ context, request, params }: Route.LoaderArgs | Route.ActionArgs) {
   if (context.get(siteContext).kind !== "dashboard") throw notFound();
-  const { tenant, scope } = requireWorkspace(context, request);
+  const { user, tenant, scope } = requireWorkspace(context, request);
   const resource = await getResource(scope, getDb(env.DB), params.id);
   if (!resource) throw notFound();
-  return { tenant, scope, resource };
+  return { user, tenant, scope, resource };
 }
 
 export async function loader(args: Route.LoaderArgs) {
@@ -172,7 +173,7 @@ async function setCover(scope: TenantScope, resource: Resource, upload: File | n
 }
 
 export async function action(args: Route.ActionArgs) {
-  const { tenant, scope, resource } = await load(args);
+  const { user, tenant, scope, resource } = await load(args);
   const db = getDb(env.DB);
   // A suspended workspace's dashboard is read-only (SPEC §4).
   const readOnly = readOnlyMessage(tenant.status, "its resources");
@@ -209,6 +210,9 @@ export async function action(args: Route.ActionArgs) {
     );
     // Suspended (or deleted) since it was read.
     if (!row) return fail(409, { form: SUSPENDED }, valuesOf(resource));
+    if (intent === "publish" && resource.status !== "published") {
+      captureMilestone(user.id, "resource_published", { resourceId: resource.id });
+    }
     return saved(row);
   }
   if (intent === "save-gates") {

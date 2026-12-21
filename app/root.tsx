@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   isRouteErrorResponse,
   Link,
@@ -11,18 +12,23 @@ import {
 } from "react-router";
 
 import type { Route } from "./+types/root";
+import type { PostHogClient } from "./lib/posthog";
 import "./app.css";
 import { TooManyRequests } from "./components/too-many-requests";
+import { siteContext } from "./lib/site";
 import { isThemePreference, parseThemeCookie, THEME_FETCHER_KEY } from "./lib/theme";
 import { skipSourceRevalidation } from "./lib/use-referrer-source";
-import { storageBrokenContext } from "./server/session";
+import { postHogClient } from "./server/posthog";
+import { storageBrokenContext, userContext } from "./server/session";
 
 // Theme from the cookie, so the first paint is already in the chosen theme (null = System).
 // `storageBroken` is set only on app.<root>, from the session lookup, so it costs no query.
+// `analytics` (PostHog) is null on creator hosts (SPEC §8a) and when POSTHOG_KEY is empty.
 export function loader({ request, context }: Route.LoaderArgs) {
   return {
     theme: parseThemeCookie(request.headers.get("Cookie")),
     storageBroken: context.get(storageBrokenContext),
+    analytics: postHogClient(context.get(siteContext), context.get(userContext)?.id ?? null),
   };
 }
 
@@ -44,10 +50,23 @@ export const links: Route.LinksFunction = () => [
   },
 ];
 
+// After hydration, on app.<root> and the marketing site only (SPEC §8a). A lazy import: creator
+// pages never name or fetch the module. Primitives as deps: the client object is new every load.
+function usePostHog(client: PostHogClient | null) {
+  const { key = "", host = "", assets = "", distinctId = null, dashboard = false } = client ?? {};
+  useEffect(() => {
+    if (!key) return;
+    void import("./lib/posthog").then(({ startPostHog }) =>
+      startPostHog({ key, host, assets, distinctId, dashboard }),
+    );
+  }, [key, host, assets, distinctId, dashboard]);
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
   // Undefined when the root loader itself failed; the page then falls back to System.
   const root = useRouteLoaderData<typeof loader>("root");
   const saved = root?.theme ?? undefined;
+  usePostHog(root?.analytics ?? null);
   // While the toggle's request is in flight, show the chosen theme at once instead of waiting
   // for the cookie round trip and the loader revalidation that follows it.
   const pending = useFetcher({ key: THEME_FETCHER_KEY }).formData?.get("theme");

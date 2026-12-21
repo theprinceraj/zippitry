@@ -5,6 +5,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { uuidv7 } from "../db/ids";
 import { type AUTH_PROVIDERS, authAccounts, users } from "../db/schema";
+import { captureMilestone } from "../posthog";
 
 export type ProviderProfile = {
   provider: (typeof AUTH_PROVIDERS)[number];
@@ -114,6 +115,7 @@ async function findOrLink(
     }),
     db.insert(authAccounts).values({ ...account, userId }),
   ]);
+  captureMilestone(userId, "signed_up", { provider: profile.provider });
   return userId;
 }
 

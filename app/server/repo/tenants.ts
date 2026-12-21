@@ -1,5 +1,5 @@
 import { waitUntil } from "cloudflare:workers";
-import { eq, getTableColumns } from "drizzle-orm";
+import { eq, getTableColumns, isNull } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { uuidv7 } from "../db/ids";
@@ -95,6 +95,18 @@ export async function findTenantIdByOwner(db: Db, userId: string): Promise<strin
     .from(tenants)
     .where(eq(tenants.ownerUserId, userId));
   return row?.id ?? null;
+}
+
+// True only for the workspace's first unlock ever (first_unlock_received, SPEC §8a): one row is
+// stamped once, so two unlocks at once still send it once.
+export async function markFirstUnlock(scope: TenantScope, db: Db): Promise<boolean> {
+  const rows = await tenantRows.update(
+    scope,
+    db,
+    { firstUnlockAt: new Date() },
+    isNull(tenants.firstUnlockAt),
+  );
+  return rows.length > 0;
 }
 
 export const getTenant = (scope: TenantScope, ctx: Ctx) =>

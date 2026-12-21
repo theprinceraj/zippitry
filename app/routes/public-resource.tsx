@@ -17,8 +17,10 @@ import { leadEmailSchema } from "~/server/db/schema";
 import { shownFiles } from "~/server/downloads";
 import { carriedQuery, trackEvent, trackView } from "~/server/events";
 import { logError } from "~/server/log";
+import { captureMilestone, postHogEnabled } from "~/server/posthog";
 import { saveLead } from "~/server/repo/leads";
 import { getPublishedResourceBySlug, publishedResourceBySlug } from "~/server/repo/resources";
+import { markFirstUnlock } from "~/server/repo/tenants";
 import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
 import { readUnlocks, unlockCookie } from "~/server/unlock";
 import { signMedia } from "~/server/uploads";
@@ -156,6 +158,16 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   }
   if (!existing.has(resource.id)) {
     trackEvent(request, tenant.id, { event: "unlock", resourceId: resource.id });
+    // The creator's milestone, never the visitor's: nothing about them goes to PostHog.
+    try {
+      // Not while PostHog is off, so the once-only milestone is not used up unsent; the row read
+      // above already says whether it was stamped, saving a write on most unlocks.
+      if (tenant.firstUnlockAt === null && postHogEnabled() && (await markFirstUnlock(scope, db))) {
+        captureMilestone(tenant.ownerUserId, "first_unlock_received", { resourceId: resource.id });
+      }
+    } catch (error) {
+      logError("marking the first unlock failed", error);
+    }
   }
   return redirect(`/r/${resource.slug}${carriedQuery(request)}`, {
     status: 303,

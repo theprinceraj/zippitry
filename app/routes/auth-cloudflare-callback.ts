@@ -6,6 +6,7 @@ import { cloudflareConfig, completeCloudflareConnect, ConnectError } from "~/ser
 import { getDb } from "~/server/db/client";
 import { logError } from "~/server/log";
 import { queueMigration } from "~/server/migrate";
+import { captureMilestone } from "~/server/posthog";
 import { clearOAuthCookie } from "~/server/oauth-state";
 import { tenantScope } from "~/server/repo/scope";
 import { tenantContext, userContext } from "~/server/session";
@@ -41,10 +42,16 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     waitUntil(connecting.catch(() => {}));
     const pick = await connecting;
     // Trial files move to the new bucket in the background (SPEC §6.4).
-    if (!pick) await queueMigration(env, tenant.id);
+    // A pick starts the flow again for the chosen account: neither success nor failure yet.
+    if (!pick) {
+      // Connected already: recorded even if queueing the move fails.
+      captureMilestone(user.id, "cloudflare_connect_succeeded", { method: "oauth" });
+      await queueMigration(env, tenant.id);
+    }
     return back(pick ? `/storage?pick=${pick}` : "/storage?connected=1");
   } catch (error) {
     if (!(error instanceof ConnectError)) throw error;
+    captureMilestone(user.id, "cloudflare_connect_failed", { method: "oauth", reason: error.code });
     if (error.cause !== undefined) {
       logError("cloudflare connect failed", error.cause, { reason: error.code });
     }
