@@ -100,6 +100,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "archive", "package".
 - Resolved ambiguity: UI copy says "Download all" or "the zip"; "bundle" is for code and specs. In trial storage it counts toward the 50 MB.
 
+## Uploaded image
+- Definition: an image uploaded into an image block; a `files` row of kind `media` (PNG, JPEG, WebP or GIF, at most 10 MB), shown through a 1 h signed URL.
+- Boundary: never listed in a file list, zipped into a bundle or served by `/d/`. An image block holds a link or an uploaded image, not both.
+- Avoid: "media file" in UI copy.
+- Resolved ambiguity: removing it from the document starts a 3 h grace (`unused_since`); undo within it restores the image, after it the image is deleted.
+
 ## Post link
 - Definition: a URL of a creator's social post (X, Instagram, TikTok, YouTube) linked to a resource in `resource_posts`.
 - Boundary: used for "paste the post link" matching and attribution; not a gate.

@@ -27,10 +27,12 @@ import {
   getFile,
   listByoDeletionTenants,
   listDueDeletions,
+  listReadyMedia,
   postponeByoDeletions,
   postponeDeletions,
   queueFileDeletion,
   queueStaleUploads,
+  queueUnusedMedia,
   queueUploadDeletion,
   reserveFile,
   UPLOAD_GRACE_MS,
@@ -43,6 +45,18 @@ export const TRIAL_QUOTA_BYTES = 50 * 1024 * 1024;
 export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 export const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
+// Uploaded images in public blocks (SPEC §6.3): signed when the page is rendered.
+export const MEDIA_URL_TTL_SECONDS = 60 * 60;
+export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+// By extension; the declared type must match. No SVG: it can carry script.
+const MEDIA_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+const MEDIA_MIMES = new Set(Object.values(MEDIA_TYPES));
 export { UPLOAD_GRACE_MS };
 // How long an unconfirmed upload in parts is left alone, because a slow connection needs hours for
 // one. Fixed, so it is also the longest one can take.
@@ -59,9 +73,9 @@ export const MULTIPART_GRACE_MS = 24 * 60 * 60 * 1000;
 export const REQUEST_BATCHES = 2;
 export const REQUEST_BYO_SUBREQUESTS = 30;
 // The hourly sweep (workers/app.ts), whose jobs share one invocation: 5 batches of each of our two
-// queues (15 queries), then 4 creators' buckets at most, sharing 36 subrequests (17 queries); with
-// the session sweep (4) and, once a day, queueing moves (1 query, 1 subrequest), 37 queries and 37
-// subrequests.
+// queues (15 queries), then 4 creators' buckets at most, sharing 36 subrequests (17 queries), and
+// a batch of unused images (1 query); with the session sweep (4) and, once a day, queueing moves
+// (1 query, 1 subrequest), 38 queries and 37 subrequests.
 export const CRON_BATCHES = 5;
 export const CRON_BYO_TENANTS = 4;
 export const CRON_BYO_SUBREQUESTS = 36;
@@ -132,10 +146,11 @@ export function cleanFileName(name: string): string | null {
   return cleaned;
 }
 
-const isBlocked = (name: string) => {
+const extensionOf = (name: string) => {
   const dot = name.lastIndexOf(".");
-  return dot >= 0 && BLOCKED_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
 };
+const isBlocked = (name: string) => BLOCKED_EXTENSIONS.has(extensionOf(name));
 
 // Deletes the objects, then drops the parts of uploads that were never joined. Returns the ids of
 // the rows whose object is gone and of those refused; throws when none could be deleted. Parts
@@ -247,7 +262,8 @@ export async function processDueDeletions(env: StoreEnv, scope: TenantScope, db:
   await deleteDueByoFiles(env, scope, db, taken, now);
 }
 
-export type UploadRequest = { name: string; size: number; mime: string };
+// `media`: an image for an image block, not a file of the list.
+export type UploadRequest = { name: string; size: number; mime: string; media?: boolean };
 type SignedUpload =
   | { url: string; headers: Record<string, string> }
   | { uploadId: string; partSize: number };
@@ -324,12 +340,19 @@ export async function startUpload(
     return failure(413, "Trial storage holds 50 MB. Use a smaller file.");
   }
   if (request.size > MAX_FILE_BYTES) return failure(413, "A file can be at most 2 GB.");
-  const fileId = uuidv7();
-  const key = objectKey(location, scope, fileId, name);
-  const mime = MIME_PATTERN.test(request.mime)
+  let mime = MIME_PATTERN.test(request.mime)
     ? request.mime.toLowerCase()
     : "application/octet-stream";
-  const values = { id: fileId, resourceId, objectKey: key, name, size: request.size, mime };
+  if (request.media) {
+    const type = Object.hasOwn(MEDIA_TYPES, extensionOf(name)) && MEDIA_TYPES[extensionOf(name)];
+    if (!type || mime !== type) return failure(400, "Use a PNG, JPEG, WebP or GIF image.");
+    if (request.size > MEDIA_MAX_BYTES) return failure(413, "An image can be at most 10 MB.");
+    mime = type;
+  }
+  const fileId = uuidv7();
+  const key = objectKey(location, scope, fileId, name);
+  const kind = request.media ? ("media" as const) : ("file" as const);
+  const values = { id: fileId, resourceId, objectKey: key, name, size: request.size, mime, kind };
   const started = (upload: SignedUpload): StartedUpload =>
     "uploadId" in upload
       ? { ok: true, fileId, partSize: upload.partSize }
@@ -470,20 +493,65 @@ export function attachmentDisposition(name: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
-// A presigned GET of a file. The stored type is the uploader's choice, so R2 is told to answer
-// with a neutral one and as an attachment: nothing a creator uploads opens as a page. The caller
-// decides whether the visitor may have the file.
-export async function signDownload(
+// A presigned GET of `key`, R2 answering with this type and disposition.
+async function signGet(
   signer: Signer,
-  file: { objectKey: string; name: string },
-): Promise<string> {
-  const url = signer.objectUrl(file.objectKey);
-  url.searchParams.set("X-Amz-Expires", String(DOWNLOAD_URL_TTL_SECONDS));
-  url.searchParams.set("response-content-disposition", attachmentDisposition(file.name));
-  url.searchParams.set("response-content-type", "application/octet-stream");
+  key: string,
+  ttl: number,
+  type: string,
+  disposition: string,
+) {
+  const url = signer.objectUrl(key);
+  url.searchParams.set("X-Amz-Expires", String(ttl));
+  url.searchParams.set("response-content-disposition", disposition);
+  url.searchParams.set("response-content-type", type);
   const signed = await signer.client.sign(url, { method: "GET", aws: { signQuery: true } });
   // URLSearchParams writes a space as "+", which S3 APIs may read literally; a real plus is %2B.
   return signed.url.replaceAll("+", "%20");
+}
+
+// A presigned GET of a file. The stored type is the uploader's choice, so R2 is told to answer
+// with a neutral one and as an attachment: nothing a creator uploads opens as a page. The caller
+// decides whether the visitor may have the file.
+export const signDownload = (signer: Signer, file: { objectKey: string; name: string }) =>
+  signGet(
+    signer,
+    file.objectKey,
+    DOWNLOAD_URL_TTL_SECONDS,
+    "application/octet-stream",
+    attachmentDisposition(file.name),
+  );
+
+// Presigned GETs (1 h) of the resource's ready uploaded images among `ids`, by id, shown inline
+// as the image type checked at upload (never another). The caller passes only images the
+// viewer's page shows (mediaIdsOf). One that cannot be signed now is left out.
+export async function signMedia(
+  env: StoreEnv,
+  scope: TenantScope,
+  db: Db,
+  resourceId: string,
+  ids: string[],
+): Promise<Record<string, string>> {
+  if (ids.length === 0) return {};
+  const wanted = (await listReadyMedia(scope, db, resourceId)).filter(
+    (file) => ids.includes(file.id) && MEDIA_MIMES.has(file.mime),
+  );
+  const urls: Record<string, string> = {};
+  for (const location of ["trial", "byo"] as const) {
+    const here = wanted.filter((file) => file.location === location);
+    const signer = here.length > 0 && (await openStore(env, scope, db, location))?.signer;
+    if (!signer) continue;
+    for (const file of here) {
+      urls[file.id] = await signGet(
+        signer,
+        file.objectKey,
+        MEDIA_URL_TTL_SECONDS,
+        file.mime,
+        "inline",
+      );
+    }
+  }
+  return urls;
 }
 
 // The same from wherever the file is, or null when it cannot be had from there now. A creator can
@@ -575,6 +643,10 @@ export async function sweepUploads(
   }
   if (queued >= DELETION_BATCH_SIZE) {
     logError("uploads: sweep is behind", undefined, { queue: "stale uploads", batches });
+  }
+  // Their objects go with the next run's deletions.
+  if ((await queueUnusedMedia(PLATFORM_SCOPE, db, now)) >= DELETION_BATCH_SIZE) {
+    logError("uploads: sweep is behind", undefined, { queue: "unused images", batches: 1 });
   }
   if (failed > 0) throw new Error(`uploads: ${failed} deletion batches failed`);
 }

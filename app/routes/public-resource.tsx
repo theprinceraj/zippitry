@@ -4,7 +4,7 @@ import { data, redirect } from "react-router";
 import { GateModal } from "~/components/gates/gate-modal";
 import { EMAIL_GATE_ACTION, gateSteps, isStepAvailable } from "~/components/gates/steps";
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
-import { pageBlocks } from "~/lib/blocks";
+import { mediaIdsOf, pageBlocks } from "~/lib/blocks";
 import { siteContext } from "~/lib/site";
 import { sendVisitorEvent } from "~/lib/visitor-event";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
@@ -16,6 +16,7 @@ import { saveLead } from "~/server/repo/leads";
 import { getPublishedResourceBySlug, publishedResourceBySlug } from "~/server/repo/resources";
 import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
 import { readUnlocks, unlockCookie } from "~/server/unlock";
+import { signMedia } from "~/server/uploads";
 
 import type { Route } from "./+types/public-resource";
 
@@ -36,6 +37,8 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   const unlocked = (await readUnlocks(request, env, tenant.id)).has(resource.id);
   const blocks = pageBlocks(resource.blocks, unlocked);
   const { files, bundle } = await shownFiles(scope, db, resource.id, blocks, unlocked);
+  const mediaIds = mediaIdsOf(blocks);
+  const media = await signMedia(env, scope, db, resource.id, mediaIds);
   // Where the visitor came from goes on to the unlock, downloads and profile in their URLs.
   const query = carriedQuery(request);
   // Only public fields leave the server, and gated blocks only after unlock.
@@ -50,6 +53,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     summary: resource.summary,
     coverKey: resource.coverKey,
     blocks,
+    media,
     files: files.map(({ id, name, size }) => ({ name, size, href: `/d/${id}${query}` })),
     bundle: bundle && { size: bundle.size, href: `/d/${bundle.id}${query}` },
     unlocked,
@@ -75,8 +79,14 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
       // that another step keeps locked.
       siteKey: needsTurnstile ? (keys?.siteKey ?? null) : null,
     },
-    // Unlocked HTML is this visitor's alone: no shared or browser cache may keep it.
-    { headers: { "Cache-Control": unlocked ? "private, no-store" : CREATOR_CACHE_CONTROL } },
+    // Unlocked HTML is this visitor's alone: no shared or browser cache may keep it. Nor may one
+    // keep signed image URLs past their hour (SPEC §6.3).
+    {
+      headers: {
+        "Cache-Control":
+          unlocked || mediaIds.length > 0 ? "private, no-store" : CREATOR_CACHE_CONTROL,
+      },
+    },
   );
 }
 

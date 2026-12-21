@@ -13,8 +13,16 @@ import {
   type DefaultReactSuggestionItem,
   getDefaultReactSlashMenuItems,
 } from "@blocknote/react";
-import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import type { z } from "zod";
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { z } from "zod";
 
 import {
   BLOCK_TEXT_MAX,
@@ -26,7 +34,16 @@ import {
   stepsOf,
   videoUrl,
 } from "~/lib/blocks";
-import { FileListNotice, FileUploader } from "./file-uploader";
+import { NoRetryError } from "~/lib/multipart-upload";
+import {
+  FileListNotice,
+  FileUploader,
+  messageOf,
+  post,
+  sendAndComplete,
+  started,
+} from "./file-uploader";
+import { ResourceFilesContext } from "./files-context";
 
 // Whether the editor is editable, following changes to it (the block views outlive them).
 type Editability = Pick<BlockNoteEditor, "isEditable" | "onEditableChange">;
@@ -247,21 +264,145 @@ const calloutBlock = createReactBlockSpec(
   },
 );
 
+const signedMedia = z.object({ url: z.string() });
+
+// An uploaded image (a `media` file): sent like a file of the list, in one PUT, then shown on a
+// URL signed for the owner. One the server no longer has (SPEC §6.3) leaves the block empty.
+// `onChange` answers false when the block no longer takes the upload, which is then removed.
+function ImageUpload({
+  fileId,
+  editable,
+  onUploading,
+  onChange,
+}: {
+  fileId: string;
+  editable: boolean;
+  onUploading: (uploading: boolean) => void;
+  onChange: (fileId: string) => boolean;
+}) {
+  const ctx = useContext(ResourceFilesContext);
+  const [signed, setSigned] = useState<{ fileId: string; url: string } | null>(null);
+  const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const resourceId = ctx?.resourceId;
+  const gone = useEffectEvent(() => {
+    if (editable) onChange("");
+  });
+  useEffect(() => {
+    if (!resourceId || !fileId) return undefined;
+    let live = true;
+    post(resourceId, { intent: "media-url", fileId })
+      .then((json) => live && setSigned({ fileId, url: signedMedia.parse(json).url }))
+      .catch((e: unknown) => {
+        if (!live) return;
+        if (e instanceof NoRetryError) gone();
+        else setError(messageOf(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [resourceId, fileId]);
+  if (!ctx || !resourceId) return null;
+  const { onUpload } = ctx;
+
+  async function upload(file: File) {
+    if (!resourceId) return;
+    setError(null);
+    setProgress({ loaded: 0, total: file.size });
+    onUploading(true);
+    onUpload(1);
+    let id: string | undefined;
+    try {
+      const fields = { name: file.name, size: String(file.size), mime: file.type };
+      const start = started.parse(
+        await post(resourceId, { intent: "start", media: "1", ...fields }),
+      );
+      id = start.fileId;
+      await sendAndComplete(resourceId, start, file, (loaded) =>
+        setProgress({ loaded, total: file.size }),
+      );
+      if (onChange(start.fileId)) id = undefined;
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      // Failed, or not taken: gives its reserved space back, as in the file list.
+      if (id) await post(resourceId, { intent: "remove", fileId: id }).catch(() => {});
+      setProgress(null);
+      onUploading(false);
+      onUpload(-1);
+    }
+  }
+
+  const src = signed?.fileId === fileId ? signed.url : null;
+  return (
+    <div contentEditable={false} className="grid gap-1 text-sm">
+      {fileId && src && <img src={src} alt="" className="max-h-80 rounded-md object-contain" />}
+      {progress && (
+        <progress
+          className="w-full"
+          max={progress.total}
+          value={progress.loaded}
+          aria-label="Uploading image"
+        />
+      )}
+      {error && <span className="text-danger">{error}</span>}
+      {editable && !progress && fileId && (
+        <button type="button" onClick={() => onChange("")} className="justify-self-start underline">
+          Remove image
+        </button>
+      )}
+      {editable && !progress && !fileId && (
+        <label className="cursor-pointer justify-self-start underline">
+          Or upload an image: PNG, JPEG, WebP or GIF, up to 10 MB
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void upload(file);
+            }}
+          />
+        </label>
+      )}
+    </div>
+  );
+}
+
 const imageBlock = createReactBlockSpec(
   { type: "image", propSchema: CUSTOM_BLOCK_PROPS.image, content: "none" },
   {
     render: function ImageBlock({ block, editor }) {
       const editable = useEditable(editor);
-      const { url, alt } = block.props;
+      const [uploading, setUploading] = useState(false);
+      const { url, alt, fileId } = block.props;
+      // Read when the upload ends: the block may have got a link, or gone, meanwhile.
+      const take = (next: string) => {
+        const current = editor.getBlock(block.id);
+        if (current?.type !== "image" || (next && current.props.url)) return false;
+        editor.updateBlock(block.id, { props: { fileId: next, url: "" } });
+        return true;
+      };
       return (
         <Frame label="Image" block={block} editor={editor}>
-          <UrlField
-            label="Image link"
-            value={url}
-            schema={imageUrl}
-            editable={editable}
-            onCommit={(next) => editor.updateBlock(block, { props: { url: next } })}
-          />
+          {!fileId && !uploading && (
+            <UrlField
+              label="Image link"
+              value={url}
+              schema={imageUrl}
+              editable={editable}
+              onCommit={(next) => editor.updateBlock(block, { props: { url: next } })}
+            />
+          )}
+          {!url && (
+            <ImageUpload
+              fileId={fileId}
+              editable={editable}
+              onUploading={setUploading}
+              onChange={take}
+            />
+          )}
           <input
             value={alt}
             readOnly={!editable}
@@ -336,7 +477,7 @@ const ITEMS: Record<CustomBlockType, Omit<DefaultReactSuggestionItem, "onItemCli
   prompt: { title: "Prompt", subtext: "Text visitors can copy", aliases: ["code", "copy"] },
   steps: { title: "Steps", subtext: "A numbered how-to", aliases: ["howto", "list"] },
   callout: { title: "Callout", subtext: "A highlighted note", aliases: ["note", "tip"] },
-  image: { title: "Image", subtext: "An image from a link", aliases: ["picture", "photo"] },
+  image: { title: "Image", subtext: "A linked or uploaded image", aliases: ["picture", "photo"] },
   video: { title: "Video", subtext: "A YouTube or Vimeo video", aliases: ["youtube", "vimeo"] },
   fileList: { title: "File list", subtext: "The resource's files", aliases: ["download"] },
 };

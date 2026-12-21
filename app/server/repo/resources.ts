@@ -6,6 +6,7 @@ import {
   exists,
   getTableColumns,
   inArray,
+  isNull,
   like,
   lt,
   ne,
@@ -27,7 +28,7 @@ import {
   resourceUpdateSchema,
   SUSPENDABLE_RESOURCE_STATUSES,
 } from "../db/schema";
-import { deletionMoves, UPLOAD_GRACE_MS } from "./files";
+import { deletionMoves, MEDIA_UNUSED_MS, UPLOAD_GRACE_MS } from "./files";
 import { type HandleScope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
@@ -237,19 +238,53 @@ export async function deleteResource(scope: TenantScope, db: Db, id: string) {
 // The editor's autosave (SPEC §8). The write schema checks the block shape and size. A save
 // applies only if `seq` is newer than the one that stored the current blocks, so an older save
 // that arrives late cannot overwrite a newer one (D1 is last-write-wins). Undefined when the
-// resource is gone or `seq` is stale.
+// resource is gone or `seq` is stale. In the same transaction, and only if it applies, the
+// resource's uploaded images (SPEC §6.3) that `mediaIds` (those the new blocks show) leaves out
+// are stamped unused, those it shows are not any more, and those unused for MEDIA_UNUSED_MS are
+// queued for deletion; `mediaQueued` counts them.
 export async function setResourceBlocks(
   scope: TenantScope,
   db: Db,
   id: string,
   blocks: Blocks,
   seq: number,
+  mediaIds: string[] = [],
 ) {
-  const [row] = await resourceRows.update(
-    scope,
-    db,
-    { blocks, blocksSeq: seq },
-    and(eq(resources.id, id), lt(resources.blocksSeq, seq)),
+  const tenantId = scopeTenantId(scope);
+  if (tenantId === null) throw new TypeError("save needs a tenant scope");
+  const now = Date.now();
+  const applies = and(
+    eq(resources.tenantId, tenantId),
+    eq(resources.id, id),
+    lt(resources.blocksSeq, seq),
   );
-  return row;
+  const media = and(
+    eq(files.tenantId, tenantId),
+    eq(files.resourceId, id),
+    eq(files.kind, "media"),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(resources)
+        .where(applies),
+    ),
+  );
+  const shown = sql`${files.id} in (select value from json_each(${JSON.stringify(mediaIds)}))`;
+  const set = resourceUpdateSchema.parse({ blocks, blocksSeq: seq });
+  // Cleared first, so an image shown again is never queued.
+  const [, , queued, , rows] = await db.batch([
+    db.update(files).set({ unusedSince: null }).where(and(media, shown)),
+    ...deletionMoves(
+      scope,
+      db,
+      UPLOAD_GRACE_MS,
+      and(media, lt(files.unusedSince, new Date(now - MEDIA_UNUSED_MS))),
+    ),
+    db
+      .update(files)
+      .set({ unusedSince: new Date(now) })
+      .where(and(media, sql`not ${shown}`, isNull(files.unusedSince))),
+    db.update(resources).set(set).where(applies).returning(),
+  ]);
+  return rows[0] && { ...rows[0], mediaQueued: queued.meta.changes };
 }
