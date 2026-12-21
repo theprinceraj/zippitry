@@ -268,10 +268,10 @@ describe("the storage health check", () => {
     expect(checked).toHaveLength(CHECK_CONNS);
   });
 
-  it("is not run by the daily sweeps' cron", async () => {
+  it("is not run by the hourly sweep's cron", async () => {
     await connected();
     await worker.scheduled(
-      createScheduledController({ scheduledTime: Date.now(), cron: "0 3 * * *" }),
+      createScheduledController({ scheduledTime: Date.now(), cron: "0 * * * *" }),
       env,
     );
     expect(asked).toEqual([]);

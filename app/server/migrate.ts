@@ -39,6 +39,9 @@ export type JobsEnv = StoreEnv & { JOBS?: Pick<Queue<Job>, "send" | "sendBatch">
 export const MOVE_BATCH = 5;
 // The cron queues this many workspaces a run at most: one sendBatch holds 100 messages.
 export const CRON_MIGRATIONS = 100;
+// Only the hourly sweep's run at this hour (UTC) queues them: a message costs about 3 of Free's
+// 10,000 queue operations a day, so queueing up to 100 every hour would use most of them.
+export const CRON_MIGRATIONS_HOUR = 3;
 // Our copy outlives the switch by this, so URLs signed before it (preview media: 1 h) still work.
 export const MOVED_GRACE_MS = 60 * 60 * 1000;
 
@@ -52,7 +55,7 @@ function jobsOf(env: Pick<JobsEnv, "JOBS">) {
 }
 
 // Queues moving the workspace's trial files, after connecting its bucket (SPEC §6.1 step 8). A
-// failure is only logged: the daily cron queues it again.
+// failure is only logged: the daily run of the sweep queues it again.
 export async function queueMigration(
   env: Pick<JobsEnv, "JOBS">,
   tenantId: string,
@@ -112,7 +115,7 @@ export async function migrateTrialFiles(
   now = Date.now(),
 ) {
   const { behind } = await deleteDueTrialFiles(env, scope, db, 1, now);
-  // Not connected, or not working: the daily cron queues it again.
+  // Not connected, or not working: the daily run of the sweep queues it again.
   const store = await openStore(env, scope, db, "byo");
   if (!store) return;
   const due = await listTrialFilesToMove(scope, db, MOVE_BATCH, from.after);
@@ -140,8 +143,9 @@ export async function runJob(env: JobsEnv, db: Db, body: unknown) {
   await migrateTrialFiles(env, tenantScope(tenantId), db, from);
 }
 
-// The daily cron (workers/app.ts): queues the workspaces whose trial files have not all moved, in
-// case a message expired (a queue keeps one 24 hours) or ran out of tries. 1 query, 1 subrequest.
+// The sweep's run at CRON_MIGRATIONS_HOUR (workers/app.ts): queues the workspaces whose trial
+// files have not all moved, in case a message expired (a queue keeps one 24 hours) or ran out of
+// tries. 1 query, 1 subrequest.
 export async function queueMigrations(env: Pick<JobsEnv, "JOBS">, db: Db) {
   const jobs = jobsOf(env);
   if (!jobs) return;

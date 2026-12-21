@@ -550,7 +550,7 @@ export async function switchToByo(
 }
 
 // Workspaces storing in their own, working bucket that still have trial files to move, for the
-// daily cron (SPEC §6.4), the longest waiting first.
+// sweep at 03:00 UTC (SPEC §6.4), the longest waiting first.
 export async function listTenantsToMigrate(_scope: PlatformScope, db: Db, limit: number) {
   const rows = await db
     .select({ tenantId: files.tenantId })

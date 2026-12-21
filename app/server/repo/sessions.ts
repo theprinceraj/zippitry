@@ -4,6 +4,7 @@ import { eq, inArray, isNotNull, lte, or } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { sessions, storageConns, tenants, users } from "../db/schema";
+import { logError } from "../log";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SESSION_TTL_MS = 30 * DAY_MS;
@@ -68,23 +69,31 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
   return { ...row, expiresAt, refreshed: true };
 }
 
-// The scheduled sweep (workers/app.ts): sessions that expired or belong to a soft-deleted user,
+// The hourly sweep (workers/app.ts): sessions that expired or belong to a soft-deleted user,
 // including ones never presented again. Deleted in batches of ids, so no single statement runs
-// long enough to hit D1's per-query time limit.
+// long enough to hit D1's per-query time limit, and at most SWEEP_BATCHES of them a run, one D1
+// query each, within the sweep's share of the invocation's queries (app/server/uploads.ts); the
+// rest waits for the next run, which is logged.
 export const SWEEP_BATCH_SIZE = 1000;
+export const SWEEP_BATCHES = 3;
 
-export async function deleteStaleSessions(db: Db, now = Date.now(), batchSize = SWEEP_BATCH_SIZE) {
+export async function deleteStaleSessions(
+  db: Db,
+  now = Date.now(),
+  batchSize = SWEEP_BATCH_SIZE,
+  batches = SWEEP_BATCHES,
+) {
   const deletedUsers = db.select({ id: users.id }).from(users).where(isNotNull(users.deletedAt));
   const stale = db
     .select({ id: sessions.id })
     .from(sessions)
     .where(or(lte(sessions.expiresAt, new Date(now)), inArray(sessions.userId, deletedUsers)))
     .limit(batchSize);
-  let deleted: number;
-  do {
+  for (let i = 0; i < batches; i++) {
     const result = await db.delete(sessions).where(inArray(sessions.id, stale));
-    deleted = result.meta.changes;
-  } while (deleted > 0 && deleted >= batchSize);
+    if (result.meta.changes < batchSize) return;
+  }
+  logError("sessions: sweep is behind", undefined, { batches });
 }
 
 export async function deleteSession(db: Db, token: string) {

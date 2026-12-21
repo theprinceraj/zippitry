@@ -4,7 +4,7 @@ import { routeHost, siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
 import { serveImage } from "~/server/images";
 import { logError, newRequestId, withRequestId } from "~/server/log";
-import { queueMigrations, runJob } from "~/server/migrate";
+import { CRON_MIGRATIONS_HOUR, queueMigrations, runJob } from "~/server/migrate";
 import { limitPublicRequest } from "~/server/public-limits";
 import { deleteStaleSessions } from "~/server/repo/sessions";
 import {
@@ -105,9 +105,10 @@ export default {
   },
 
   // Cron triggers in wrangler.jsonc (staging, production). The storage check (SPEC §6.4) has its
-  // own, so it has an invocation's limits to itself. The other deletes expired sessions and
-  // sessions of soft-deleted users (SPEC §10), and uploads never confirmed or removed earlier
-  // (SPEC §6.2), and queues trial files still to move (SPEC §6.4).
+  // own, daily, so it has an invocation's limits to itself. The other, hourly, deletes expired
+  // sessions and sessions of soft-deleted users (SPEC §10), and uploads never confirmed or removed
+  // earlier (SPEC §6.2), and once a day queues trial files still to move (SPEC §6.4). Its jobs
+  // share one invocation's 50 D1 queries and 50 subrequests (budget in app/server/uploads.ts).
   scheduled(controller, env) {
     return withRequestId(newRequestId(), async () => {
       const db = getDb(env.DB);
@@ -120,8 +121,13 @@ export default {
           : [
               ["session sweep failed", deleteStaleSessions(db, at)],
               ["upload sweep failed", sweepUploads(env, db, at)],
-              ["migration sweep failed", queueMigrations(env, db)],
             ];
+      if (
+        controller.cron !== STORAGE_CHECK_CRON &&
+        new Date(at).getUTCHours() === CRON_MIGRATIONS_HOUR
+      ) {
+        jobs.push(["migration sweep failed", queueMigrations(env, db)]);
+      }
       const results = await Promise.allSettled(jobs.map(([, job]) => job));
       const labels = jobs.map(([label]) => label);
       results.forEach((result, i) => {
