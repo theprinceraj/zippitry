@@ -270,6 +270,24 @@ describe("scheduled session sweep", () => {
     expect(left).toHaveLength(1);
   });
 
+  it("does not say it is behind when it deleted exactly what was due", async () => {
+    const now = Date.now();
+    const user = await newUser();
+    // Other tests' stale sessions are gone first.
+    await deleteStaleSessions(db, now);
+    for (let i = 0; i < 2 * SWEEP_BATCHES; i++) {
+      await createSession(db, user.id, now - SESSION_TTL_MS - 1);
+    }
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await deleteStaleSessions(db, now, 2);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+    expect(await db.select().from(sessions).where(eq(sessions.userId, user.id))).toEqual([]);
+  });
+
   it("logs and rethrows when the sweep fails", async () => {
     const failure = new Error("D1 down");
     const prepare = vi.spyOn(env.DB, "prepare").mockImplementation(() => {

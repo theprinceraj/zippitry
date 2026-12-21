@@ -72,8 +72,8 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
 // The hourly sweep (workers/app.ts): sessions that expired or belong to a soft-deleted user,
 // including ones never presented again. Deleted in batches of ids, so no single statement runs
 // long enough to hit D1's per-query time limit, and at most SWEEP_BATCHES of them a run, one D1
-// query each, within the sweep's share of the invocation's queries (app/server/uploads.ts); the
-// rest waits for the next run, which is logged.
+// query each and one more when all were full, within the sweep's share of the invocation's queries
+// (app/server/uploads.ts); the rest waits for the next run, which is logged.
 export const SWEEP_BATCH_SIZE = 1000;
 export const SWEEP_BATCHES = 3;
 
@@ -84,16 +84,18 @@ export async function deleteStaleSessions(
   batches = SWEEP_BATCHES,
 ) {
   const deletedUsers = db.select({ id: users.id }).from(users).where(isNotNull(users.deletedAt));
-  const stale = db
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(or(lte(sessions.expiresAt, new Date(now)), inArray(sessions.userId, deletedUsers)))
-    .limit(batchSize);
+  const isStale = or(
+    lte(sessions.expiresAt, new Date(now)),
+    inArray(sessions.userId, deletedUsers),
+  );
+  const stale = db.select({ id: sessions.id }).from(sessions).where(isStale).limit(batchSize);
   for (let i = 0; i < batches; i++) {
     const result = await db.delete(sessions).where(inArray(sessions.id, stale));
     if (result.meta.changes < batchSize) return;
   }
-  logError("sessions: sweep is behind", undefined, { batches });
+  // Every batch was full: one more query says whether any are left.
+  const [left] = await db.select({ id: sessions.id }).from(sessions).where(isStale).limit(1);
+  if (left) logError("sessions: sweep is behind", undefined, { batches });
 }
 
 export async function deleteSession(db: Db, token: string) {

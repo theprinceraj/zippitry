@@ -327,8 +327,15 @@ export function queueStaleUploads(
   return queueDeletions(scope, db, graceMs, inArray(files.id, stale));
 }
 
-// One batch of one location's deletions due at `now`, longest due first.
-export function listDueDeletions(scope: Scope, db: Db, location: FileLocation, now: number) {
+// One batch of one location's deletions due at `now`, longest due first. `limit` one more than a
+// batch tells whether more are due.
+export function listDueDeletions(
+  scope: Scope,
+  db: Db,
+  location: FileLocation,
+  now: number,
+  limit = DELETION_BATCH_SIZE,
+) {
   const tenantId = scopeTenantId(scope);
   return db
     .select({
@@ -345,7 +352,7 @@ export function listDueDeletions(scope: Scope, db: Db, location: FileLocation, n
       ),
     )
     .orderBy(asc(fileDeletions.deleteAfter), asc(fileDeletions.id))
-    .limit(DELETION_BATCH_SIZE);
+    .limit(limit);
 }
 
 // The workspaces with deletions due in their own buckets, longest due first.
