@@ -118,8 +118,10 @@ const BLOCKED_EXTENSIONS = new Set([
   "wsf",
 ]);
 
-export type Failure = { ok: false; status: number; error: string };
+// `quota`: refused because trial storage is full (the trial_quota_hit milestone, SPEC §8a).
+export type Failure = { ok: false; status: number; error: string; quota?: true };
 export const failure = (status: number, error: string): Failure => ({ ok: false, status, error });
+const overQuota = (error: string): Failure => ({ ...failure(413, error), quota: true });
 
 export const NOT_CONFIGURED = "File uploads are not set up yet. Try again later.";
 export const BYO_UNAVAILABLE =
@@ -338,7 +340,7 @@ export async function startUpload(
     return failure(400, "Choose a file that is not empty.");
   }
   if (location === "trial" && request.size > TRIAL_QUOTA_BYTES) {
-    return failure(413, "Trial storage holds 50 MB. Use a smaller file.");
+    return overQuota("Trial storage holds 50 MB. Use a smaller file.");
   }
   if (request.size > MAX_FILE_BYTES) return failure(413, "A file can be at most 2 GB.");
   let mime = MIME_PATTERN.test(request.mime)
@@ -385,13 +387,13 @@ export async function startUpload(
   // are still waiting: the zips' space would not be free in this request.
   if (!upload && !bundleOf && !behind) {
     const room = await dropBundlesFor(scope, db, request.size, TRIAL_QUOTA_BYTES, UPLOAD_GRACE_MS);
-    if (room instanceof Date) return failure(413, zipInTheWay(room));
+    if (room instanceof Date) return overQuota(zipInTheWay(room));
     if (room) {
       await deleteDueTrialFiles(env, scope, db);
       upload = await reserve();
     }
   }
-  return upload ? started(upload) : failure(413, OVER_QUOTA);
+  return upload ? started(upload) : overQuota(OVER_QUOTA);
 }
 
 type FileRow = NonNullable<Awaited<ReturnType<typeof getFile>>>;

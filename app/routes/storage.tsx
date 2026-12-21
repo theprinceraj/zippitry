@@ -10,6 +10,7 @@ import { formatBytes } from "~/lib/format-bytes";
 import { siteContext } from "~/lib/site";
 import { readOnlyMessage } from "~/lib/workspace";
 import { cloudflareAuthorizationUrl, cloudflareConfig, readAccountPick } from "~/server/cloudflare";
+import { captureMilestone } from "~/server/posthog";
 import { loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
 import {
@@ -159,6 +160,7 @@ export async function action(args: Route.ActionArgs) {
       user.id,
       account,
     );
+    captureMilestone(user.id, "cloudflare_connect_started", { method: "oauth" });
     return redirect(url, { headers: { "Set-Cookie": setCookie } });
   }
   if (field("intent") !== "keys") return fail(400, { form: "Unknown action." });
@@ -190,10 +192,15 @@ export async function action(args: Route.ActionArgs) {
   const result = await connectWithKeys(env, scope, getDb(env.DB), keys, origin);
   if (!result.ok) {
     const conflict = result.problem === "in_use" || result.problem === "changed";
+    captureMilestone(user.id, "cloudflare_connect_failed", {
+      method: "keys",
+      reason: result.problem,
+    });
     return fail(conflict ? 409 : 400, KEY_PROBLEMS[result.problem], values);
   }
   // Trial files move to the new bucket in the background (SPEC §6.4).
   await queueMigration(env, scope.tenantId);
+  captureMilestone(user.id, "cloudflare_connect_succeeded", { method: "keys" });
   return redirect(result.corsSet ? "/storage?connected=1" : "/storage?connected=cors");
 }
 

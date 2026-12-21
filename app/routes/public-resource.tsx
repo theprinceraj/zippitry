@@ -12,8 +12,10 @@ import { leadEmailSchema } from "~/server/db/schema";
 import { shownFiles } from "~/server/downloads";
 import { carriedQuery, trackEvent, trackView } from "~/server/events";
 import { logError } from "~/server/log";
+import { captureMilestone } from "~/server/posthog";
 import { saveLead } from "~/server/repo/leads";
 import { getPublishedResourceBySlug, publishedResourceBySlug } from "~/server/repo/resources";
+import { markFirstUnlock } from "~/server/repo/tenants";
 import { turnstileKeys, verifyTurnstile } from "~/server/turnstile";
 import { readUnlocks, unlockCookie } from "~/server/unlock";
 import { signMedia } from "~/server/uploads";
@@ -151,6 +153,14 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   }
   if (!existing.has(resource.id)) {
     trackEvent(request, tenant.id, { event: "unlock", resourceId: resource.id });
+    // The creator's milestone, never the visitor's: nothing about them goes to PostHog.
+    try {
+      if (await markFirstUnlock(scope, db)) {
+        captureMilestone(tenant.ownerUserId, "first_unlock_received", { resourceId: resource.id });
+      }
+    } catch (error) {
+      logError("marking the first unlock failed", error);
+    }
   }
   return redirect(`/r/${resource.slug}${carriedQuery(request)}`, {
     status: 303,

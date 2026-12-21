@@ -1,0 +1,1 @@
+ALTER TABLE `tenants` ADD `first_unlock_at` integer;

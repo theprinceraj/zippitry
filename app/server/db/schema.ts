@@ -186,6 +186,8 @@ export const tenants = sqliteTable(
     status: text("status", { enum: TENANT_STATUSES }).notNull().default("active"),
     storageMode: text("storage_mode", { enum: STORAGE_MODES }).notNull().default("trial"),
     trialBytesUsed: integer("trial_bytes_used").notNull().default(0),
+    // When a visitor first unlocked any of its resources: sends first_unlock_received once (§8a).
+    firstUnlockAt: integer("first_unlock_at", { mode: "timestamp_ms" }),
     createdAt: createdAt(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" })
       .notNull()

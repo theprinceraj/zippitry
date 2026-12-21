@@ -4,6 +4,7 @@ import { siteContext } from "~/lib/site";
 import { readOnlyMessage } from "~/lib/workspace";
 import { bundleSources, startBundle } from "~/server/bundles";
 import { getDb } from "~/server/db/client";
+import { captureMilestone } from "~/server/posthog";
 import { isRateLimited } from "~/server/rate-limit";
 import { getResource } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
@@ -34,7 +35,7 @@ export function loader() {
 // Errors are { error } with a 4xx/5xx status.
 export async function action({ context, request, params }: Route.ActionArgs) {
   if (context.get(siteContext).kind !== "dashboard") throw notFound();
-  const { tenant, scope } = requireWorkspace(context, request);
+  const { user, tenant, scope } = requireWorkspace(context, request);
   const db = getDb(env.DB);
   const resource = await getResource(scope, db, params.id);
   if (!resource) throw notFound();
@@ -87,7 +88,10 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   } else {
     return Response.json({ error: "Unknown action." }, { status: 400 });
   }
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  if (!result.ok) {
+    if (result.quota) captureMilestone(user.id, "trial_quota_hit");
+    return Response.json({ error: result.error }, { status: result.status });
+  }
   const { ok: _ok, ...body } = result;
   return Response.json(body);
 }

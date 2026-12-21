@@ -8,6 +8,7 @@ import { handleFromXUsername, handleProblem } from "~/lib/handle";
 import { cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
+import { captureMilestone } from "~/server/posthog";
 import { createTenant, findTenantIdByOwner, TenantConflictError } from "~/server/repo/tenants";
 import { findXUsername } from "~/server/repo/users";
 import { requireUser, tenantContext } from "~/server/session";
@@ -72,6 +73,7 @@ export async function action(args: Route.ActionArgs) {
       { status: 409 },
     );
   }
+  captureMilestone(user.id, "handle_claimed");
   return redirect("/");
 }
 
