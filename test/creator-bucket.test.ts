@@ -1,16 +1,19 @@
 // Files in the creator's own bucket (SPEC §6.3), next to trial files from before connecting.
 import { AwsClient } from "aws4fetch";
+import { createScheduledController } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUNDLE_MAX_BYTES } from "~/components/editor/files-context";
 import { getDb } from "~/server/db/client";
-import { fileDeletions, files, storageConns, tenants, users } from "~/server/db/schema";
+import { fileDeletions, files, sessions, storageConns, tenants, users } from "~/server/db/schema";
+import { CRON_MIGRATIONS_HOUR } from "~/server/migrate";
 import { PART_SIZE_BYTES } from "~/server/multipart";
 import { DELETION_BATCH_SIZE, reserveFile } from "~/server/repo/files";
 import { createResource, setResourceBlocks, setResourceStatus } from "~/server/repo/resources";
 import { tenantScope } from "~/server/repo/scope";
+import { SWEEP_BATCH_SIZE, SWEEP_BATCHES } from "~/server/repo/sessions";
 import { getStorageConn } from "~/server/repo/storage-conns";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
@@ -19,11 +22,19 @@ import { checkStorageConns } from "~/server/storage-health";
 import {
   BYO_DELETE_TRIES,
   BYO_UNAVAILABLE,
+  CRON_BATCHES,
+  CRON_BYO_SUBREQUESTS,
+  CRON_BYO_TENANTS,
   MAX_FILE_BYTES,
   MULTIPART_GRACE_MS,
+  REQUEST_BATCHES,
+  REQUEST_BYO_SUBREQUESTS,
   sweepUploads,
+  TRIAL_QUOTA_BYTES,
   UPLOAD_GRACE_MS,
 } from "~/server/uploads";
+
+import worker from "../workers/app";
 
 const db = getDb(env.DB);
 const APP = "http://app.localhost";
@@ -659,5 +670,214 @@ describe("deleting from the creator's bucket", () => {
       ["DELETE", "up-1"],
     ]);
     expect(await deletionRow(large)).toBeUndefined();
+  });
+});
+
+// Workers Free gives an invocation 50 D1 queries and 50 subrequests (#133): these count what one
+// spends, a batch as one query, and check it keeps 10 of each in hand.
+const FREE_MARGIN = 40;
+async function spent(run: () => Promise<unknown>) {
+  const prepare = vi.spyOn(env.DB, "prepare");
+  const batch = vi.spyOn(env.DB, "batch");
+  const sendResult = { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+  const sendBatch = vi.spyOn(env.JOBS, "sendBatch").mockResolvedValue(sendResult);
+  sent = [];
+  let queries, subrequests;
+  try {
+    await run();
+  } finally {
+    const batched = batch.mock.calls.reduce((sum, [statements]) => sum + statements.length, 0);
+    queries = prepare.mock.calls.length - batched + batch.mock.calls.length;
+    subrequests = sent.length + sendBatch.mock.calls.length;
+    prepare.mockRestore();
+    batch.mockRestore();
+    sendBatch.mockRestore();
+  }
+  expect(queries).toBeLessThanOrEqual(FREE_MARGIN);
+  expect(subrequests).toBeLessThanOrEqual(FREE_MARGIN);
+  return { queries, subrequests };
+}
+
+// The hour's sweep at `hour` UTC today.
+function sweepAt(hour: number) {
+  const at = new Date();
+  at.setUTCHours(hour, 0, 0, 0);
+  const controller = createScheduledController({ scheduledTime: at.getTime(), cron: "0 * * * *" });
+  return () => worker.scheduled(controller, env);
+}
+
+// `count` deletions due in our bucket.
+async function dueTrialDeletions(ws: Workspace, count: number) {
+  const rows = Array.from({ length: count }, (_, i) => ({
+    id: `${ws.tenantId}-t${i}`,
+    tenantId: ws.tenantId,
+    objectKey: `tenants/${ws.tenantId}/files/t${i}/x.bin`,
+    size: 1,
+    deleteAfter: new Date(1000 + i),
+  }));
+  // D1 binds at most 100 values a query.
+  for (let i = 0; i < rows.length; i += 10) {
+    await db.insert(fileDeletions).values(rows.slice(i, i + 10));
+  }
+}
+
+// Deletions of uploads in parts, whose parts are aborted too.
+const inParts = ({ tenantId }: Workspace) =>
+  db.update(fileDeletions).set({ uploadId: "up-1" }).where(eq(fileDeletions.tenantId, tenantId));
+
+describe("budgets on Workers Free", () => {
+  it("the hourly sweep does at most 37 D1 queries with every queue behind", async () => {
+    // Only this test's deletions are due.
+    await db.delete(fileDeletions);
+    const ws = await workspace();
+    await dueTrialDeletions(ws, (CRON_BATCHES + 1) * DELETION_BATCH_SIZE);
+    const createdAt = new Date(0);
+    for (let i = 0; i < (CRON_BATCHES + 1) * DELETION_BATCH_SIZE; i++) {
+      await db.insert(files).values({
+        tenantId: ws.tenantId,
+        resourceId: ws.id,
+        objectKey: `tenants/${ws.tenantId}/files/s${i}/x.bin`,
+        name: "x.bin",
+        size: 1,
+        mime: "text/plain",
+        createdAt,
+      });
+    }
+    const [user] = await db.insert(users).values({ name: "Gone" }).returning();
+    await env.DB.prepare(
+      `with recursive n(i) as (select 1 union all select i + 1 from n where i < ?)
+       insert into sessions (id, user_id, expires_at) select 'stale-' || i, ?, 0 from n`,
+    )
+      .bind(SWEEP_BATCHES * SWEEP_BATCH_SIZE + 1, user.id)
+      .run();
+    // A workspace with trial files to move, queued in the 03:00 run.
+    const moving = await workspace();
+    await upload(moving);
+    await connect(moving);
+    // Buckets that each delete one object and refuse another: the most queries a bucket takes.
+    const buckets = [];
+    for (let i = 0; i <= CRON_BYO_TENANTS; i++) {
+      const bucket = await connected();
+      buckets.push({ ws: bucket, paths: await dueDeletions(bucket, 2) });
+      await inParts(bucket);
+    }
+    const locked = new Set(buckets.map(({ paths }) => paths[0]));
+    refuse = ({ path }) => (locked.has(path) ? s3Error(403, "ObjectLocked") : undefined);
+
+    const { queries, subrequests } = await spent(sweepAt(CRON_MIGRATIONS_HOUR));
+    // Sessions 3 and the check for more, our deletions 10, the buckets 1 + 4 × 4, stale uploads 5,
+    // moves 1.
+    expect(queries).toBe(SWEEP_BATCHES + 1 + 3 * CRON_BATCHES + 1 + 4 * CRON_BYO_TENANTS + 1);
+    // Two DELETEs and one abort a bucket, and the moves' sendBatch.
+    expect(subrequests).toBe(3 * CRON_BYO_TENANTS + 1);
+    expect(await waiting(buckets[CRON_BYO_TENANTS].ws)).toHaveLength(2);
+    // The rest waits for the next run.
+    const stale = await db.select().from(sessions).where(like(sessions.id, "stale-%"));
+    expect(stale).toHaveLength(1);
+  });
+
+  it("a sweep shares its subrequests between the buckets, a row from each in turn", async () => {
+    await db.delete(fileDeletions);
+    const [full, plain, small] = [await connected(), await connected(), await connected()];
+    await dueDeletions(full, DELETION_BATCH_SIZE + 5);
+    await inParts(full);
+    await dueDeletions(plain, DELETION_BATCH_SIZE);
+    await dueDeletions(small, 1);
+    const { subrequests } = await spent(sweepAt(CRON_MIGRATIONS_HOUR + 1));
+    expect(subrequests).toBe(CRON_BYO_SUBREQUESTS);
+    // full: 12 objects and their aborts; plain: 11; small: its one.
+    expect(await waiting(full)).toHaveLength(DELETION_BATCH_SIZE + 5 - 12);
+    expect(await waiting(plain)).toHaveLength(DELETION_BATCH_SIZE - 11);
+    expect(await waiting(small)).toEqual([]);
+    expect(said.some((line) => line.includes("creators' buckets"))).toBe(true);
+  });
+
+  it("a sweep that gets to everything due does not say it is behind", async () => {
+    await db.delete(fileDeletions);
+    for (let i = 0; i < CRON_BYO_TENANTS; i++) await dueDeletions(await connected(), 1);
+    await spent(sweepAt(CRON_MIGRATIONS_HOUR + 1));
+    expect(sent).toHaveLength(CRON_BYO_TENANTS);
+    expect(said.some((line) => line.includes("sweep is behind"))).toBe(false);
+  });
+
+  it("puts off only the objects a bucket was asked for when it refuses them all", async () => {
+    await db.delete(fileDeletions);
+    const [other, locked] = [await connected(), await connected()];
+    await dueDeletions(other, DELETION_BATCH_SIZE);
+    await inParts(other);
+    await dueDeletions(locked, DELETION_BATCH_SIZE);
+    refuse = ({ url }) =>
+      url.host.startsWith(locked.accountId) ? s3Error(403, "ObjectLocked") : undefined;
+    await spent(sweepAt(CRON_MIGRATIONS_HOUR + 1));
+    // 36 shared: 12 objects of each, those of `other` with their aborts.
+    const rows = await waiting(locked);
+    expect(rows).toHaveLength(DELETION_BATCH_SIZE);
+    expect(rows.filter(({ attempts }) => attempts === 1)).toHaveLength(12);
+    expect(rows.filter(({ attempts }) => attempts === 0)).toHaveLength(DELETION_BATCH_SIZE - 12);
+  });
+
+  it("removing a file does too, with every queue of the workspace behind", async () => {
+    const ws = await connected();
+    await dueTrialDeletions(ws, (REQUEST_BATCHES + 1) * DELETION_BATCH_SIZE);
+    await dueDeletions(ws, DELETION_BATCH_SIZE);
+    await inParts(ws);
+    // An upload in parts, aborted on removal.
+    const { json } = await start(ws, 150 * MB);
+    let status = 0;
+    const { queries, subrequests } = await spent(async () => {
+      ({ status } = await post(ws, { intent: "remove", fileId: json.fileId! }));
+    });
+    expect(status).toBe(200);
+    // The abort, then a DELETE and an abort for each object of the bucket's batch it takes.
+    expect(subrequests).toBe(1 + REQUEST_BYO_SUBREQUESTS);
+    // The session, resource, file, connection and removal; two batches of ours, one of the bucket's.
+    expect(queries).toBe(5 + 2 * REQUEST_BATCHES + 3);
+  });
+
+  it("deleting a resource does too", async () => {
+    const ws = await connected();
+    await dueTrialDeletions(ws, (REQUEST_BATCHES + 1) * DELETION_BATCH_SIZE);
+    await dueDeletions(ws, DELETION_BATCH_SIZE);
+    await inParts(ws);
+    const body = new FormData();
+    body.append("intent", "delete");
+    let status = 0;
+    const { queries, subrequests } = await spent(async () => {
+      const init = { method: "POST", headers: { Cookie: ws.cookie, Origin: APP }, body };
+      ({ status } = await exports.default.fetch(`${APP}/resources/${ws.id}`, {
+        ...init,
+        redirect: "manual",
+      }));
+    });
+    expect(status).toBe(302);
+    expect(subrequests).toBe(REQUEST_BYO_SUBREQUESTS);
+    // The session, resource and deletion; two batches of ours, one of the bucket's.
+    expect(queries).toBe(3 + 2 * REQUEST_BATCHES + 3);
+  });
+
+  it("starting an upload does too, also when it drops a zip to make room", async () => {
+    const ws = await workspace();
+    const parts = [await upload(ws, 100, "a.txt"), await upload(ws, 200, "b.txt")];
+    const bundle = { intent: "bundle-start", files: parts.join(","), size: "400" };
+    expect((await post(ws, bundle)).status).toBe(200);
+    const isZip = and(eq(files.resourceId, ws.id), eq(files.kind, "bundle"));
+    const [zip] = await db.select().from(files).where(isZip);
+    await env.TRIAL_BUCKET.put(zip.objectKey, new Uint8Array(400));
+    expect((await post(ws, { intent: "complete", fileId: zip.id })).status).toBe(200);
+    await age(zip.id, UPLOAD_GRACE_MS + 1000);
+    // Two batches of ours due, the second not full, which free 49 bytes; then the zip is in the way.
+    await dueTrialDeletions(ws, 2 * DELETION_BATCH_SIZE - 1);
+    const full = TRIAL_QUOTA_BYTES + 2 * DELETION_BATCH_SIZE - 1;
+    await db.update(tenants).set({ trialBytesUsed: full }).where(eq(tenants.id, ws.tenantId));
+    let status = 0;
+    const { queries, subrequests } = await spent(async () => {
+      ({ status } = await start(ws, 400, "c.txt"));
+    });
+    expect(status).toBe(200);
+    expect(await db.select().from(files).where(isZip)).toEqual([]);
+    expect(subrequests).toBe(0);
+    // Stale uploads 1, our deletions 4 before the zip went and 2 after (at most 4), and its own 7
+    // (session, resource, two reservations, dropping the zip).
+    expect(queries).toBe(14);
   });
 });

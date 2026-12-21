@@ -47,13 +47,24 @@ export { UPLOAD_GRACE_MS };
 // How long an unconfirmed upload in parts is left alone, because a slow connection needs hours for
 // one. Fixed, so it is also the longest one can take.
 export const MULTIPART_GRACE_MS = 24 * 60 * 60 * 1000;
-// D1 allows 1,000 queries per Worker invocation (a db.batch counts as one). A deletion batch
-// takes 2, a batch of stale uploads 1. A request spends at most 10 on them. The cron spends 300,
-// and at most 4 on each workspace whose own bucket has deletions due.
+// Workers Free allows an invocation 50 D1 queries (a db.batch counts as one) and 50 subrequests
+// (#133); these keep at least 10 of each in hand. A batch of our due deletions takes 2 queries and
+// no subrequest (the binding deletes; trial files are below the multipart threshold, so none has
+// parts to abort), a batch of stale uploads 1 query. A batch in a creator's bucket takes up to 4
+// queries (the list, the connection, the release, putting off what it refused) and a subrequest
+// for each DELETE and each abort of an upload in parts. A request spends at most 9 queries and 30
+// subrequests on them: a removal 2 of our batches and one of the bucket's; an upload start a
+// batch of stale uploads and 2 of our batches, and 2 more after dropping a zip to make room. Its
+// own work adds a few (session, resource, file, the removal or reservation, one abort).
 export const REQUEST_BATCHES = 2;
-export const CRON_BATCHES = 100;
-export const CRON_BYO_TENANTS = 100;
-const BYO_TENANTS_AT_ONCE = 3;
+export const REQUEST_BYO_SUBREQUESTS = 30;
+// The hourly sweep (workers/app.ts), whose jobs share one invocation: 5 batches of each of our two
+// queues (15 queries), then 4 creators' buckets at most, sharing 36 subrequests (17 queries); with
+// the session sweep (4) and, once a day, queueing moves (1 query, 1 subrequest), 37 queries and 37
+// subrequests.
+export const CRON_BATCHES = 5;
+export const CRON_BYO_TENANTS = 4;
+export const CRON_BYO_SUBREQUESTS = 36;
 // With postponeByoDeletions' waits, about three weeks of a bucket not working.
 export const BYO_DELETE_TRIES = 10;
 export const DELETE_RETRY_MS = 60 * 60 * 1000;
@@ -178,11 +189,34 @@ export async function deleteDueTrialFiles(
   return { failed, behind: true };
 }
 
-// One batch of the same for one workspace's own bucket. An object it refuses waits, longer each
-// time, and is given up in the end: it then stays with the creator. When the bucket cannot be used
-// or deletes nothing, that goes for everything due in it.
-async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, now = Date.now()) {
-  const due = await listDueDeletions(scope, db, "byo", now);
+type Due = Awaited<ReturnType<typeof listDueDeletions>>;
+// The subrequests deleting a row sends: a DELETE, and an abort for an upload in parts.
+const costOf = (row: Due[number]) => (row.uploadId ? 2 : 1);
+
+// Shares `subrequests` between the buckets whose due rows `lists` holds (each a batch at most): a
+// row from each in turn, so a backlog in one bucket cannot keep the others waiting. Returns the
+// rows each takes; the rest waits for the next run.
+function shareSubrequests(lists: Due[], subrequests: number) {
+  const taken: Due[] = lists.map(() => []);
+  let left = subrequests;
+  for (let more = true; more;) {
+    more = false;
+    lists.forEach((rows, i) => {
+      const row = rows[taken[i].length];
+      if (row && taken[i].length < DELETION_BATCH_SIZE && costOf(row) <= left) {
+        left -= costOf(row);
+        taken[i].push(row);
+        more = true;
+      }
+    });
+  }
+  return taken;
+}
+
+// Deletes `due`, some of one workspace's deletions due in its own bucket. An object the bucket
+// refuses waits, longer each time, and is given up in the end: it then stays with the creator.
+// When the bucket cannot be used or does not answer, that goes for everything due in it.
+async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, due: Due, now: number) {
   if (due.length === 0) return;
   const store = await openStore(env, scope, db, "byo");
   const postpone = async (error: unknown, refused?: string[]) => {
@@ -195,7 +229,9 @@ async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, now 
     if (!store) throw new StorageError("the connection is not usable");
     result = await deleteObjects(store, due);
   } catch (error) {
-    await postpone(error);
+    // It answered, refusing every one: only those wait, not the rows it was not asked about.
+    const refused = store && error instanceof StorageError ? due.map((row) => row.id) : undefined;
+    await postpone(error, refused);
     return;
   }
   await finishDeletions(scope, db, result.gone);
@@ -205,7 +241,10 @@ async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, now 
 // Both, after a removal in the workspace.
 export async function processDueDeletions(env: StoreEnv, scope: TenantScope, db: Db) {
   await deleteDueTrialFiles(env, scope, db);
-  await deleteDueByoFiles(env, scope, db);
+  const now = Date.now();
+  const due = await listDueDeletions(scope, db, "byo", now);
+  const [taken] = shareSubrequests([due], REQUEST_BYO_SUBREQUESTS);
+  await deleteDueByoFiles(env, scope, db, taken, now);
 }
 
 export type UploadRequest = { name: string; size: number; mime: string };
@@ -312,7 +351,7 @@ export async function startUpload(
   const { signer } = trialStore(env);
   if (!signer) return unavailable(location);
   // Space from uploads abandoned or files removed earlier may be free by now. The workspace's own
-  // are queued here, so another's backlog in the daily sweep cannot keep them reserved.
+  // are queued here, so another's backlog in the hourly sweep cannot keep them reserved.
   await queueStaleUploads(scope, db, Date.now(), UPLOAD_GRACE_MS, MULTIPART_GRACE_MS);
   const { behind } = await deleteDueTrialFiles(env, scope, db);
   const target = { location, quota: TRIAL_QUOTA_BYTES };
@@ -490,26 +529,34 @@ export async function removeFile(
   return { ok: true };
 }
 
-// One batch for each workspace with deletions due in its own bucket. One whose bucket or connection
-// is broken only puts off its own.
-async function sweepByoDeletions(env: StoreEnv, db: Db, now: number, limit: number) {
-  const tenantIds = await listByoDeletionTenants(PLATFORM_SCOPE, db, now, limit);
-  for (let i = 0; i < tenantIds.length; i += BYO_TENANTS_AT_ONCE) {
-    await Promise.all(
-      tenantIds.slice(i, i + BYO_TENANTS_AT_ONCE).map((tenantId) =>
-        deleteDueByoFiles(env, tenantScope(tenantId), db, now).catch((error: unknown) => {
-          logError("uploads: sweep of a creator's bucket failed", error, { tenantId });
-        }),
-      ),
+// Some of each batch due in the creators' buckets, for up to CRON_BYO_TENANTS workspaces, longest
+// due first, sharing the run's subrequests. One whose bucket or connection is broken only puts off
+// its own. Logged when deletions are left that are due now.
+async function sweepByoDeletions(env: StoreEnv, db: Db, now: number) {
+  // One more than is taken, of each, says whether any are left.
+  const listed = await listByoDeletionTenants(PLATFORM_SCOPE, db, now, CRON_BYO_TENANTS + 1);
+  const tenantIds = listed.slice(0, CRON_BYO_TENANTS);
+  const lists: Due[] = [];
+  for (const tenantId of tenantIds) {
+    const scope = tenantScope(tenantId);
+    lists.push(await listDueDeletions(scope, db, "byo", now, DELETION_BATCH_SIZE + 1));
+  }
+  const taken = shareSubrequests(lists, CRON_BYO_SUBREQUESTS);
+  for (const [i, tenantId] of tenantIds.entries()) {
+    await deleteDueByoFiles(env, tenantScope(tenantId), db, taken[i], now).catch(
+      (error: unknown) => {
+        logError("uploads: sweep of a creator's bucket failed", error, { tenantId });
+      },
     );
   }
-  if (tenantIds.length >= limit) {
+  if (listed.length > tenantIds.length || lists.some((rows, i) => rows.length > taken[i].length)) {
+    const limit = CRON_BYO_TENANTS;
     logError("uploads: sweep is behind", undefined, { queue: "creators' buckets", limit });
   }
 }
 
-// The daily sweep (workers/app.ts, SPEC §6.2): carries out due deletions, then queues uploads never
-// confirmed or removed (a closed tab), whose objects go on the next run or, on trial storage, the
+// The hourly sweep (workers/app.ts, SPEC §6.2): carries out due deletions, then queues uploads
+// never confirmed or removed (a closed tab), whose objects go on the next run or, on trial storage, the
 // workspace's next upload. At most `batches` batches of each, deletions first, so a backlog of one
 // cannot hold up the other; a queue that used up its batches is logged. Throws when our own bucket
 // refused any, so the cron run shows as failed; a creator's bucket that fails is only logged.
@@ -521,7 +568,7 @@ export async function sweepUploads(
 ) {
   const { failed, behind } = await deleteDueTrialFiles(env, PLATFORM_SCOPE, db, batches, now);
   if (behind) logError("uploads: sweep is behind", undefined, { queue: "due deletions", batches });
-  await sweepByoDeletions(env, db, now, CRON_BYO_TENANTS);
+  await sweepByoDeletions(env, db, now);
   let queued = DELETION_BATCH_SIZE;
   for (let i = 0; i < batches && queued >= DELETION_BATCH_SIZE; i++) {
     queued = await queueStaleUploads(PLATFORM_SCOPE, db, now, UPLOAD_GRACE_MS, MULTIPART_GRACE_MS);

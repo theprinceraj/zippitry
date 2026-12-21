@@ -15,6 +15,7 @@ import { getDb } from "~/server/db/client";
 import { uuidv7 } from "~/server/db/ids";
 import { fileDeletions, files, storageConns, tenants, users } from "~/server/db/schema";
 import {
+  CRON_MIGRATIONS_HOUR,
   type Job,
   type JobsEnv,
   migrateTrialFiles,
@@ -176,8 +177,12 @@ async function drain(jobs: JobsEnv, queued: { body: Job; delaySeconds?: number }
   return ran;
 }
 
-const runCron = (cron: string) =>
-  worker.scheduled(createScheduledController({ scheduledTime: Date.now(), cron }), env);
+// A cron run at `hour` UTC today.
+function runCron(cron: string, hour = CRON_MIGRATIONS_HOUR) {
+  const at = new Date();
+  at.setUTCHours(hour, 0, 0, 0);
+  return worker.scheduled(createScheduledController({ scheduledTime: at.getTime(), cron }), env);
+}
 
 // One message through the Worker's queue handler.
 async function deliver(body: unknown) {
@@ -385,6 +390,36 @@ describe("moving trial files", () => {
     expect(await bytesUsed(other)).toBe(10);
   });
 
+  it("spends at most 14 D1 queries and 17 subrequests a message, within Workers Free's 50", async () => {
+    const ws = await workspace();
+    for (let i = 0; i <= MOVE_BATCH; i++) await trialFile(ws, 10, `${i}.zip`);
+    // A batch of our copies due too.
+    for (let i = 0; i < 25; i++) {
+      await db.insert(fileDeletions).values({
+        id: `${ws.tenantId}-${i}`,
+        tenantId: ws.tenantId,
+        objectKey: `tenants/${ws.tenantId}/files/old-${i}/a.zip`,
+        size: 0,
+        deleteAfter: new Date(0),
+      });
+    }
+    await connect(ws);
+    const answer = { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+    const send = vi.spyOn(env.JOBS, "send").mockResolvedValue(answer);
+    const prepare = vi.spyOn(env.DB, "prepare");
+    const batch = vi.spyOn(env.DB, "batch");
+    expect((await deliver({ kind: "migrate-trial", tenantId: ws.tenantId })).explicitAcks).toEqual([
+      "m1",
+    ]);
+    const batched = batch.mock.calls.reduce((sum, [statements]) => sum + statements.length, 0);
+    const queries = prepare.mock.calls.length - batched + batch.mock.calls.length;
+    expect(queries).toBeLessThanOrEqual(14);
+    expect(sent.length + send.mock.calls.length).toBeLessThanOrEqual(17);
+    // It moved a full batch and queued the next for the rest.
+    expect(sent.filter((call) => call.method === "PUT")).toHaveLength(MOVE_BATCH);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("drops a message that is not a job", async () => {
     expect((await deliver({ kind: "other" })).explicitAcks).toEqual(["m1"]);
     expect(said.some((line) => line.includes("not a job"))).toBe(true);
@@ -419,7 +454,7 @@ describe("queueing moves", () => {
     expect(said.filter((line) => line.includes("JOBS queue is not bound")).length).toBe(1);
   });
 
-  it("is queued by the daily sweep's cron, not by the storage check's", async () => {
+  it("is queued by the sweep's run at 03:00 UTC only, not by the storage check's", async () => {
     const ws = await workspace();
     await trialFile(ws, 1);
     await connect(ws);
@@ -428,9 +463,14 @@ describe("queueing moves", () => {
       for (const m of messages) batches.push(m.body);
       return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
     });
+    // The storage check runs at 03:30, in the same hour.
     await runCron(STORAGE_CHECK_CRON).catch(() => {});
+    // Each message costs queue operations, of which Free has 10,000 a day.
+    for (const hour of [0, CRON_MIGRATIONS_HOUR - 1, CRON_MIGRATIONS_HOUR + 1, 23]) {
+      await runCron("0 * * * *", hour).catch(() => {});
+    }
     expect(batches).toEqual([]);
-    await runCron("0 3 * * *").catch(() => {});
+    await runCron("0 * * * *").catch(() => {});
     expect(batches).toContainEqual({ kind: "migrate-trial", tenantId: ws.tenantId });
   });
 

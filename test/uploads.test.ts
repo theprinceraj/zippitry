@@ -565,7 +565,7 @@ describe("stale upload sweep", () => {
     expect(await bytesUsed(tenantId)).toBe(1230);
 
     await worker.scheduled(
-      createScheduledController({ scheduledTime: Date.now(), cron: "0 3 * * *" }),
+      createScheduledController({ scheduledTime: Date.now(), cron: "0 * * * *" }),
       env,
     );
     expect(await fileRow(stale.json.fileId!)).toBeUndefined();
@@ -605,8 +605,10 @@ describe("stale upload sweep", () => {
         .where(eq(tenants.id, w.tenantId));
     }
     await putObject(`tenants/${a.tenantId}/files/109/x.bin`, 10);
-    await sweepUploads(env, db);
-    await sweepUploads(env, db);
+    // A few runs, at CRON_BATCHES batches of each a run, which log that they are behind.
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (let run = 0; run < 3; run++) await sweepUploads(env, db);
+    log.mockRestore();
     for (const { tenantId } of [a, b]) {
       expect(await db.select().from(files).where(eq(files.tenantId, tenantId))).toEqual([]);
       expect(

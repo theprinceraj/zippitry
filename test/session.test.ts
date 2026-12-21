@@ -13,6 +13,7 @@ import {
   findSession,
   hashSessionToken,
   SESSION_TTL_MS,
+  SWEEP_BATCHES,
 } from "~/server/repo/sessions";
 import { createTenant } from "~/server/repo/tenants";
 import { isCrossOriginMutation, startSession } from "~/server/session";
@@ -221,7 +222,7 @@ describe("scheduled session sweep", () => {
     const expired = await createSession(db, (await newUser()).id, now - SESSION_TTL_MS - 1);
     const deleted = await createSession(db, (await newUser({ deletedAt: new Date() })).id, now);
     await worker.scheduled(
-      createScheduledController({ scheduledTime: now, cron: "0 3 * * *" }),
+      createScheduledController({ scheduledTime: now, cron: "0 * * * *" }),
       env,
     );
     expect(await sessionRow(live.token)).toBeDefined();
@@ -246,6 +247,47 @@ describe("scheduled session sweep", () => {
     expect(await sessionRow(live.token)).toBeDefined();
   });
 
+  it("does at most its number of batches a run, and says when it is behind", async () => {
+    const now = Date.now();
+    const user = await newUser();
+    for (let i = 0; i < 2 * SWEEP_BATCHES + 1; i++) {
+      await createSession(db, user.id, now - SESSION_TTL_MS - 1);
+    }
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const prepare = vi.spyOn(env.DB, "prepare");
+    try {
+      await deleteStaleSessions(db, now, 2);
+      const deletes = prepare.mock.calls.filter(([sql]) => /^delete from "sessions"/i.test(sql));
+      expect(deletes).toHaveLength(SWEEP_BATCHES);
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({ event: "sessions: sweep is behind", batches: SWEEP_BATCHES }),
+      );
+    } finally {
+      prepare.mockRestore();
+      log.mockRestore();
+    }
+    const left = await db.select().from(sessions).where(eq(sessions.userId, user.id));
+    expect(left).toHaveLength(1);
+  });
+
+  it("does not say it is behind when it deleted exactly what was due", async () => {
+    const now = Date.now();
+    const user = await newUser();
+    // Other tests' stale sessions are gone first.
+    await deleteStaleSessions(db, now);
+    for (let i = 0; i < 2 * SWEEP_BATCHES; i++) {
+      await createSession(db, user.id, now - SESSION_TTL_MS - 1);
+    }
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await deleteStaleSessions(db, now, 2);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+    expect(await db.select().from(sessions).where(eq(sessions.userId, user.id))).toEqual([]);
+  });
+
   it("logs and rethrows when the sweep fails", async () => {
     const failure = new Error("D1 down");
     const prepare = vi.spyOn(env.DB, "prepare").mockImplementation(() => {
@@ -255,7 +297,7 @@ describe("scheduled session sweep", () => {
     try {
       await expect(
         worker.scheduled(
-          createScheduledController({ scheduledTime: Date.now(), cron: "0 3 * * *" }),
+          createScheduledController({ scheduledTime: Date.now(), cron: "0 * * * *" }),
           env,
         ),
       ).rejects.toThrow("session sweep failed");
