@@ -8,7 +8,7 @@ import { BUNDLE_MAX_BYTES } from "~/components/editor/files-context";
 import { getDb } from "~/server/db/client";
 import { fileDeletions, files, storageConns, tenants, users } from "~/server/db/schema";
 import { PART_SIZE_BYTES } from "~/server/multipart";
-import { reserveFile } from "~/server/repo/files";
+import { DELETION_BATCH_SIZE, reserveFile } from "~/server/repo/files";
 import { createResource, setResourceBlocks, setResourceStatus } from "~/server/repo/resources";
 import { tenantScope } from "~/server/repo/scope";
 import { getStorageConn } from "~/server/repo/storage-conns";
@@ -463,6 +463,30 @@ describe("the zip of large files", () => {
   });
 });
 
+// `count` deletions due in the bucket, one millisecond apart, oldest first.
+async function dueDeletions(ws: Workspace, count: number) {
+  const paths: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const objectKey = `zippitry/files/${i}/x.bin`;
+    paths.push(`${ws.accountId}.r2.cloudflarestorage.com/${BUCKET}/${objectKey}`);
+    objects.set(paths[i], 1);
+    await db.insert(fileDeletions).values({
+      id: `${ws.tenantId}-${i}`,
+      tenantId: ws.tenantId,
+      location: "byo",
+      objectKey,
+      size: 1,
+      deleteAfter: new Date(1000 + i),
+    });
+  }
+  return paths;
+}
+const waiting = ({ tenantId }: Workspace) =>
+  db
+    .select({ id: fileDeletions.id, attempts: fileDeletions.attempts })
+    .from(fileDeletions)
+    .where(eq(fileDeletions.tenantId, tenantId));
+
 describe("deleting from the creator's bucket", () => {
   it("deletes a removed file once its PUT can no longer write it", async () => {
     const ws = await connected();
@@ -534,6 +558,60 @@ describe("deleting from the creator's bucket", () => {
     }
     await sweepUploads(env, db, now + 8 * DAY_MS);
     expect(await deletionRow(badId)).toBeUndefined();
+  });
+
+  it("puts off only the object that is refused, and gets to the rest", async () => {
+    const ws = await connected();
+    const paths = await dueDeletions(ws, DELETION_BATCH_SIZE + 5);
+    const locked = { id: `${ws.tenantId}-0`, attempts: 1 };
+    refuse = ({ path }) => (path === paths[0] ? s3Error(403, "ObjectLocked") : undefined);
+    let now = Date.now();
+    await sweepUploads(env, db, now);
+    // The first batch, but for the locked one; the rest was not tried, so it has no attempt.
+    expect(sent).toHaveLength(DELETION_BATCH_SIZE);
+    const left = await waiting(ws);
+    expect(left).toHaveLength(6);
+    expect(left).toContainEqual(locked);
+    expect(left.filter(({ attempts }) => attempts === 0)).toHaveLength(5);
+    await sweepUploads(env, db, now);
+    expect(await waiting(ws)).toEqual([locked]);
+    expect([...objects.keys()]).toEqual([paths[0]]);
+    // It alone is given up in the end.
+    for (let tries = 2; tries <= BYO_DELETE_TRIES; tries++) {
+      now += 8 * DAY_MS;
+      await sweepUploads(env, db, now);
+    }
+    expect(await waiting(ws)).toEqual([]);
+    expect([...objects.keys()]).toEqual([paths[0]]);
+  });
+
+  it("stops at once when the bucket does not answer", async () => {
+    const ws = await connected();
+    const paths = await dueDeletions(ws, 12);
+    refuse = ({ path }) => {
+      if (path !== paths[5]) return undefined;
+      throw new Error("timed out");
+    };
+    await sweepUploads(env, db);
+    // Two groups of five; the last two were not tried.
+    expect(sent).toHaveLength(10);
+    expect((await waiting(ws)).filter((row) => row.attempts === 0)).toHaveLength(2);
+    expect(await waiting(ws)).toContainEqual({ id: `${ws.tenantId}-5`, attempts: 1 });
+
+    // Nothing worked: everything due waits, after one group.
+    const down = await connected();
+    await dueDeletions(down, DELETION_BATCH_SIZE + 5);
+    refuse = ({ url }) => {
+      if (!url.host.startsWith(down.accountId)) return undefined;
+      sentToDown++;
+      throw new Error("timed out");
+    };
+    let sentToDown = 0;
+    await sweepUploads(env, db);
+    expect(sentToDown).toBe(5);
+    const all = await waiting(down);
+    expect(all).toHaveLength(DELETION_BATCH_SIZE + 5);
+    expect(all.every((row) => row.attempts === 1)).toBe(true);
   });
 
   it("leaves an upload in parts a day before it counts as abandoned", async () => {

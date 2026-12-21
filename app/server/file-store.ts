@@ -33,9 +33,10 @@ export type StoreEnv = {
 export type FileStore = {
   // Null for the trial bucket while its S3 keys are not set: nothing can be signed then.
   signer: Signer | null;
-  // Null when there is no such object. Both throw when storage cannot answer.
+  // Null when there is no such object. Throws when storage cannot answer.
   head: (key: string) => Promise<{ size: number } | null>;
-  remove: (keys: string[]) => Promise<void>;
+  // Throws when nothing was deleted. Keys in neither list were not tried.
+  remove: (keys: string[]) => Promise<{ deleted: string[]; refused: string[] }>;
 };
 export type ByoStore = FileStore & { signer: Signer; cfAccountId: string; bucket: string };
 
@@ -77,10 +78,13 @@ function trialSigner(env: StoreEnv) {
 export const trialStore = (env: StoreEnv): FileStore => ({
   signer: trialSigner(env),
   head: (key) => env.TRIAL_BUCKET.head(key),
-  remove: (keys) => env.TRIAL_BUCKET.delete(keys),
+  remove: async (keys) => {
+    await env.TRIAL_BUCKET.delete(keys);
+    return { deleted: keys, refused: [] };
+  },
 });
 
-// Deletes sent at a time: few, so a bucket that fails costs few requests.
+// Deletes sent at a time: few, so a bucket that does not answer costs few requests.
 const DELETE_CONCURRENCY = 5;
 
 const failed = (action: string, res: { status: number; code?: string }) =>
@@ -110,18 +114,32 @@ export function byoStore(signer: Signer, cfAccountId: string, bucket: string): B
       return { size: Number(length) };
     },
     remove: async (keys) => {
+      const deleted: string[] = [];
+      const refused: string[] = [];
+      let firstError: unknown;
       for (let i = 0; i < keys.length; i += DELETE_CONCURRENCY) {
-        const batch = keys.slice(i, i + DELETE_CONCURRENCY);
-        await Promise.all(
-          batch.map(async (key) => {
-            const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-            const init = { method: "DELETE", redirect: "manual" as const, signal };
-            const res = await send(signer, key, {}, init);
-            // A 404 is a bucket that is gone, and its objects with it.
-            if (!res.ok && res.status !== 404) throw failed("delete", res);
+        const answered = await Promise.all(
+          keys.slice(i, i + DELETE_CONCURRENCY).map(async (key) => {
+            try {
+              const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+              const init = { method: "DELETE", redirect: "manual" as const, signal };
+              const res = await send(signer, key, {}, init);
+              // A 404 is a bucket that is gone, and its objects with it.
+              if (!res.ok && res.status !== 404) throw failed("delete", res);
+              deleted.push(key);
+              return true;
+            } catch (error) {
+              refused.push(key);
+              firstError ??= error;
+              return error instanceof StorageError;
+            }
           }),
         );
+        // One object may be refused, e.g. under a bucket lock. No answer stops the rest.
+        if (answered.includes(false)) break;
       }
+      if (deleted.length === 0 && firstError) throw firstError;
+      return { deleted, refused };
     },
   };
 }

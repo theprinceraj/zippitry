@@ -91,6 +91,7 @@ export async function loader(args: Route.LoaderArgs) {
     {
       // Only these fields: the row also holds the key and its encrypted secret.
       conn: conn ? { bucket: conn.bucket, accountId: conn.cfAccountId, status: conn.status } : null,
+      ownStorage: tenant.storageMode === "byo",
       trialBytesUsed: tenant.trialBytesUsed,
       trialQuota: TRIAL_QUOTA_BYTES,
       readOnly: readOnlyMessage(tenant.status, "its storage"),
@@ -245,7 +246,7 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
                 <dd className="font-mono break-all">{conn.accountId}</dd>
               </div>
             </dl>
-            {conn.status === "ok" && (
+            {conn.status === "ok" && loaderData.ownStorage && (
               <p className="mt-4 text-sm">New uploads go to this bucket, up to 2 GB a file.</p>
             )}
             <details className="mt-4 text-sm" open={connected === "cors"}>
@@ -282,7 +283,7 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
           value={loaderData.trialBytesUsed}
           max={loaderData.trialQuota}
         />
-        {conn && (
+        {conn && loaderData.ownStorage && (
           <p className="mt-2 text-sm text-muted">
             {loaderData.trialBytesUsed > 0
               ? "Files you uploaded before connecting are still kept here and keep working. New ones don't count toward this."

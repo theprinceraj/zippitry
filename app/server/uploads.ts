@@ -49,7 +49,7 @@ export { UPLOAD_GRACE_MS };
 export const MULTIPART_GRACE_MS = 24 * 60 * 60 * 1000;
 // D1 allows 1,000 queries per Worker invocation (a db.batch counts as one). A deletion batch
 // takes 2, a batch of stale uploads 1. A request spends at most 10 on them. The cron spends 300,
-// and 3 on each workspace whose own bucket has deletions due.
+// and at most 4 on each workspace whose own bucket has deletions due.
 export const REQUEST_BATCHES = 2;
 export const CRON_BATCHES = 100;
 export const CRON_BYO_TENANTS = 100;
@@ -126,17 +126,25 @@ const isBlocked = (name: string) => {
   return dot >= 0 && BLOCKED_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
 };
 
-// Deletes the objects, then drops the parts of uploads that were never joined. Throws when storage
-// refuses an object; parts that stay are dropped by R2 itself after 7 days.
+// Deletes the objects, then drops the parts of uploads that were never joined. Returns the ids of
+// the rows whose object is gone and of those refused; throws when none could be deleted. Parts
+// that stay are dropped by R2 itself after 7 days.
 async function deleteObjects(store: FileStore, due: Awaited<ReturnType<typeof listDueDeletions>>) {
-  await store.remove(due.map((row) => row.objectKey));
+  const { deleted, refused } = await store.remove(due.map((row) => row.objectKey));
+  const gone = due.filter((row) => deleted.includes(row.objectKey));
   const { signer } = store;
-  if (!signer) return;
-  await Promise.all(
-    due.map(async (row) => {
-      if (row.uploadId) await abortMultipart(signer, row.objectKey, row.uploadId);
-    }),
-  );
+  if (signer) {
+    await Promise.all(
+      gone.map(async (row) => {
+        if (row.uploadId) await abortMultipart(signer, row.objectKey, row.uploadId);
+      }),
+    );
+  }
+  const idsOf = (rows: typeof due) => rows.map((row) => row.id);
+  return {
+    gone: idsOf(gone),
+    refused: idsOf(due.filter((row) => refused.includes(row.objectKey))),
+  };
 }
 
 // Deletes the trial objects of removed files that are due, then their records, releasing the bytes
@@ -169,26 +177,28 @@ export async function deleteDueTrialFiles(
   return { failed, behind: true };
 }
 
-// One batch of the same for one workspace's own bucket. When that cannot be used, everything due
-// in it waits, longer each time, and is given up in the end: the objects then stay with the creator.
+// One batch of the same for one workspace's own bucket. An object it refuses waits, longer each
+// time, and is given up in the end: it then stays with the creator. When the bucket cannot be used
+// or deletes nothing, that goes for everything due in it.
 async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, now = Date.now()) {
   const due = await listDueDeletions(scope, db, "byo", now);
   if (due.length === 0) return;
   const store = await openStore(env, scope, db, "byo");
+  const postpone = async (error: unknown, refused?: string[]) => {
+    const givenUp = await postponeByoDeletions(scope, db, now, BYO_DELETE_TRIES, refused);
+    const context = { tenantId: scope.tenantId, refused: refused?.length ?? "all", givenUp };
+    logError("uploads: delete from a creator's bucket failed", error, context);
+  };
+  let result;
   try {
     if (!store) throw new StorageError("the connection is not usable");
-    await deleteObjects(store, due);
+    result = await deleteObjects(store, due);
   } catch (error) {
-    const givenUp = await postponeByoDeletions(scope, db, now, BYO_DELETE_TRIES);
-    const context = { tenantId: scope.tenantId, givenUp };
-    logError("uploads: delete from a creator's bucket failed", error, context);
+    await postpone(error);
     return;
   }
-  await finishDeletions(
-    scope,
-    db,
-    due.map((row) => row.id),
-  );
+  await finishDeletions(scope, db, result.gone);
+  if (result.refused.length > 0) await postpone(undefined, result.refused);
 }
 
 // Both, after a removal in the workspace.

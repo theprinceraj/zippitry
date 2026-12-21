@@ -404,19 +404,22 @@ export async function postponeDeletions(scope: Scope, db: Db, ids: string[], unt
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_WAIT_HOURS = 7 * 24;
 
-// The creator's bucket could not be used: everything due in it waits together, twice as long after
-// each failure and at most a week, and after `maxAttempts` failures is given up (SPEC §6.2).
+// The creator's bucket refused the deletions `ids` (25 at most), or without `ids` could not be used
+// at all, so everything due in it waits: twice as long after each failure and at most a week. After
+// `maxAttempts` failures a deletion is given up (SPEC §6.3).
 // Returns how many records were given up.
 export async function postponeByoDeletions(
   scope: TenantScope,
   db: Db,
   now: number,
   maxAttempts: number,
+  ids?: string[],
 ) {
   const due = and(
     eq(fileDeletions.tenantId, tenantIdOf(scope)),
     eq(fileDeletions.location, "byo"),
     lte(fileDeletions.deleteAfter, new Date(now)),
+    ids && inArray(fileDeletions.id, ids),
   );
   const [givenUp] = await db.batch([
     db.delete(fileDeletions).where(and(due, sql`${fileDeletions.attempts} + 1 >= ${maxAttempts}`)),

@@ -240,6 +240,21 @@ describe("storage secrets", () => {
   });
 });
 
+describe("the storage page", () => {
+  it("says that uploads go to the bucket only when they do", async () => {
+    const { ws } = await connected();
+    const page = async () => (await get("/storage", ws.cookie)).text();
+    const texts = ["New uploads go to this bucket", "count toward this"];
+    const switched = await page();
+    for (const text of texts) expect(switched).toContain(text);
+    // Connected by a version that did not switch the mode yet.
+    await db.update(tenants).set({ storageMode: "trial" }).where(eq(tenants.id, ws.tenant.id));
+    const trial = await page();
+    expect(trial).toContain("Connected");
+    for (const text of texts) expect(trial).not.toContain(text);
+  });
+});
+
 describe("storage connections", () => {
   it("belong to one workspace", async () => {
     const [mine, other] = [await workspace(), await workspace()];
