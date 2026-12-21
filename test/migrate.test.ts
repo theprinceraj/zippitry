@@ -1,5 +1,10 @@
 // Moving trial files to the creator's bucket after connecting (SPEC §6.4).
-import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
+import {
+  createExecutionContext,
+  createMessageBatch,
+  createScheduledController,
+  getQueueResult,
+} from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +30,7 @@ import { getStorageConn } from "~/server/repo/storage-conns";
 import { createTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 import { saveConnection } from "~/server/storage";
+import { STORAGE_CHECK_CRON } from "~/server/storage-health";
 import { UPLOAD_GRACE_MS } from "~/server/uploads";
 
 const db = getDb(env.DB);
@@ -169,6 +175,9 @@ async function drain(jobs: JobsEnv, queued: { body: Job; delaySeconds?: number }
   }
   return ran;
 }
+
+const runCron = (cron: string) =>
+  worker.scheduled(createScheduledController({ scheduledTime: Date.now(), cron }), env);
 
 // One message through the Worker's queue handler.
 async function deliver(body: unknown) {
@@ -408,6 +417,21 @@ describe("queueing moves", () => {
     await queueMigration({}, "t");
     await queueMigrations({}, db);
     expect(said.filter((line) => line.includes("JOBS queue is not bound")).length).toBe(1);
+  });
+
+  it("is queued by the daily sweep's cron, not by the storage check's", async () => {
+    const ws = await workspace();
+    await trialFile(ws, 1);
+    await connect(ws);
+    const batches: unknown[] = [];
+    vi.spyOn(env.JOBS, "sendBatch").mockImplementation(async (messages) => {
+      for (const m of messages) batches.push(m.body);
+      return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+    });
+    await runCron(STORAGE_CHECK_CRON).catch(() => {});
+    expect(batches).toEqual([]);
+    await runCron("0 3 * * *").catch(() => {});
+    expect(batches).toContainEqual({ kind: "migrate-trial", tenantId: ws.tenantId });
   });
 
   it("the cron queues the workspace waiting longest first", async () => {
