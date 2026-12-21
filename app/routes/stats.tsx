@@ -13,11 +13,11 @@ import { countLeads } from "~/server/repo/leads";
 import { findPostUrls } from "~/server/repo/resource-posts";
 import { listResources } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
-import { readStats } from "~/server/stats";
+import { EVENT_DAYS, readStats } from "~/server/stats";
 
 import type { Route } from "./+types/stats";
 
-const RANGES = [7, 30, 90];
+const RANGES = [7, 30, 90, 365];
 const DEFAULT_DAYS = 30;
 
 // A UTC date, so the server and the browser render the same text.
@@ -38,7 +38,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   since.setUTCDate(since.getUTCDate() - (days - 1));
 
   const [stats, emails, resources] = await Promise.all([
-    readStats(scope, since),
+    readStats(scope, since, db),
     countLeads(scope, db, since),
     listResources(scope, db),
   ]);
@@ -53,6 +53,8 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   return data(
     {
       days,
+      // Set when older days come from the nightly totals: the days the events themselves cover.
+      recentDays: days > EVENT_DAYS ? EVENT_DAYS : null,
       from: day(since),
       to: day(now),
       emails,
@@ -186,7 +188,8 @@ function Funnel({ steps }: { steps: [label: string, value: number][] }) {
 }
 
 export default function Stats({ loaderData }: Route.ComponentProps) {
-  const { days, from, to, emails, totals, resources, posts, sources, pageUrl } = loaderData;
+  const { days, recentDays, from, to, emails, totals, resources, posts, sources, pageUrl } =
+    loaderData;
   const available = totals || resources || posts || sources;
   const tiles: [string, number | undefined][] = [
     ["Profile views", totals?.profile_views],
@@ -214,6 +217,8 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
       </nav>
       <p className="mt-3 text-sm text-muted">
         {from} to {to}, in UTC. These count actions, not people, and large numbers are estimates.
+        {recentDays &&
+          ` Days more than ${recentDays} days ago come from totals saved each night, so they are there only from when that started.`}
       </p>
       {!available && (
         <p role="status" className="mt-6">
@@ -277,7 +282,7 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
           </Section>
           <Section
             title="Top posts"
-            hint="Up to 10 posts whose link visitors pasted on your page before they unlocked something."
+            hint={`Up to 10 posts whose link visitors pasted on your page before they unlocked something${recentDays ? `, in the last ${recentDays} days: older days are kept without posts` : ""}.`}
           >
             {!posts ? (
               NOT_AVAILABLE

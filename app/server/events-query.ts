@@ -37,11 +37,12 @@ export const sqlTime = (date: Date) =>
 
 // The rows of the query `build` writes for the dataset, each parsed by `row`; the API sends 64-bit
 // numbers as strings, so coerce them. Null when the secrets are missing, and (logged) when the query
-// fails, is refused or takes too long. Never throws.
+// fails, is refused or takes longer than `timeoutMs`. Never throws.
 export async function queryEvents<T>(
   env: EventsEnv,
   row: z.ZodType<T>,
   build: (dataset: string) => string,
+  timeoutMs = EVENTS_TIMEOUT_MS,
 ): Promise<T[] | null> {
   const { EVENTS_DATASET, ANALYTICS_ACCOUNT_ID, ANALYTICS_API_TOKEN } = env;
   if (!EVENTS_DATASET || !ANALYTICS_ACCOUNT_ID || !ANALYTICS_API_TOKEN) return null;
@@ -53,7 +54,7 @@ export async function queryEvents<T>(
         method: "POST",
         headers: { Authorization: `Bearer ${ANALYTICS_API_TOKEN}` },
         body: build(EVENTS_DATASET),
-        signal: AbortSignal.timeout(EVENTS_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       },
     );
     if (!res.ok) {

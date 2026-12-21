@@ -15,6 +15,7 @@ import {
   tenantContext,
   userContext,
 } from "~/server/session";
+import { CRON_ROLLUP_HOUR, rollUpStats } from "~/server/stats-rollup";
 import { checkStorageConns, STORAGE_CHECK_CRON } from "~/server/storage-health";
 import { sweepUploads } from "~/server/uploads";
 
@@ -107,8 +108,9 @@ export default {
   // Cron triggers in wrangler.jsonc (staging, production). The storage check (SPEC §6.4) has its
   // own, daily, so it has an invocation's limits to itself. The other, hourly, deletes expired
   // sessions and sessions of soft-deleted users (SPEC §10), and uploads never confirmed or removed
-  // earlier (SPEC §6.2), and once a day queues trial files still to move (SPEC §6.4). Its jobs
-  // share one invocation's 50 D1 queries and 50 subrequests (budget in app/server/uploads.ts).
+  // earlier (SPEC §6.2), once a day queues trial files still to move (SPEC §6.4), and once a day
+  // rolls up the stats (SPEC §8a). Its jobs share one invocation's 50 D1 queries and 50
+  // subrequests (budget in app/server/uploads.ts).
   scheduled(controller, env) {
     return withRequestId(newRequestId(), async () => {
       const db = getDb(env.DB);
@@ -122,11 +124,12 @@ export default {
               ["session sweep failed", deleteStaleSessions(db, at)],
               ["upload sweep failed", sweepUploads(env, db, at)],
             ];
-      if (
-        controller.cron !== STORAGE_CHECK_CRON &&
-        new Date(at).getUTCHours() === CRON_MIGRATIONS_HOUR
-      ) {
+      const hour = new Date(at).getUTCHours();
+      if (controller.cron !== STORAGE_CHECK_CRON && hour === CRON_MIGRATIONS_HOUR) {
         jobs.push(["migration sweep failed", queueMigrations(env, db)]);
+      }
+      if (controller.cron !== STORAGE_CHECK_CRON && hour === CRON_ROLLUP_HOUR) {
+        jobs.push(["stats rollup failed", rollUpStats(db, at)]);
       }
       const results = await Promise.allSettled(jobs.map(([, job]) => job));
       const labels = jobs.map(([label]) => label);
