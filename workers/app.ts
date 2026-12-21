@@ -101,6 +101,10 @@ export default {
       // A copy, because some responses (Response.redirect) have immutable headers.
       const identified = new Response(response.body, response);
       identified.headers.set("x-request-id", requestId);
+      // Every answer, every host (#46): no MIME sniffing, and no page may be framed by another
+      // site. Appended, so a route's own policy (images.ts) is enforced alongside this one.
+      identified.headers.set("X-Content-Type-Options", "nosniff");
+      identified.headers.append("Content-Security-Policy", "frame-ancestors 'none'");
       return identified;
     });
   },
