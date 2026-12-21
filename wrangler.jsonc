@@ -133,8 +133,8 @@
           "simple": { "limit": 3000, "period": 60 },
         },
       ],
-      // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
-      "triggers": { "crons": ["0 3 * * *"] },
+      // Daily sweeps, then the storage check (workers/app.ts `scheduled`).
+      "triggers": { "crons": ["0 3 * * *", "30 3 * * *"] },
     },
     // Worker zippitry-production: on workers.dev until the root domain and routes land (#46).
     "production": {
@@ -192,8 +192,8 @@
           "simple": { "limit": 3000, "period": 60 },
         },
       ],
-      // Daily session and stale-upload sweeps (workers/app.ts `scheduled`).
-      "triggers": { "crons": ["0 3 * * *"] },
+      // Daily sweeps, then the storage check (workers/app.ts `scheduled`).
+      "triggers": { "crons": ["0 3 * * *", "30 3 * * *"] },
     },
   },
 }

@@ -51,12 +51,20 @@ export async function endSession(db: Db, request: Request): Promise<string> {
 // moved (so the cookie's Max-Age moves too) or when a stale cookie should be cleared.
 export async function loadSession(db: Db, request: Request) {
   const token = readSessionToken(request.headers.get("Cookie"));
-  if (!token) return { user: null, tenant: null, setCookie: null };
+  if (!token) return { user: null, tenant: null, storageBroken: false, setCookie: null };
   const session = await findSession(db, token);
-  if (!session) return { user: null, tenant: null, setCookie: clearSessionCookie() };
+  if (!session) {
+    return {
+      user: null,
+      tenant: null,
+      storageBroken: false,
+      setCookie: clearSessionCookie(),
+    };
+  }
   return {
     user: session.user,
     tenant: session.tenant,
+    storageBroken: session.storageStatus === "broken",
     setCookie: session.refreshed ? sessionCookie(token, session.expiresAt) : null,
   };
 }
@@ -65,6 +73,8 @@ export async function loadSession(db: Db, request: Request) {
 export const userContext = createContext<SessionUser | null>(null);
 // The signed-in user's workspace, loaded with the session; null before onboarding.
 export const tenantContext = createContext<SessionTenant | null>(null);
+// Whether that workspace's own bucket is marked as not working (SPEC §6.4), for the banner.
+export const storageBrokenContext = createContext(false);
 
 // Where to go after sign-in: `value` if it is a path on this origin, else "/". Rejects
 // absolute URLs and protocol-relative `//host` or `/\host`, which browsers treat as other hosts.

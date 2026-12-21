@@ -10,9 +10,11 @@ import {
   isCrossOriginMutation,
   loadSession,
   SESSION_COOKIE,
+  storageBrokenContext,
   tenantContext,
   userContext,
 } from "~/server/session";
+import { checkStorageConns, STORAGE_CHECK_CRON } from "~/server/storage-health";
 import { sweepUploads } from "~/server/uploads";
 
 const requestHandler = createRequestHandler(
@@ -56,10 +58,16 @@ async function handle(request: Request, env: Env): Promise<Response> {
     session = await loadSession(getDb(env.DB), request);
   } catch (error) {
     logError("session lookup failed", error);
-    session = { user: null, tenant: null, setCookie: null };
+    session = {
+      user: null,
+      tenant: null,
+      storageBroken: false,
+      setCookie: null,
+    };
   }
   context.set(userContext, session.user);
   context.set(tenantContext, session.tenant);
+  context.set(storageBrokenContext, session.storageBroken);
   const response = await requestHandler(request, context);
   // A route that set the session cookie itself (sign-in, sign-out) wins over the refresh.
   const routeSetsSession = response.headers
@@ -95,19 +103,25 @@ export default {
     });
   },
 
-  // Cron triggers in wrangler.jsonc (staging, production): deletes expired sessions and sessions
-  // of soft-deleted users (SPEC §10), and uploads never confirmed or
-  // removed earlier (SPEC §6.2).
+  // Cron triggers in wrangler.jsonc (staging, production). The storage check (SPEC §6.4) has its
+  // own, so it has an invocation's limits to itself. The other deletes expired sessions and
+  // sessions of soft-deleted users (SPEC §10), and uploads never confirmed or removed earlier
+  // (SPEC §6.2).
   scheduled(controller, env) {
     return withRequestId(newRequestId(), async () => {
       const db = getDb(env.DB);
-      // Each sweep runs even if the other fails; the first failure is thrown so the run shows
-      // as failed.
-      const results = await Promise.allSettled([
-        deleteStaleSessions(db, controller.scheduledTime),
-        sweepUploads(env, db, controller.scheduledTime),
-      ]);
-      const labels = ["session sweep failed", "upload sweep failed"];
+      const at = controller.scheduledTime;
+      // Each job runs even if another fails; the first failure is thrown so the run shows as
+      // failed.
+      const jobs: [string, Promise<unknown>][] =
+        controller.cron === STORAGE_CHECK_CRON
+          ? [["storage check failed", checkStorageConns(env, db, at)]]
+          : [
+              ["session sweep failed", deleteStaleSessions(db, at)],
+              ["upload sweep failed", sweepUploads(env, db, at)],
+            ];
+      const results = await Promise.allSettled(jobs.map(([, job]) => job));
+      const labels = jobs.map(([label]) => label);
       results.forEach((result, i) => {
         if (result.status === "rejected") logError(labels[i], result.reason);
       });
