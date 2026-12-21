@@ -20,7 +20,8 @@ export const CUSTOM_BLOCK_PROPS = {
   prompt: { gated, text: { default: "" } },
   steps: { gated, text: { default: "" } },
   callout: { gated, tone: { default: "info", values: CALLOUT_TONES } },
-  image: { gated, url: { default: "" }, alt: { default: "" } },
+  // `fileId` is an uploaded image (a `media` file of the resource); a block has it or `url`.
+  image: { gated, url: { default: "" }, alt: { default: "" }, fileId: { default: "" } },
   video: { gated, url: { default: "" } },
   fileList: { gated: { default: true } },
 } as const;
@@ -53,11 +54,15 @@ export const CUSTOM_BLOCK_PROP_SCHEMAS = {
   prompt: z.strictObject({ gated: z.boolean(), text: blockText }),
   steps: z.strictObject({ gated: z.boolean(), text: blockText }),
   callout: z.strictObject({ gated: z.boolean(), tone: z.enum(CALLOUT_TONES) }),
-  image: z.strictObject({
-    gated: z.boolean(),
-    url: imageUrl,
-    alt: z.string().max(IMAGE_ALT_MAX),
-  }),
+  image: z
+    .strictObject({
+      gated: z.boolean(),
+      url: imageUrl,
+      alt: z.string().max(IMAGE_ALT_MAX),
+      // Optional: documents saved before uploads have none.
+      fileId: z.union([z.literal(""), z.uuid()]).optional(),
+    })
+    .refine((p) => !(p.url && p.fileId), "Use a link or an uploaded image, not both."),
   video: z.strictObject({ gated: z.boolean(), url: videoUrl }),
   fileList: z.strictObject({ gated: z.boolean() }),
 } satisfies Record<CustomBlockType, z.ZodType>;
@@ -101,6 +106,28 @@ export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(bl
     const url = (block.type === "image" ? imageUrl : videoUrl).safeParse(block.props.url);
     const props = { gated: block.props.gated === true, url: url.success ? url.data : "" };
     return [{ ...block, props: block.type === "image" ? { ...props, alt: "" } : props, children }];
+  });
+}
+
+// The uploaded images a document's image blocks show, at most BLOCKS_MAX_DEPTH deep. Pass the
+// page's own blocks (pageBlocks): gated ones are cut there, so their images are never signed.
+export function mediaIdsOf(blocks: BlockTree[], depth = 1): string[] {
+  if (depth > BLOCKS_MAX_DEPTH) return [];
+  return blocks.flatMap((block) => {
+    const image = block.type === "image" && CUSTOM_BLOCK_PROP_SCHEMAS.image.safeParse(block.props);
+    const id = image && image.success ? image.data.fileId : "";
+    return [...(id ? [id] : []), ...mediaIdsOf(block.children, depth + 1)];
+  });
+}
+
+// The same blocks, each image block whose uploaded image is not in `kept` without it (empty).
+export function keepMedia<B extends BlockTree>(blocks: B[], kept: ReadonlySet<string>): B[] {
+  return blocks.map((block) => {
+    const { fileId } = block.props;
+    const gone =
+      block.type === "image" && typeof fileId === "string" && fileId && !kept.has(fileId);
+    const props = gone ? { ...block.props, fileId: "" } : block.props;
+    return { ...block, props, children: keepMedia(block.children, kept) };
   });
 }
 

@@ -29,7 +29,7 @@ import {
   SAVE_UNREACHABLE,
   SEQ_MAX_AHEAD_MS,
 } from "~/lib/autosave";
-import { pageBlocks } from "~/lib/blocks";
+import { keepMedia, mediaIdsOf, pageBlocks } from "~/lib/blocks";
 import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
@@ -44,7 +44,7 @@ import {
   type ResourceStatus,
 } from "~/server/db/schema";
 import { deleteImage, imageFormTooLarge, storeImage } from "~/server/images";
-import { listReadyFiles } from "~/server/repo/files";
+import { listReadyFiles, listReadyMedia } from "~/server/repo/files";
 import {
   deleteResource,
   getResource,
@@ -275,7 +275,13 @@ export async function action(args: Route.ActionArgs) {
     }
     if (seq > Date.now() + SEQ_MAX_AHEAD_MS)
       return fail(400, { blocks: SAVE_CLOCK }, valuesOf(resource));
-    const row = await setResourceBlocks(scope, db, resource.id, parsed.data, seq);
+    // Before the images: a stale save is refused as such. setResourceBlocks checks it again.
+    if (seq <= resource.blocksSeq) return fail(409, { blocks: SAVE_STALE }, valuesOf(resource));
+    // An image block shows only an uploaded image of this resource. One that is gone (deleted
+    // after its grace period, or from elsewhere) is saved without it, so the save goes through.
+    const media = new Set((await listReadyMedia(scope, db, resource.id)).map((file) => file.id));
+    const kept = keepMedia(parsed.data, media);
+    const row = await setResourceBlocks(scope, db, resource.id, kept, seq, mediaIdsOf(kept));
     // Answered, not thrown: a thrown response would replace the editor with the error page.
     if (!row) {
       // Gone since it was read, or a newer save is already stored.
@@ -283,6 +289,8 @@ export async function action(args: Route.ActionArgs) {
       if (!current) return fail(404, { blocks: SAVE_GONE }, valuesOf(resource));
       return fail(409, { blocks: SAVE_STALE }, valuesOf(resource));
     }
+    // Images unused for long enough were queued; those due go now.
+    if (row.mediaQueued > 0) await processDueDeletions(env, scope, db);
     const shows = (blocks: Resource["blocks"]) => showsFileList(pageBlocks(blocks, true), true);
     const errors: Errors = {};
     const listChanged = shows(resource.blocks) !== shows(row.blocks);

@@ -445,6 +445,9 @@ export const files = sqliteTable(
     // When moving it to the creator's bucket found its trial object missing (SPEC §6.4): it is not
     // tried again, and the storage page counts it as not moved.
     missingAt: integer("missing_at", { mode: "timestamp_ms" }),
+    // An uploaded image (`media`) whose resource's saved blocks stopped using it: deleted 3 hours
+    // later unless a save uses it again (SPEC §6.3). NULL while used.
+    unusedSince: integer("unused_since", { mode: "timestamp_ms" }),
   },
   // The index leads with tenant_id, so it is also the tenant_id index.
   (t) => [

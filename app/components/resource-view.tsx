@@ -13,6 +13,8 @@ export type ResourceViewData = {
   summary: string | null;
   coverKey: string | null;
   blocks: unknown;
+  // Signed URLs of the uploaded images `blocks` shows, by file id (signMedia).
+  media: Record<string, string>;
   // Empty unless `blocks` shows a file list to this visitor (shownFiles).
   files: PageFile[];
   // The zip of all files; null unless one is ready and the files are shown.
@@ -38,7 +40,8 @@ export function ResourceView({
   reportHref?: string;
   onPromptCopy?: () => void;
 }) {
-  const { creator, profileHref, title, summary, coverKey, blocks, files, bundle, unlocked } = view;
+  const { creator, profileHref, title, summary, coverKey, blocks, files, media, bundle, unlocked } =
+    view;
   // Shown locked first and unlocked now (the gate modal's post, then revalidation): reveal the
   // blocks. A page that loads unlocked does not animate.
   const [loadedLocked] = useState(!unlocked);
@@ -90,6 +93,7 @@ export function ResourceView({
             blocks={blocks}
             showGated={unlocked}
             files={files}
+            media={media}
             bundle={bundle}
             onPromptCopy={onPromptCopy}
           />

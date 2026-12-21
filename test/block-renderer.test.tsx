@@ -184,6 +184,18 @@ describe("custom blocks", () => {
     );
   });
 
+  it("an uploaded image only from the URL the server signed for it", () => {
+    const id = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    const blocks = [
+      block({ type: "image", props: { gated: false, url: "", alt: "", fileId: id } }),
+    ];
+    expect(renderToStaticMarkup(<BlockRenderer blocks={blocks} />)).not.toContain("<img");
+    const media = { [id]: "https://r2.example/signed" };
+    expect(renderToStaticMarkup(<BlockRenderer blocks={blocks} media={media} />)).toContain(
+      '<img src="https://r2.example/signed"',
+    );
+  });
+
   it("video as a link card rebuilt from its id", () => {
     expect(
       html([

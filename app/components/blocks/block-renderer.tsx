@@ -238,7 +238,7 @@ function customBlock(
   type: CustomBlockType,
   p: Record<string, unknown>,
   content: unknown,
-  { files, bundle, onPromptCopy }: Page,
+  { files, bundle, media, onPromptCopy }: Page,
 ) {
   const text = typeof p.text === "string" ? p.text : "";
   const url = typeof p.url === "string" ? p.url : "";
@@ -272,11 +272,18 @@ function customBlock(
       );
     }
     case "image": {
-      if (!imageUrl.safeParse(url).success || !url) return null;
+      // An uploaded image shows only when the server signed it for this page.
+      const fileId = typeof p.fileId === "string" ? p.fileId : "";
+      const src = fileId
+        ? media?.[fileId]
+        : url && imageUrl.safeParse(url).success
+          ? new URL(url).href
+          : undefined;
+      if (!src) return null;
       const alt = typeof p.alt === "string" ? p.alt : "";
       return (
         <img
-          src={new URL(url).href}
+          src={src}
           alt={alt}
           loading="lazy"
           referrerPolicy="no-referrer"
@@ -391,6 +398,8 @@ const keyed = (nodes: ReactNode[]) => nodes.map((node, i) => <Fragment key={i}>{
 type Page = {
   files: PageFile[];
   bundle: PageBundle | null;
+  // Signed URLs of uploaded images, by file id.
+  media?: Record<string, string>;
   fileLists: number;
   onPromptCopy?: () => void;
 };
@@ -480,16 +489,18 @@ export function BlockRenderer({
   showGated = false,
   files = [],
   bundle = null,
+  media,
   onPromptCopy,
 }: {
   blocks: unknown;
   showGated?: boolean;
   files?: PageFile[];
   bundle?: PageBundle | null;
+  media?: Record<string, string>;
   // A prompt reached the visitor's clipboard.
   onPromptCopy?: () => void;
 }) {
-  const page: Page = { files, bundle, fileLists: 0, onPromptCopy };
+  const page: Page = { files, bundle, media, fileLists: 0, onPromptCopy };
   const nodes = renderBlocks(blockList(blocks), showGated, 1, page);
   return <div className="grid gap-3 text-ink">{nodes}</div>;
 }

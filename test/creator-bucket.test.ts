@@ -726,7 +726,7 @@ const inParts = ({ tenantId }: Workspace) =>
   db.update(fileDeletions).set({ uploadId: "up-1" }).where(eq(fileDeletions.tenantId, tenantId));
 
 describe("budgets on Workers Free", () => {
-  it("the hourly sweep does at most 37 D1 queries with every queue behind", async () => {
+  it("the hourly sweep does at most 38 D1 queries with every queue behind", async () => {
     // Only this test's deletions are due.
     await db.delete(fileDeletions);
     const ws = await workspace();
@@ -766,8 +766,8 @@ describe("budgets on Workers Free", () => {
 
     const { queries, subrequests } = await spent(sweepAt(CRON_MIGRATIONS_HOUR));
     // Sessions 3 and the check for more, our deletions 10, the buckets 1 + 4 × 4, stale uploads 5,
-    // moves 1.
-    expect(queries).toBe(SWEEP_BATCHES + 1 + 3 * CRON_BATCHES + 1 + 4 * CRON_BYO_TENANTS + 1);
+    // unused images 1, moves 1.
+    expect(queries).toBe(SWEEP_BATCHES + 1 + 3 * CRON_BATCHES + 1 + 4 * CRON_BYO_TENANTS + 2);
     // Two DELETEs and one abort a bucket, and the moves' sendBatch.
     expect(subrequests).toBe(3 * CRON_BYO_TENANTS + 1);
     expect(await waiting(buckets[CRON_BYO_TENANTS].ws)).toHaveLength(2);

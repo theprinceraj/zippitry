@@ -22,6 +22,7 @@ import {
   type FileLocation,
   files,
   fileUpdateSchema,
+  resources,
   storageConns,
   tenants,
 } from "../db/schema";
@@ -68,6 +69,22 @@ export const listReadyFiles = (scope: TenantScope, db: Db, resourceId: string) =
     },
   );
 
+// A resource's uploaded images (SPEC §6.3), for image blocks; never listed or zipped as files.
+// `ready` only, so nothing is shown or signed before its upload is confirmed.
+export const listReadyMedia = (scope: TenantScope, db: Db, resourceId: string) =>
+  fileRows.selectFields(
+    scope,
+    db,
+    { id: files.id, location: files.location, objectKey: files.objectKey, mime: files.mime },
+    {
+      where: and(
+        eq(files.resourceId, resourceId),
+        eq(files.kind, "media"),
+        eq(files.status, "ready"),
+      ),
+    },
+  );
+
 // Where a new upload goes, and what must still hold when its row is inserted: room in the trial
 // quota, or the connection whose bucket the upload was signed for.
 export type UploadTarget =
@@ -84,7 +101,7 @@ export async function reserveFile(
   values: Pick<
     typeof files.$inferSelect,
     "id" | "resourceId" | "objectKey" | "name" | "size" | "mime" | "uploadId"
-  >,
+  > & { kind?: "file" | "media" },
   target: UploadTarget,
   bundleOf?: string[],
 ) {
@@ -94,7 +111,7 @@ export async function reserveFile(
     ...values,
     tenantId,
     location: target.location,
-    kind: bundleOf ? "bundle" : "file",
+    kind: bundleOf ? "bundle" : (values.kind ?? "file"),
   });
   const fits =
     target.location === "trial"
@@ -125,11 +142,12 @@ export async function reserveFile(
             name: sql<string>`${row.name}`.as("name"),
             size: sql<number>`${row.size}`.as("size"),
             mime: sql<string>`${row.mime}`.as("mime"),
-            kind: sql<"file">`${row.kind}`.as("kind"),
+            kind: sql<"file" | "media">`${row.kind}`.as("kind"),
             status: sql<"uploading">`'uploading'`.as("status"),
             uploadId: sql<string | null>`${values.uploadId}`.as("upload_id"),
             createdAt: sql<Date>`${Date.now()}`.as("created_at"),
             missingAt: sql<Date | null>`null`.as("missing_at"),
+            unusedSince: sql<Date | null>`null`.as("unused_since"),
           })
           .from(tenants)
           .where(
@@ -245,6 +263,9 @@ function tenantIdOf(scope: TenantScope) {
 // file keeps its reservation, and an unconfirmed upload is not swept.
 export const UPLOAD_GRACE_MS = 60 * 60 * 1000;
 
+// How long an uploaded image no saved document uses is kept, so undo can bring it back (SPEC §6.3).
+export const MEDIA_UNUSED_MS = 3 * 60 * 60 * 1000;
+
 // D1 allows 100 bound parameters per query; releasing a batch binds each id twice.
 export const DELETION_BATCH_SIZE = 25;
 
@@ -325,6 +346,29 @@ export function queueStaleUploads(
     .orderBy(asc(files.id))
     .limit(DELETION_BATCH_SIZE);
   return queueDeletions(scope, db, graceMs, inArray(files.id, stale));
+}
+
+// The hourly sweep's batch of uploaded images unused for MEDIA_UNUSED_MS (SPEC §6.3): stamped so
+// by a save, or never in a saved document (a tab closed after uploading). One query.
+export function queueUnusedMedia(scope: PlatformScope, db: Db, now: number) {
+  const before = new Date(now - MEDIA_UNUSED_MS);
+  const used = sql`select 1 from ${resources}, json_tree(${resources.blocks}) as t where ${resources.id} = ${files.resourceId} and t.key = 'fileId' and t.value = ${files.id}`;
+  const unused = db
+    .select({ id: files.id })
+    .from(files)
+    .where(
+      and(
+        eq(files.kind, "media"),
+        eq(files.status, "ready"),
+        or(
+          lt(files.unusedSince, before),
+          and(isNull(files.unusedSince), lt(files.createdAt, before), sql`not exists (${used})`),
+        ),
+      ),
+    )
+    .orderBy(asc(files.id))
+    .limit(DELETION_BATCH_SIZE);
+  return queueDeletions(scope, db, UPLOAD_GRACE_MS, inArray(files.id, unused));
 }
 
 // One batch of one location's deletions due at `now`, longest due first. `limit` one more than a

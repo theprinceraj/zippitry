@@ -235,6 +235,20 @@ describe("moving trial files", () => {
     expect(queued).toEqual([]);
   });
 
+  it("moves uploaded images like any other file", async () => {
+    const ws = await workspace();
+    const img = await trialFile(ws, 10, "a.png");
+    await db.update(files).set({ kind: "media", mime: "image/png" }).where(eq(files.id, img.id));
+    await connect(ws);
+    await migrateTrialFiles(jobsEnv().env, ws.scope, db, {}, Date.now());
+    expect(await fileRow(img.id)).toMatchObject({
+      kind: "media",
+      location: "byo",
+      objectKey: `zippitry/files/${img.id}/a.png`,
+    });
+    expect(objects.get(theirPath(ws, img.id, "a.png"))).toBe(10);
+  });
+
   it("keeps what moved when a file fails mid-way, and the retried message moves the rest", async () => {
     const ws = await workspace();
     const a = await trialFile(ws, 10);

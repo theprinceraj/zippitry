@@ -2,13 +2,14 @@ import { env } from "cloudflare:workers";
 import { data, Link } from "react-router";
 
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
-import { pageBlocks } from "~/lib/blocks";
+import { mediaIdsOf, pageBlocks } from "~/lib/blocks";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
 import { loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
 import { shownFiles } from "~/server/downloads";
 import { getResource } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
+import { signMedia } from "~/server/uploads";
 
 import type { Route } from "./+types/resource-preview";
 
@@ -35,6 +36,7 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
     summary: resource.summary,
     coverKey: resource.coverKey,
     blocks,
+    media: await signMedia(env, scope, db, resource.id, mediaIdsOf(blocks)),
     // No links: /d/:fileId answers only on the creator host, for published resources.
     files: files.map(({ name, size }) => ({ name, size })),
     bundle: bundle && { size: bundle.size },

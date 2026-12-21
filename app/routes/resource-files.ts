@@ -7,7 +7,7 @@ import { getDb } from "~/server/db/client";
 import { isRateLimited } from "~/server/rate-limit";
 import { getResource } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
-import { completeUpload, removeFile, signFilePart, startUpload } from "~/server/uploads";
+import { completeUpload, removeFile, signFilePart, signMedia, startUpload } from "~/server/uploads";
 
 import type { Route } from "./+types/resource-files";
 
@@ -21,7 +21,9 @@ export function loader() {
 // POST /resources/:id/files, from the file-list block (SPEC §6.3), answering JSON:
 // - intent=start, name, size, mime → { fileId, url, headers }: PUT the bytes to `url` with
 //   `headers` (presigned for exactly `size` bytes, 5 min). Over 100 MB → { fileId, partSize }
-//   instead: send the file in parts of `partSize` bytes
+//   instead: send the file in parts of `partSize` bytes. With media=1, an image for an image
+//   block: PNG, JPEG, WebP or GIF, at most 10 MB
+// - intent=media-url, fileId → { url }: a presigned GET (1 h) of that uploaded image, for the editor
 // - intent=part, fileId, partNumber (from 1) → { url }: PUT that part to `url` (5 min)
 // - intent=complete, fileId → { file }: the upload is confirmed by a HEAD and counted. After parts,
 //   also etags (a JSON array of every part's ETag, in order)
@@ -36,15 +38,21 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   const db = getDb(env.DB);
   const resource = await getResource(scope, db, params.id);
   if (!resource) throw notFound();
-  const readOnly = readOnlyMessage(tenant.status, "its files");
-  if (readOnly) return Response.json({ error: readOnly }, { status: 403 });
-
   const form = await request.formData();
   const field = (name: string) => {
     const value = form.get(name);
     return typeof value === "string" ? value : "";
   };
   const intent = field("intent");
+  // Only a read: a read-only editor still shows its images.
+  if (intent === "media-url") {
+    const fileId = field("fileId");
+    const url = (await signMedia(env, scope, db, resource.id, [fileId]))[fileId];
+    if (!url) return Response.json({ error: "This image no longer exists." }, { status: 404 });
+    return Response.json({ url });
+  }
+  const readOnly = readOnlyMessage(tenant.status, "its files");
+  if (readOnly) return Response.json({ error: readOnly }, { status: 403 });
   if (["start", "bundle-sources", "bundle-start"].includes(intent)) {
     if (await isRateLimited(env.UPLOAD_LIMITER, `upload:${tenant.id}`)) {
       const error = "That is a lot of uploads at once. Wait a minute, then try again.";
@@ -58,6 +66,7 @@ export async function action({ context, request, params }: Route.ActionArgs) {
       name: field("name"),
       size,
       mime: field("mime"),
+      media: field("media") === "1",
     });
   } else if (intent === "part") {
     // Not rate limited: a fast connection can need hundreds of parts a minute, and only an upload
