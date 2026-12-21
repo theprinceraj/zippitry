@@ -6,6 +6,7 @@ import { EMAIL_GATE_ACTION, gateSteps, isStepAvailable } from "~/components/gate
 import { ResourceView, type ResourceViewData } from "~/components/resource-view";
 import { mediaIdsOf, pageBlocks } from "~/lib/blocks";
 import { siteContext } from "~/lib/site";
+import { useReferrerSource } from "~/lib/use-referrer-source";
 import { sendVisitorEvent } from "~/lib/visitor-event";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { leadEmailSchema } from "~/server/db/schema";
@@ -184,6 +185,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 export default function PublicResource({ loaderData, actionData, params }: Route.ComponentProps) {
   const { view, steps, siteKey, query } = loaderData;
   const { slug } = params;
+  useReferrerSource();
   const gate = steps.length > 0 && (
     <GateModal
       steps={steps}

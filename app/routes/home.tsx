@@ -9,6 +9,7 @@ import { Pill, type PillProps } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { cleanDisplayName } from "~/lib/profile";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
+import { useReferrerSource } from "~/lib/use-referrer-source";
 import { CREATOR_CACHE_CONTROL, creatorTenant, loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
 import { RESOURCE_TITLE_MAX, type ResourceStatus } from "~/server/db/schema";
@@ -131,6 +132,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 
 export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const { site, userName, workspace, resources, creator } = loaderData;
+  useReferrerSource(creator !== null);
   if (creator) {
     const { profile, siteKey } = creator;
     return (
