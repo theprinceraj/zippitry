@@ -1,8 +1,29 @@
-import { and, asc, eq, inArray, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  min,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { fileDeletions, fileInsertSchema, files, fileUpdateSchema, tenants } from "../db/schema";
-import { type Scope, scopeTenantId, type TenantScope } from "./scope";
+import {
+  fileDeletions,
+  fileInsertSchema,
+  type FileLocation,
+  files,
+  fileUpdateSchema,
+  storageConns,
+  tenants,
+} from "../db/schema";
+import { type PlatformScope, type Scope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 export const fileRows = scopedTable(files, {
@@ -23,36 +44,46 @@ export async function getFile(scope: TenantScope, db: Db, id: string) {
 }
 
 // A resource's uploaded files, oldest first; uploads in progress and its bundle are left out.
-// Trial storage only, like getDownload (app/server/downloads.ts): what is listed can be
-// downloaded. `objectKey` is for signing; it does not leave the server.
+// `location` and `objectKey` are for signing; they do not leave the server.
 export const listReadyFiles = (scope: TenantScope, db: Db, resourceId: string) =>
   fileRows.selectFields(
     scope,
     db,
-    { id: files.id, name: files.name, size: files.size, objectKey: files.objectKey },
+    {
+      id: files.id,
+      name: files.name,
+      size: files.size,
+      location: files.location,
+      objectKey: files.objectKey,
+    },
     {
       where: and(
         eq(files.resourceId, resourceId),
         eq(files.kind, "file"),
         eq(files.status, "ready"),
-        eq(files.location, "trial"),
       ),
       orderBy: [asc(files.createdAt), asc(files.id)],
     },
   );
 
-// Trial quota (SPEC §6.2). Inserts an `uploading` file and counts its size in one D1 transaction,
-// so neither exists without the other, and racing uploads cannot overshoot. Undefined, with
-// nothing written, when the workspace is not on trial storage or `quota` has no room. `bundleOf`
-// makes it the resource's bundle of those files (bundleFits).
-export async function reserveTrialFile(
+// Where a new upload goes, and what must still hold when its row is inserted: room in the trial
+// quota, or the connection whose bucket the upload was signed for.
+export type UploadTarget =
+  | { location: "trial"; quota: number }
+  | { location: "byo"; cfAccountId: string; bucket: string };
+
+// Inserts an `uploading` file. For trial storage its size is counted in the same D1 transaction
+// (SPEC §6.2), so neither exists without the other, and racing uploads cannot overshoot.
+// Undefined, with nothing written, when the workspace does not store there or `target` does not
+// hold. `bundleOf` makes it the resource's bundle of those files (bundleFits).
+export async function reserveFile(
   scope: TenantScope,
   db: Db,
   values: Pick<
     typeof files.$inferSelect,
-    "id" | "resourceId" | "objectKey" | "name" | "size" | "mime"
+    "id" | "resourceId" | "objectKey" | "name" | "size" | "mime" | "uploadId"
   >,
-  quota: number,
+  target: UploadTarget,
   bundleOf?: string[],
 ) {
   const tenantId = tenantIdOf(scope);
@@ -60,8 +91,24 @@ export async function reserveTrialFile(
   const row = fileInsertSchema.parse({
     ...values,
     tenantId,
+    location: target.location,
     kind: bundleOf ? "bundle" : "file",
   });
+  const fits =
+    target.location === "trial"
+      ? sql`${tenants.trialBytesUsed} + ${row.size} <= ${target.quota}`
+      : exists(
+          db
+            .select({ one: sql`1` })
+            .from(storageConns)
+            .where(
+              and(
+                eq(storageConns.tenantId, tenantId),
+                eq(storageConns.cfAccountId, target.cfAccountId),
+                eq(storageConns.bucket, target.bucket),
+              ),
+            ),
+        );
   const [inserted] = await db.batch([
     db
       .insert(files)
@@ -71,21 +118,22 @@ export async function reserveTrialFile(
             id: sql<string>`${values.id}`.as("id"),
             tenantId: tenants.id,
             resourceId: sql<string>`${row.resourceId}`.as("resource_id"),
-            location: sql<"trial">`'trial'`.as("location"),
+            location: sql<FileLocation>`${target.location}`.as("location"),
             objectKey: sql<string>`${row.objectKey}`.as("object_key"),
             name: sql<string>`${row.name}`.as("name"),
             size: sql<number>`${row.size}`.as("size"),
             mime: sql<string>`${row.mime}`.as("mime"),
             kind: sql<"file">`${row.kind}`.as("kind"),
             status: sql<"uploading">`'uploading'`.as("status"),
+            uploadId: sql<string | null>`${values.uploadId}`.as("upload_id"),
             createdAt: sql<Date>`${Date.now()}`.as("created_at"),
           })
           .from(tenants)
           .where(
             and(
               eq(tenants.id, tenantId),
-              eq(tenants.storageMode, "trial"),
-              sql`${tenants.trialBytesUsed} + ${row.size} <= ${quota}`,
+              eq(tenants.storageMode, target.location),
+              fits,
               bundleOf && bundleFits(tenantId, values.resourceId, bundleOf),
             ),
           ),
@@ -95,7 +143,7 @@ export async function reserveTrialFile(
     db
       .update(tenants)
       .set({ trialBytesUsed: sql`${tenants.trialBytesUsed} + ${row.size}` })
-      .where(and(eq(tenants.id, tenantId), inArray(tenants.id, ownerOf(values.id, db)))),
+      .where(and(eq(tenants.id, tenantId), inArray(tenants.id, trialOwnerOf(values.id, db)))),
   ]);
   return inserted.at(0);
 }
@@ -105,7 +153,7 @@ export async function reserveTrialFile(
 function bundleFits(tenantId: string, resourceId: string, fileIds: string[]) {
   const ids = [...new Set(fileIds)];
   const ofResource = sql`${files.tenantId} = ${tenantId} and ${files.resourceId} = ${resourceId}`;
-  const ready = sql`select count(*) from ${files} where ${ofResource} and ${files.kind} = 'file' and ${files.status} = 'ready' and ${files.location} = 'trial'`;
+  const ready = sql`select count(*) from ${files} where ${ofResource} and ${files.kind} = 'file' and ${files.status} = 'ready'`;
   return sql`(${ready}) = ${ids.length}
     and (${ready} and ${files.id} in (select value from json_each(${JSON.stringify(ids)}))) = ${ids.length}
     and not exists (select 1 from ${files} where ${ofResource} and ${files.kind} = 'bundle')`;
@@ -125,21 +173,22 @@ const bundlesOf = (db: Db, changing: SQL | undefined) =>
     ),
   );
 
-// The tenant of a file, as a subquery; none unless the file has `status` (when given).
-const ownerOf = (id: string, db: Db, status?: "uploading") =>
+// The tenant of a trial file, as a subquery; none unless the file has `status` (when given). Only
+// trial files count toward the quota.
+const trialOwnerOf = (id: string, db: Db, status?: "uploading") =>
   db
     .select({ id: files.tenantId })
     .from(files)
-    .where(and(eq(files.id, id), status && eq(files.status, status)));
+    .where(and(eq(files.id, id), eq(files.location, "trial"), status && eq(files.status, status)));
 
-// Confirms an upload: the row becomes `ready` with the real `size`, and the quota moves by the
-// difference, in one D1 transaction. Undefined, with nothing changed, when the row is no longer
-// `uploading` (so a repeated confirm counts once) or when a larger size has no room in `quota`.
-// A file becoming ready outdates the resource's bundle, which is removed as queueDeletions does.
-export async function confirmTrialFile(
+// Confirms an upload: the row becomes `ready` with the real `size`, and for a trial file the quota
+// moves by the difference, in one D1 transaction. Undefined, with nothing changed, when the row is
+// no longer `uploading` (so a repeated confirm counts once) or when a larger size of a trial file
+// has no room in `quota`. A file becoming ready outdates the resource's bundle, which is removed as queueDeletions does.
+export async function confirmFile(
   scope: TenantScope,
   db: Db,
-  file: { id: string; size: number },
+  file: { id: string; size: number; location: FileLocation },
   size: number,
   quota: number,
   graceMs: number,
@@ -149,14 +198,14 @@ export async function confirmTrialFile(
   const extra = size - file.size;
   const whileUploading = and(
     eq(tenants.id, tenantId),
-    inArray(tenants.id, ownerOf(file.id, db, "uploading")),
+    inArray(tenants.id, trialOwnerOf(file.id, db, "uploading")),
   );
   // Read after the quota moved.
   const becomesReady = and(
     eq(files.tenantId, tenantId),
     eq(files.id, file.id),
     eq(files.status, "uploading"),
-    extra > 0
+    extra > 0 && file.location === "trial"
       ? inArray(
           files.tenantId,
           db
@@ -196,8 +245,8 @@ export const UPLOAD_GRACE_MS = 60 * 60 * 1000;
 // D1 allows 100 bound parameters per query; releasing a batch binds each id twice.
 export const DELETION_BATCH_SIZE = 25;
 
-// Moves trial files to `file_deletions` in one D1 transaction: they leave the creator's list at
-// once, while their bytes stay reserved until the object is gone. `graceMs` counts from the
+// Moves files to `file_deletions` in one D1 transaction: they leave the creator's list at once,
+// while a trial file's bytes stay reserved until the object is gone. `graceMs` counts from the
 // file's creation. Returns how many files moved.
 export async function queueDeletions(
   scope: Scope,
@@ -212,20 +261,19 @@ export async function queueDeletions(
 // Its two statements, to run in one batch.
 export function deletionMoves(scope: Scope, db: Db, graceMs: number, filter: SQL | undefined) {
   const tenantId = scopeTenantId(scope);
-  const where = and(
-    tenantId === null ? undefined : eq(files.tenantId, tenantId),
-    eq(files.location, "trial"),
-    filter,
-  );
+  const where = and(tenantId === null ? undefined : eq(files.tenantId, tenantId), filter);
   return [
     db.insert(fileDeletions).select(
       db
         .select({
           id: files.id,
           tenantId: files.tenantId,
+          location: files.location,
           objectKey: files.objectKey,
+          uploadId: files.uploadId,
           size: files.size,
           deleteAfter: sql<Date>`${files.createdAt} + ${graceMs}`.as("delete_after"),
+          attempts: sql<number>`0`.as("attempts"),
         })
         .from(files)
         .where(where),
@@ -247,8 +295,19 @@ export const queueFileDeletion = (scope: TenantScope, db: Db, id: string, graceM
 export const queueUploadDeletion = (scope: TenantScope, db: Db, id: string, graceMs: number) =>
   queueDeletions(scope, db, graceMs, and(eq(files.id, id), eq(files.status, "uploading")));
 
-// One batch of the scope's uploads still `uploading` `graceMs` after they were signed.
-export function queueStaleUploads(scope: Scope, db: Db, now: number, graceMs: number) {
+// Uploads started before `single`, or before `multipart` if they go up in parts, which take longer.
+export const startedBefore = (single: Date, multipart: Date) =>
+  or(and(isNull(files.uploadId), lt(files.createdAt, single)), lt(files.createdAt, multipart));
+
+// One batch of the scope's uploads still `uploading` `graceMs` after they were signed, or
+// `multipartMs` for one in parts.
+export function queueStaleUploads(
+  scope: Scope,
+  db: Db,
+  now: number,
+  graceMs: number,
+  multipartMs: number,
+) {
   const tenantId = scopeTenantId(scope);
   const stale = db
     .select({ id: files.id })
@@ -257,8 +316,7 @@ export function queueStaleUploads(scope: Scope, db: Db, now: number, graceMs: nu
       and(
         tenantId === null ? undefined : eq(files.tenantId, tenantId),
         eq(files.status, "uploading"),
-        eq(files.location, "trial"),
-        lt(files.createdAt, new Date(now - graceMs)),
+        startedBefore(new Date(now - graceMs), new Date(now - multipartMs)),
       ),
     )
     .orderBy(asc(files.id))
@@ -266,15 +324,20 @@ export function queueStaleUploads(scope: Scope, db: Db, now: number, graceMs: nu
   return queueDeletions(scope, db, graceMs, inArray(files.id, stale));
 }
 
-// One batch of deletions due at `now`, longest due first.
-export function listDueDeletions(scope: Scope, db: Db, now: number) {
+// One batch of one location's deletions due at `now`, longest due first.
+export function listDueDeletions(scope: Scope, db: Db, location: FileLocation, now: number) {
   const tenantId = scopeTenantId(scope);
   return db
-    .select({ id: fileDeletions.id, objectKey: fileDeletions.objectKey })
+    .select({
+      id: fileDeletions.id,
+      objectKey: fileDeletions.objectKey,
+      uploadId: fileDeletions.uploadId,
+    })
     .from(fileDeletions)
     .where(
       and(
         tenantId === null ? undefined : eq(fileDeletions.tenantId, tenantId),
+        eq(fileDeletions.location, location),
         lte(fileDeletions.deleteAfter, new Date(now)),
       ),
     )
@@ -282,7 +345,24 @@ export function listDueDeletions(scope: Scope, db: Db, now: number) {
     .limit(DELETION_BATCH_SIZE);
 }
 
-// After their objects are gone: gives the bytes back and drops the records in one D1
+// The workspaces with deletions due in their own buckets, longest due first.
+export async function listByoDeletionTenants(
+  _scope: PlatformScope,
+  db: Db,
+  now: number,
+  limit: number,
+) {
+  const rows = await db
+    .select({ tenantId: fileDeletions.tenantId })
+    .from(fileDeletions)
+    .where(and(eq(fileDeletions.location, "byo"), lte(fileDeletions.deleteAfter, new Date(now))))
+    .groupBy(fileDeletions.tenantId)
+    .orderBy(asc(min(fileDeletions.deleteAfter)))
+    .limit(limit);
+  return rows.map((row) => row.tenantId);
+}
+
+// After their objects are gone: gives trial bytes back and drops the records in one D1
 // transaction, so of two racing runs only the one that still finds a record releases it.
 export async function finishDeletions(scope: Scope, db: Db, ids: string[]) {
   const tenantId = scopeTenantId(scope);
@@ -294,7 +374,7 @@ export async function finishDeletions(scope: Scope, db: Db, ids: string[]) {
     db
       .update(tenants)
       .set({
-        trialBytesUsed: sql`max(0, ${tenants.trialBytesUsed} - coalesce((select sum(${fileDeletions.size}) from ${fileDeletions} where ${fileDeletions.tenantId} = ${tenants.id} and ${done}), 0))`,
+        trialBytesUsed: sql`max(0, ${tenants.trialBytesUsed} - coalesce((select sum(${fileDeletions.size}) from ${fileDeletions} where ${fileDeletions.tenantId} = ${tenants.id} and ${fileDeletions.location} = 'trial' and ${done}), 0))`,
       })
       .where(
         inArray(
@@ -319,4 +399,37 @@ export async function postponeDeletions(scope: Scope, db: Db, ids: string[], unt
         inArray(fileDeletions.id, ids),
       ),
     );
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_WAIT_HOURS = 7 * 24;
+
+// The creator's bucket refused the deletions `ids` (25 at most), or without `ids` could not be used
+// at all, so everything due in it waits: twice as long after each failure and at most a week. After
+// `maxAttempts` failures a deletion is given up (SPEC §6.3).
+// Returns how many records were given up.
+export async function postponeByoDeletions(
+  scope: TenantScope,
+  db: Db,
+  now: number,
+  maxAttempts: number,
+  ids?: string[],
+) {
+  const due = and(
+    eq(fileDeletions.tenantId, tenantIdOf(scope)),
+    eq(fileDeletions.location, "byo"),
+    lte(fileDeletions.deleteAfter, new Date(now)),
+    ids && inArray(fileDeletions.id, ids),
+  );
+  const [givenUp] = await db.batch([
+    db.delete(fileDeletions).where(and(due, sql`${fileDeletions.attempts} + 1 >= ${maxAttempts}`)),
+    db
+      .update(fileDeletions)
+      .set({
+        attempts: sql`${fileDeletions.attempts} + 1`,
+        deleteAfter: sql`${now} + ${HOUR_MS} * min(${MAX_WAIT_HOURS}, 1 << ${fileDeletions.attempts})`,
+      })
+      .where(due),
+  ]);
+  return givenUp.meta.changes;
 }

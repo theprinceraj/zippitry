@@ -15,10 +15,10 @@ import {
   cleanFileName,
   DELETE_RETRY_MS,
   NOT_CONFIGURED,
-  removeTrialFile,
+  removeFile,
   REQUEST_BATCHES,
-  startTrialUpload,
-  sweepStaleTrialUploads,
+  startUpload,
+  sweepUploads,
   TRIAL_QUOTA_BYTES,
   UPLOAD_GRACE_MS,
   UPLOAD_URL_TTL_SECONDS,
@@ -205,15 +205,6 @@ describe("POST /resources/:id/files start", () => {
     expect(await fileRow(odd.json.fileId!)).toMatchObject({ mime: "application/octet-stream" });
   });
 
-  it("refuses a workspace that is not on trial storage", async () => {
-    const { tenantId, cookie, resource } = await workspace();
-    await db.update(tenants).set({ storageMode: "byo" }).where(eq(tenants.id, tenantId));
-    const res = await start(resource.id, cookie, "a.txt", 10);
-    expect(res.status).toBe(409);
-    expect(res.json.error).toContain("your own Cloudflare storage");
-    expect(await bytesUsed(tenantId)).toBe(0);
-  });
-
   it("refuses past the 50 MB quota, also for racing uploads, without reserving", async () => {
     const { tenantId, cookie, resource } = await workspace();
     expect((await start(resource.id, cookie, "big.zip", TRIAL_QUOTA_BYTES + 1)).status).toBe(413);
@@ -267,18 +258,11 @@ describe("POST /resources/:id/files start", () => {
       "TRIAL_R2_ACCESS_KEY_ID",
       "TRIAL_R2_SECRET_ACCESS_KEY",
     ]) {
-      const result = await startTrialUpload(
-        { ...env, [missing]: "" },
-        scope,
-        db,
-        resource.id,
-        "trial",
-        {
-          name: "a.txt",
-          size: 10,
-          mime: "",
-        },
-      );
+      const result = await startUpload({ ...env, [missing]: "" }, scope, db, resource.id, "trial", {
+        name: "a.txt",
+        size: 10,
+        mime: "",
+      });
       expect(result).toEqual({ ok: false, status: 503, error: NOT_CONFIGURED });
     }
     expect(await bytesUsed(tenantId)).toBe(0);
@@ -289,12 +273,12 @@ describe("POST /resources/:id/files start", () => {
     const { tenantId, scope, resource } = await workspace();
     const request = { name: "a.txt", size: 10, mime: "" };
     // No such resource: the foreign key refuses the row, and the reservation goes with it.
-    await expect(startTrialUpload(env, scope, db, "missing", "trial", request)).rejects.toThrow(
+    await expect(startUpload(env, scope, db, "missing", "trial", request)).rejects.toThrow(
       /Failed query|FOREIGN KEY/,
     );
     const sign = vi.spyOn(AwsClient.prototype, "sign").mockRejectedValue(new Error("no crypto"));
     try {
-      await expect(startTrialUpload(env, scope, db, resource.id, "trial", request)).rejects.toThrow(
+      await expect(startUpload(env, scope, db, resource.id, "trial", request)).rejects.toThrow(
         "no crypto",
       );
     } finally {
@@ -374,7 +358,7 @@ describe("POST /resources/:id/files complete", () => {
     expect(await fileRow(second.json.fileId!)).toBeUndefined();
     expect(await bytesUsed(tenantId)).toBe(41 * MB);
     await makeDue(second.json.fileId!);
-    await sweepStaleTrialUploads(env, db);
+    await sweepUploads(env, db);
     expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
     expect(await bytesUsed(tenantId)).toBe(40 * MB);
     expect(await fileRow(first.json.fileId!)).toMatchObject({ status: "uploading" });
@@ -406,11 +390,11 @@ describe("removing files", () => {
       // Gone for the creator at once, but a PUT to the still-valid URL lands and stays counted.
       expect(await fileRow(fileId)).toBeUndefined();
       await putObject(key, 500);
-      await sweepStaleTrialUploads(env, db);
+      await sweepUploads(env, db);
       expect(await bytesUsed(tenantId)).toBe(500);
       expect(await env.TRIAL_BUCKET.head(key)).not.toBeNull();
 
-      await sweepStaleTrialUploads(env, db, Date.now() + UPLOAD_GRACE_MS);
+      await sweepUploads(env, db, Date.now() + UPLOAD_GRACE_MS);
       expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
       expect(await bytesUsed(tenantId)).toBe(0);
       expect(await deletionRow(fileId)).toBeUndefined();
@@ -452,8 +436,8 @@ describe("removing files", () => {
     try {
       const request = { name: "next.bin", size: 5 * MB, mime: "" };
       const [started] = await Promise.all([
-        startTrialUpload(env, tenantScope(tenantId), db, resource.id, "trial", request),
-        sweepStaleTrialUploads(env, db),
+        startUpload(env, tenantScope(tenantId), db, resource.id, "trial", request),
+        sweepUploads(env, db),
       ]);
       expect(started.ok).toBe(true);
       expect(waiting).toBe(2);
@@ -477,7 +461,7 @@ describe("removing files", () => {
       .mockRejectedValue(new Error("R2 down"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await expect(sweepStaleTrialUploads(env, db)).rejects.toThrow("deletion batches failed");
+      await expect(sweepUploads(env, db)).rejects.toThrow("deletion batches failed");
       expect(log).toHaveBeenCalled();
     } finally {
       bucketDelete.mockRestore();
@@ -485,7 +469,7 @@ describe("removing files", () => {
     }
     expect(await deletionRow(fileId)).toBeDefined();
     expect(await bytesUsed(tenantId)).toBe(500);
-    await sweepStaleTrialUploads(env, db, Date.now() + DELETE_RETRY_MS);
+    await sweepUploads(env, db, Date.now() + DELETE_RETRY_MS);
     expect(await env.TRIAL_BUCKET.head(key)).toBeNull();
     expect(await deletionRow(fileId)).toBeUndefined();
     expect(await bytesUsed(tenantId)).toBe(0);
@@ -516,14 +500,14 @@ describe("removing files", () => {
           : Promise.resolve(),
       );
     try {
-      const { fileId } = await startTrialUpload(env, scope, db, resource.id, "trial", {
+      const { fileId } = await startUpload(env, scope, db, resource.id, "trial", {
         name: "a.txt",
         size: 1,
         mime: "",
       }).then((r) => (r.ok ? r : Promise.reject(new Error(r.error))));
       expect(await bytesUsed(tenantId)).toBe((refused + DELETION_BATCH_SIZE) * 10 + 1);
       // The refused ones are no longer first in line.
-      await removeTrialFile(env, scope, db, resource.id, fileId);
+      await removeFile(env, scope, db, resource.id, fileId);
       expect(await bytesUsed(tenantId)).toBe(refused * 10 + 1);
       expect((await deletionRow(`${tenantId}-0`)).deleteAfter.getTime()).toBeGreaterThan(
         Date.now(),
@@ -587,7 +571,7 @@ describe("stale upload sweep", () => {
     expect(await fileRow(stale.json.fileId!)).toBeUndefined();
     // Queued after this run's deletions, so the object goes on the next one.
     expect(await bytesUsed(tenantId)).toBe(1230);
-    await sweepStaleTrialUploads(env, db);
+    await sweepUploads(env, db);
     expect(await env.TRIAL_BUCKET.head(staleKey)).toBeNull();
     expect(await fileRow(fresh.json.fileId!)).toMatchObject({ status: "uploading" });
     expect(await fileRow(ready.json.fileId!)).toMatchObject({ status: "ready" });
@@ -621,8 +605,8 @@ describe("stale upload sweep", () => {
         .where(eq(tenants.id, w.tenantId));
     }
     await putObject(`tenants/${a.tenantId}/files/109/x.bin`, 10);
-    await sweepStaleTrialUploads(env, db);
-    await sweepStaleTrialUploads(env, db);
+    await sweepUploads(env, db);
+    await sweepUploads(env, db);
     for (const { tenantId } of [a, b]) {
       expect(await db.select().from(files).where(eq(files.tenantId, tenantId))).toEqual([]);
       expect(
@@ -649,7 +633,7 @@ describe("stale upload sweep", () => {
         [[0, 0], []],
       ]) {
         log.mockClear();
-        await sweepStaleTrialUploads(env, db, Date.now(), 1);
+        await sweepUploads(env, db, Date.now(), 1);
         expect(await left()).toEqual(expected);
         expect(log.mock.calls).toMatchObject(logged);
       }

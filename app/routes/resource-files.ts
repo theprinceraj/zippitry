@@ -7,12 +7,7 @@ import { getDb } from "~/server/db/client";
 import { isRateLimited } from "~/server/rate-limit";
 import { getResource } from "~/server/repo/resources";
 import { requireWorkspace } from "~/server/session";
-import {
-  completeTrialUpload,
-  removeTrialFile,
-  signTrialPart,
-  startTrialUpload,
-} from "~/server/uploads";
+import { completeUpload, removeFile, signFilePart, startUpload } from "~/server/uploads";
 
 import type { Route } from "./+types/resource-files";
 
@@ -25,13 +20,12 @@ export function loader() {
 
 // POST /resources/:id/files, from the file-list block (SPEC §6.3), answering JSON:
 // - intent=start, name, size, mime → { fileId, url, headers }: PUT the bytes to `url` with
-//   `headers` (presigned for exactly `size` bytes, 5 min). Over 100 MB → { fileId, uploadId,
-//   partSize } instead: send the file in parts of `partSize` bytes
-// - intent=part, fileId, uploadId, partNumber (from 1) → { url }: PUT that part to `url` (5 min)
+//   `headers` (presigned for exactly `size` bytes, 5 min). Over 100 MB → { fileId, partSize }
+//   instead: send the file in parts of `partSize` bytes
+// - intent=part, fileId, partNumber (from 1) → { url }: PUT that part to `url` (5 min)
 // - intent=complete, fileId → { file }: the upload is confirmed by a HEAD and counted. After parts,
-//   also uploadId and etags (a JSON array of every part's ETag, in order)
-// - intent=remove, fileId → {}: cancels an upload (with its uploadId, if any) or deletes an
-//   uploaded file
+//   also etags (a JSON array of every part's ETag, in order)
+// - intent=remove, fileId → {}: cancels an upload or deletes an uploaded file
 // - intent=bundle-sources → { files: [{ id, name, url }] }: what to zip for "Download all", each
 //   with a presigned GET (5 min)
 // - intent=bundle-start, files (ids, comma-separated), size → as start, for the zip of them
@@ -51,7 +45,6 @@ export async function action({ context, request, params }: Route.ActionArgs) {
     return typeof value === "string" ? value : "";
   };
   const intent = field("intent");
-  const uploadId = field("uploadId");
   if (["start", "bundle-sources", "bundle-start"].includes(intent)) {
     if (await isRateLimited(env.UPLOAD_LIMITER, `upload:${tenant.id}`)) {
       const error = "That is a lot of uploads at once. Wait a minute, then try again.";
@@ -61,7 +54,7 @@ export async function action({ context, request, params }: Route.ActionArgs) {
   const size = /^\d{1,16}$/.test(field("size")) ? Number(field("size")) : Number.NaN;
   let result;
   if (intent === "start") {
-    result = await startTrialUpload(env, scope, db, resource.id, tenant.storageMode, {
+    result = await startUpload(env, scope, db, resource.id, tenant.storageMode, {
       name: field("name"),
       size,
       mime: field("mime"),
@@ -71,13 +64,12 @@ export async function action({ context, request, params }: Route.ActionArgs) {
     // that a limited `start` recorded has any.
     const part = field("partNumber");
     const partNumber = /^\d{1,5}$/.test(part) ? Number(part) : Number.NaN;
-    const fileId = field("fileId");
-    result = await signTrialPart(env, scope, db, resource.id, fileId, uploadId, partNumber);
+    result = await signFilePart(env, scope, db, resource.id, field("fileId"), partNumber);
   } else if (intent === "complete") {
-    const parts = uploadId ? { uploadId, etags: field("etags") } : undefined;
-    result = await completeTrialUpload(env, scope, db, resource.id, field("fileId"), parts);
+    const fileId = field("fileId");
+    result = await completeUpload(env, scope, db, resource.id, fileId, field("etags"));
   } else if (intent === "remove") {
-    result = await removeTrialFile(env, scope, db, resource.id, field("fileId"), uploadId);
+    result = await removeFile(env, scope, db, resource.id, field("fileId"));
   } else if (intent === "bundle-sources") {
     result = await bundleSources(env, scope, db, tenant, resource);
   } else if (intent === "bundle-start") {

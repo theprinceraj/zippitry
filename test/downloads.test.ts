@@ -17,7 +17,7 @@ import { type TenantScope, tenantScope } from "~/server/repo/scope";
 import { createTenant, updateTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 import { unlockCookie } from "~/server/unlock";
-import { attachmentDisposition, trialDownloadUrl } from "~/server/uploads";
+import { attachmentDisposition, downloadUrl } from "~/server/uploads";
 
 import { handleCacheEntry } from "./handle-cache";
 
@@ -246,18 +246,11 @@ describe("GET /d/:fileId", () => {
     expect(open.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
-  it("neither lists nor serves a file outside trial storage", async () => {
-    const owner = await creator();
-    const row = await resource(owner.scope, "Guide", [fileList(false)]);
-    const id = await addFile(owner, row.id);
-    await db.update(files).set({ location: "byo" }).where(eq(files.id, id));
-    expect(await (await visit(owner.handle, "/r/guide")).text()).not.toContain(NAME);
-    expect((await refusal(await visit(owner.handle, `/d/${id}`))).status).toBe(404);
-  });
-
   it("signs nothing without the R2 keys", async () => {
     const unset = { ...env, TRIAL_R2_SECRET_ACCESS_KEY: undefined };
-    expect(await trialDownloadUrl(unset, { objectKey: "k", name: "n" })).toBeNull();
+    const { scope } = await creator();
+    const file = { location: "trial", objectKey: "k", name: "n" } as const;
+    expect(await downloadUrl(unset, scope, db, file)).toBeNull();
   });
 });
 

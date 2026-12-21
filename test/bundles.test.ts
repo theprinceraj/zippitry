@@ -11,7 +11,7 @@ import { action, shouldRevalidate } from "~/routes/resource";
 import { getDb } from "~/server/db/client";
 import { fileDeletions, files, type Gate, tenants, users } from "~/server/db/schema";
 import { dropBundlesFor } from "~/server/repo/bundles";
-import { createFile, listReadyFiles, reserveTrialFile } from "~/server/repo/files";
+import { createFile, listReadyFiles, reserveFile } from "~/server/repo/files";
 import {
   createResource,
   getResource,
@@ -232,15 +232,17 @@ describe("building the bundle", () => {
       name: "guide.zip",
       size: 1,
       mime: "application/zip",
+      uploadId: null,
     };
+    const trial = { location: "trial", quota: MB } as const;
     for (const ids of [
       [a, b],
       [a, b, "nope"],
     ]) {
-      expect(await reserveTrialFile(owner.scope, db, values, MB, ids)).toBeUndefined();
+      expect(await reserveFile(owner.scope, db, values, trial, ids)).toBeUndefined();
     }
     expect(await bytesUsed(owner.tenantId)).toBe(600);
-    expect(await reserveTrialFile(owner.scope, db, values, MB, [c, a, b])).toBeDefined();
+    expect(await reserveFile(owner.scope, db, values, trial, [c, a, b])).toBeDefined();
   });
 
   it("takes more files than D1 takes parameters", async () => {
@@ -610,9 +612,31 @@ describe("the zip", () => {
 });
 
 // The dashboard and R2, as the browser sees them. Records what the browser sends.
-function browser(putStatus: number, failedCompletes = 0) {
+function browser(putStatus: number, failedCompletes = 0, inParts = false) {
   const posts: Record<string, unknown>[] = [];
-  const puts: { url: string; body: unknown; headers: unknown }[] = [];
+  const puts: { url: string; body: Blob; headers: Record<string, string> }[] = [];
+  vi.stubGlobal(
+    "XMLHttpRequest",
+    class extends EventTarget {
+      upload = new EventTarget();
+      status = putStatus;
+      url = "";
+      headers: Record<string, string> = {};
+      open(_method: string, url: string) {
+        this.url = url;
+      }
+      setRequestHeader(name: string, value: string) {
+        this.headers[name] = value;
+      }
+      getResponseHeader() {
+        return `"etag-${puts.length}"`;
+      }
+      send(body: Blob) {
+        puts.push({ url: this.url, body, headers: this.headers });
+        this.dispatchEvent(new Event("load"));
+      }
+    },
+  );
   const answers: Record<string, unknown> = {
     "bundle-sources": {
       files: [
@@ -620,13 +644,12 @@ function browser(putStatus: number, failedCompletes = 0) {
         { id: "2", name: "b.txt", url: "https://r2.test/2" },
       ],
     },
-    "bundle-start": { fileId: "z", url: "https://r2.test/z", headers: { "Content-Type": "zip" } },
+    "bundle-start": inParts
+      ? { fileId: "z", partSize: 200 }
+      : { fileId: "z", url: "https://r2.test/z", headers: { "Content-Type": "zip" } },
+    part: { url: "https://r2.test/part" },
   };
   vi.stubGlobal("fetch", (url: string, init: RequestInit = {}) => {
-    if (init.method === "PUT") {
-      puts.push({ url, body: init.body, headers: init.headers });
-      return Promise.resolve(new Response(null, { status: putStatus }));
-    }
     if (!(init.body instanceof FormData)) return Promise.resolve(new Response(`bytes of ${url}`));
     const intent = init.body.get("intent");
     const fields = Object.fromEntries(init.body);
@@ -648,15 +671,27 @@ describe("buildBundle", () => {
     expect(puts).toHaveLength(1);
     const { url, body, headers } = puts[0];
     expect([url, headers]).toEqual(["https://r2.test/z", { "Content-Type": "zip" }]);
-    if (!(body instanceof Uint8Array)) throw new Error("not bytes");
-    const out = unzipSync(body);
+    const out = unzipSync(new Uint8Array(await body.arrayBuffer()));
     expect(new TextDecoder().decode(out["b.txt"])).toBe("bytes of https://r2.test/2");
     const path = "/resources/r/files";
     expect(posts).toEqual([
       { path, intent: "bundle-sources" },
-      { path, intent: "bundle-start", files: "1,2", size: String(body.length) },
+      { path, intent: "bundle-start", files: "1,2", size: String(body.size) },
       { path, intent: "complete", fileId: "z" },
     ]);
+  });
+
+  it("sends a large zip in parts", async () => {
+    const { posts, puts } = browser(200, 0, true);
+    await buildBundle("r");
+    const size = Number(posts[1].size);
+    expect(size).toBeGreaterThan(200);
+    expect(puts.reduce((sum, { body }) => sum + body.size, 0)).toBe(size);
+    const etags = puts.map((_, i) => `"etag-${i + 1}"`);
+    expect(posts.filter((sent) => sent.intent === "part")).toHaveLength(puts.length);
+    const last = posts.at(-1);
+    expect(last).toMatchObject({ intent: "complete", fileId: "z" });
+    expect(JSON.parse(String(last?.etags))).toEqual(etags);
   });
 
   it("confirms again after a failure that may pass, keeping the zip", async () => {
@@ -667,7 +702,7 @@ describe("buildBundle", () => {
 
   it("cancels the upload when it fails", async () => {
     const { posts } = browser(403);
-    await expect(buildBundle("r")).rejects.toThrow("could not be uploaded");
+    await expect(buildBundle("r")).rejects.toThrow("Something went wrong");
     expect(posts.at(-1)).toMatchObject({ intent: "remove", fileId: "z" });
   });
 });

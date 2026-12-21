@@ -98,7 +98,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Definition: the zip of all of a resource's ready files behind "Download all"; a `files` row of kind `bundle`.
 - Boundary: built by the creator's browser, at most one per resource, removed as soon as those files change; never listed as a file.
 - Avoid: "archive", "package".
-- Resolved ambiguity: UI copy says "Download all" or "the zip"; "bundle" is for code and specs. It counts toward the 50 MB of trial storage.
+- Resolved ambiguity: UI copy says "Download all" or "the zip"; "bundle" is for code and specs. In trial storage it counts toward the 50 MB.
 
 ## Post link
 - Definition: a URL of a creator's social post (X, Instagram, TikTok, YouTube) linked to a resource in `resource_posts`.
@@ -134,8 +134,8 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Resolved ambiguity: `trial_bytes_used` counts reservations and confirmed files together (decided 2026-12-15, #30).
 
 ## Pending deletion
-- Definition: a removed trial file whose R2 object is still to be deleted; a row in `file_deletions`.
-- Boundary: the creator no longer sees the file, but its bytes stay reserved until the object is gone, at the earliest an hour after the upload was signed.
+- Definition: a removed file whose object, in our bucket or the creator's, is still to be deleted; a row in `file_deletions`.
+- Boundary: the creator no longer sees the file, but a trial file's bytes stay reserved until the object is gone, at the earliest an hour after the upload was signed.
 - Avoid: "soft delete" (the file cannot come back), "trash".
 - Resolved ambiguity: "removed" means gone from the creator's list, not yet gone from storage (decided 2026-12-15, #30).
 

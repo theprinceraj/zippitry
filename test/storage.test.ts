@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { cloudflareConfig } from "~/server/cloudflare";
 import { getDb } from "~/server/db/client";
-import { storageConns, tenants, users } from "~/server/db/schema";
+import { fileDeletions, storageConns, tenants, users } from "~/server/db/schema";
 import { takeOAuthState } from "~/server/oauth-state";
 import { createFile } from "~/server/repo/files";
 import { createResource } from "~/server/repo/resources";
@@ -49,7 +49,7 @@ type Workspace = Awaited<ReturnType<typeof workspace>>;
 
 const connOf = ({ scope }: Workspace) => getStorageConn(scope, db);
 
-// A file in the creator's own bucket, as #35 will store them.
+// A file in the creator's own bucket.
 async function addByoFile({ scope }: Workspace) {
   const resource = await createResource(scope, db, { title: "R" });
   await createFile(scope, db, {
@@ -240,6 +240,21 @@ describe("storage secrets", () => {
   });
 });
 
+describe("the storage page", () => {
+  it("says that uploads go to the bucket only when they do", async () => {
+    const { ws } = await connected();
+    const page = async () => (await get("/storage", ws.cookie)).text();
+    const texts = ["New uploads go to this bucket", "count toward this"];
+    const switched = await page();
+    for (const text of texts) expect(switched).toContain(text);
+    // Connected by a version that did not switch the mode yet.
+    await db.update(tenants).set({ storageMode: "trial" }).where(eq(tenants.id, ws.tenant.id));
+    const trial = await page();
+    expect(trial).toContain("Connected");
+    for (const text of texts) expect(trial).not.toContain(text);
+  });
+});
+
 describe("storage connections", () => {
   it("belong to one workspace", async () => {
     const [mine, other] = [await workspace(), await workspace()];
@@ -274,6 +289,55 @@ describe("storage connections", () => {
     expect(await saveStorageConn(ws.scope, db, connValues("three"), one)).toBe(true);
     expect(await saveStorageConn(ws.scope, db, connValues("four"), one)).toBe(false);
     expect((await connOf(ws))?.bucket).toBe("three");
+  });
+
+  it("switch uploads to the bucket with the save, and only if it is saved", async () => {
+    const ws = await workspace();
+    const mode = async () =>
+      (await db.select().from(tenants).where(eq(tenants.id, ws.tenant.id)))[0].storageMode;
+    const other = await workspace();
+    await saveStorageConn(ws.scope, db, connValues("one"), undefined);
+    expect(await mode()).toBe("byo");
+    const one = await connOf(ws);
+    // Set back by hand: a save that loses must not switch it again.
+    await db.update(tenants).set({ storageMode: "trial" }).where(eq(tenants.id, ws.tenant.id));
+    expect(await saveStorageConn(ws.scope, db, connValues("one"), undefined)).toBe(false);
+    expect(await mode()).toBe("trial");
+    expect(await saveStorageConn(ws.scope, db, connValues("one"), one)).toBe(true);
+    expect(await mode()).toBe("byo");
+    const [theirs] = await db.select().from(tenants).where(eq(tenants.id, other.tenant.id));
+    expect(theirs.storageMode).toBe("trial");
+  });
+
+  it("drop the deletions waiting in a bucket only when it is swapped for another", async () => {
+    const [ws, other] = [await workspace(), await workspace()];
+    const queued = async ({ tenant }: Workspace) => {
+      const where = eq(fileDeletions.tenantId, tenant.id);
+      const rows = await db
+        .select()
+        .from(fileDeletions)
+        .where(where)
+        .orderBy(fileDeletions.location);
+      return rows.map((row) => row.location);
+    };
+    for (const { tenant } of [ws, other]) {
+      for (const location of ["trial", "byo"] as const) {
+        const id = crypto.randomUUID();
+        const deleteAfter = new Date();
+        const row = { id, tenantId: tenant.id, location, objectKey: id, size: 1, deleteAfter };
+        await db.insert(fileDeletions).values(row);
+      }
+    }
+    await saveStorageConn(ws.scope, db, connValues("one"), undefined);
+    const one = await connOf(ws);
+    // Lost to another connect, and the same bucket with a new key.
+    expect(await saveStorageConn(ws.scope, db, connValues("two"), undefined)).toBe(false);
+    expect(await saveStorageConn(ws.scope, db, connValues("one"), one)).toBe(true);
+    expect(await saveStorageConn(ws.scope, db, connValues("two"), one)).toBe(false);
+    expect(await queued(ws)).toEqual(["byo", "trial"]);
+    expect(await saveStorageConn(ws.scope, db, connValues("two"), await connOf(ws))).toBe(true);
+    expect(await queued(ws)).toEqual(["trial"]);
+    expect(await queued(other)).toEqual(["byo", "trial"]);
   });
 });
 
@@ -331,9 +395,9 @@ describe("/auth/cloudflare/callback", () => {
     const secret = await sha256Hex(TOKEN_VALUE);
     expect(JSON.stringify(conn)).not.toContain(secret);
     expect(conn && (await decryptSecret(env, ws.tenant.id, conn))).toBe(secret);
-    // Uploads move to the bucket with #35, not before.
+    // New uploads go to the bucket from now on.
     const [tenant] = await db.select().from(tenants).where(eq(tenants.id, ws.tenant.id));
-    expect(tenant.storageMode).toBe("trial");
+    expect(tenant.storageMode).toBe("byo");
 
     // PKCE without a client secret, since none is set.
     const token = new URLSearchParams(cf.find("POST", "/oauth2/token")[0].body);
@@ -626,31 +690,30 @@ describe("/auth/cloudflare/callback", () => {
 
   it("keeps a connection that was saved although D1's answer was lost", async () => {
     const prepare = env.DB.prepare.bind(env.DB);
+    const batch = env.DB.batch.bind(env.DB);
     const attempt = async (writes: boolean, readable: boolean) => {
       const ws = await workspace();
       const { state } = await start(ws);
       quiet();
       const cf = mockCloudflare();
+      let saving = false;
       let lost = false;
-      const spy = vi.spyOn(env.DB, "prepare").mockImplementation((query) => {
-        if (lost && !readable && query.includes('from "storage_conns"')) throw new Error("D1 down");
-        const statement = prepare(query);
-        if (!query.startsWith('insert into "storage_conns"')) return statement;
-        const bind = statement.bind.bind(statement);
-        statement.bind = (...values: unknown[]) => {
-          const bound = bind(...values);
-          const raw = bound.raw.bind(bound);
-          bound.raw = async () => {
-            lost = true;
-            if (writes) await raw();
-            throw new Error("D1 answer lost");
-          };
-          return bound;
-        };
-        return statement;
-      });
+      const spies = [
+        vi.spyOn(env.DB, "prepare").mockImplementation((query) => {
+          if (lost && !readable && query.includes('from "storage_conns"'))
+            throw new Error("D1 down");
+          saving ||= query.startsWith('insert into "storage_conns"');
+          return prepare(query);
+        }),
+        vi.spyOn(env.DB, "batch").mockImplementation(async (statements) => {
+          if (!saving || lost) return batch(statements);
+          lost = true;
+          if (writes) await batch(statements);
+          throw new Error("D1 answer lost");
+        }),
+      ];
       const location = await callback(ws, state);
-      spy.mockRestore();
+      for (const spy of spies) spy.mockRestore();
       const deleted = cf.calls.filter(
         ({ method, url }) => method === "DELETE" && !url.endsWith("-probe"),
       );
