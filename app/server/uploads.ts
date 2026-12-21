@@ -130,7 +130,7 @@ const isBlocked = (name: string) => {
 // the rows whose object is gone and of those refused; throws when none could be deleted. Parts
 // that stay are dropped by R2 itself after 7 days.
 async function deleteObjects(store: FileStore, due: Awaited<ReturnType<typeof listDueDeletions>>) {
-  const { deleted, refused } = await store.remove(due.map((row) => row.objectKey));
+  const { deleted, refused, error } = await store.remove(due.map((row) => row.objectKey));
   const gone = due.filter((row) => deleted.includes(row.objectKey));
   const { signer } = store;
   if (signer) {
@@ -144,6 +144,7 @@ async function deleteObjects(store: FileStore, due: Awaited<ReturnType<typeof li
   return {
     gone: idsOf(gone),
     refused: idsOf(due.filter((row) => refused.includes(row.objectKey))),
+    error,
   };
 }
 
@@ -198,7 +199,7 @@ async function deleteDueByoFiles(env: StoreEnv, scope: TenantScope, db: Db, now 
     return;
   }
   await finishDeletions(scope, db, result.gone);
-  if (result.refused.length > 0) await postpone(undefined, result.refused);
+  if (result.refused.length > 0) await postpone(result.error, result.refused);
 }
 
 // Both, after a removal in the workspace.

@@ -35,8 +35,8 @@ export type FileStore = {
   signer: Signer | null;
   // Null when there is no such object. Throws when storage cannot answer.
   head: (key: string) => Promise<{ size: number } | null>;
-  // Throws when nothing was deleted. Keys in neither list were not tried.
-  remove: (keys: string[]) => Promise<{ deleted: string[]; refused: string[] }>;
+  // Throws when nothing was deleted. Keys in neither list were not tried; `error` is the first refusal.
+  remove: (keys: string[]) => Promise<{ deleted: string[]; refused: string[]; error?: unknown }>;
 };
 export type ByoStore = FileStore & { signer: Signer; cfAccountId: string; bucket: string };
 
@@ -139,7 +139,7 @@ export function byoStore(signer: Signer, cfAccountId: string, bucket: string): B
         if (answered.includes(false)) break;
       }
       if (deleted.length === 0 && firstError) throw firstError;
-      return { deleted, refused };
+      return { deleted, refused, error: firstError };
     },
   };
 }
