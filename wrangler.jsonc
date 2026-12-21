@@ -44,6 +44,16 @@
   "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
   // Creator stats (SPEC §8a, app/server/events.ts). The first write creates the dataset.
   "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "zippitry_events_local" }],
+  // Background jobs (app/server/migrate.ts): JOBS sends, this Worker consumes. One message an
+  // invocation, because Workers Free limits each invocation to 50 D1 queries and 50 subrequests
+  // (#133). A message that fails is tried again a minute later, 5 times; the daily cron queues
+  // again whatever is left.
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "zippitry-jobs-local" }],
+    "consumers": [
+      { "queue": "zippitry-jobs-local", "max_batch_size": 1, "max_retries": 5, "retry_delay": 60 },
+    ],
+  },
   // Rate limits (app/server/rate-limit.ts): FORM_LIMITER for forms visitors post, per network;
   // UPLOAD_LIMITER for starting uploads, per workspace; NETWORK_LIMITER_<a minute> for public
   // routes, per network (the table in app/server/public-limits.tsx). A namespace_id is unique on
@@ -105,6 +115,17 @@
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "964ac6ade70d4f2887cecb105a81b58f" }],
       "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "zippitry_events_staging" }],
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "zippitry-jobs-staging" }],
+        "consumers": [
+          {
+            "queue": "zippitry-jobs-staging",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "retry_delay": 60,
+          },
+        ],
+      },
       "ratelimits": [
         { "name": "FORM_LIMITER", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
         {
@@ -133,7 +154,7 @@
           "simple": { "limit": 3000, "period": 60 },
         },
       ],
-      // Daily sweeps, then the storage check (workers/app.ts `scheduled`).
+      // Daily sweeps (sessions, uploads, trial files to move), then the storage check (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 3 * * *", "30 3 * * *"] },
     },
     // Worker zippitry-production: on workers.dev until the root domain and routes land (#46).
@@ -164,6 +185,17 @@
       "analytics_engine_datasets": [
         { "binding": "EVENTS", "dataset": "zippitry_events_production" },
       ],
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "zippitry-jobs-production" }],
+        "consumers": [
+          {
+            "queue": "zippitry-jobs-production",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "retry_delay": 60,
+          },
+        ],
+      },
       "ratelimits": [
         { "name": "FORM_LIMITER", "namespace_id": "3001", "simple": { "limit": 10, "period": 60 } },
         {
@@ -192,7 +224,7 @@
           "simple": { "limit": 3000, "period": 60 },
         },
       ],
-      // Daily sweeps, then the storage check (workers/app.ts `scheduled`).
+      // Daily sweeps (sessions, uploads, trial files to move), then the storage check (workers/app.ts `scheduled`).
       "triggers": { "crons": ["0 3 * * *", "30 3 * * *"] },
     },
   },

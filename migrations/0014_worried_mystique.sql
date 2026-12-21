@@ -1,0 +1,1 @@
+ALTER TABLE `files` ADD `missing_at` integer;

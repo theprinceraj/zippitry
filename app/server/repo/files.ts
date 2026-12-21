@@ -3,6 +3,7 @@ import {
   asc,
   eq,
   exists,
+  gt,
   inArray,
   isNull,
   lt,
@@ -14,6 +15,7 @@ import {
 } from "drizzle-orm";
 
 import type { Db } from "../db/client";
+import { uuidv7 } from "../db/ids";
 import {
   fileDeletions,
   fileInsertSchema,
@@ -127,6 +129,7 @@ export async function reserveFile(
             status: sql<"uploading">`'uploading'`.as("status"),
             uploadId: sql<string | null>`${values.uploadId}`.as("upload_id"),
             createdAt: sql<Date>`${Date.now()}`.as("created_at"),
+            missingAt: sql<Date | null>`null`.as("missing_at"),
           })
           .from(tenants)
           .where(
@@ -432,4 +435,131 @@ export async function postponeByoDeletions(
       .where(due),
   ]);
   return givenUp.meta.changes;
+}
+
+// Trial files still to move to the creator's bucket (SPEC §6.4): `ready` ones, by id, after
+// `after` when given. Uploads in progress move once confirmed, on a later run. One whose object
+// was found missing is not tried again.
+const toMove = and(eq(files.location, "trial"), eq(files.status, "ready"), isNull(files.missingAt));
+
+export const listTrialFilesToMove = (scope: TenantScope, db: Db, limit: number, after?: string) =>
+  fileRows.selectFields(
+    scope,
+    db,
+    { id: files.id, objectKey: files.objectKey, name: files.name, mime: files.mime },
+    {
+      where: and(toMove, after ? gt(files.id, after) : undefined),
+      orderBy: [asc(files.id)],
+      limit,
+    },
+  );
+
+// For the storage page: the creator's own files still in trial storage (uploads in progress too,
+// not "Download all" zips), with their bytes, and how many of them cannot be moved.
+export async function countTrialFilesToMove(scope: TenantScope, db: Db) {
+  const left = sql`${files.missingAt} is null`;
+  const [row] = await fileRows.selectFields(
+    scope,
+    db,
+    {
+      files: sql<number>`coalesce(sum(case when ${left} then 1 else 0 end), 0)`.mapWith(Number),
+      bytes: sql<number>`coalesce(sum(case when ${left} then ${files.size} else 0 end), 0)`.mapWith(
+        Number,
+      ),
+      missing: sql<number>`coalesce(sum(case when ${left} then 0 else 1 end), 0)`.mapWith(Number),
+    },
+    {
+      where: and(
+        eq(files.location, "trial"),
+        inArray(files.status, ["ready", "uploading"]),
+        sql`${files.kind} <> 'bundle'`,
+      ),
+    },
+  );
+  return { files: row?.files ?? 0, bytes: row?.bytes ?? 0, missing: row?.missing ?? 0 };
+}
+
+// Its trial object is gone, so it cannot move; only while it is still that trial file.
+export async function markTrialFileMissing(
+  scope: TenantScope,
+  db: Db,
+  file: { id: string; objectKey: string },
+  now: number,
+) {
+  await fileRows.update(
+    scope,
+    db,
+    { missingAt: new Date(now) },
+    and(eq(files.id, file.id), eq(files.objectKey, file.objectKey), toMove),
+  );
+}
+
+// After its object was copied to `key` in the creator's bucket: the file points there, and our
+// copy becomes a pending deletion due at `deleteAfter`, whose bytes are released once it is
+// deleted (finishDeletions). One D1 transaction, and only while the file is still the trial file
+// that was copied and the connection still names that bucket, so of racing runs one switches it,
+// and a removed file or a swapped bucket is left alone. False when nothing changed.
+export async function switchToByo(
+  scope: TenantScope,
+  db: Db,
+  file: { id: string; objectKey: string },
+  key: string,
+  conn: { cfAccountId: string; bucket: string },
+  deleteAfter: number,
+) {
+  const tenantId = tenantIdOf(scope);
+  const moving = and(
+    eq(files.tenantId, tenantId),
+    eq(files.id, file.id),
+    eq(files.objectKey, file.objectKey),
+    toMove,
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(storageConns)
+        .where(
+          and(
+            eq(storageConns.tenantId, tenantId),
+            eq(storageConns.cfAccountId, conn.cfAccountId),
+            eq(storageConns.bucket, conn.bucket),
+          ),
+        ),
+    ),
+  );
+  const set = fileUpdateSchema.parse({ location: "byo", objectKey: key, uploadId: null });
+  const [, moved] = await db.batch([
+    // A new id: `file_deletions.id` is the file's own once the file itself is removed.
+    db.insert(fileDeletions).select(
+      db
+        .select({
+          id: sql<string>`${uuidv7()}`.as("id"),
+          tenantId: files.tenantId,
+          location: files.location,
+          objectKey: files.objectKey,
+          uploadId: sql<null>`null`.as("upload_id"),
+          size: files.size,
+          deleteAfter: sql<Date>`${deleteAfter}`.as("delete_after"),
+          attempts: sql<number>`0`.as("attempts"),
+        })
+        .from(files)
+        .where(moving),
+    ),
+    db.update(files).set(set).where(moving).returning({ id: files.id }),
+  ]);
+  return moved.length > 0;
+}
+
+// Workspaces storing in their own, working bucket that still have trial files to move, for the
+// daily cron (SPEC §6.4), the longest waiting first.
+export async function listTenantsToMigrate(_scope: PlatformScope, db: Db, limit: number) {
+  const rows = await db
+    .select({ tenantId: files.tenantId })
+    .from(files)
+    .innerJoin(tenants, eq(tenants.id, files.tenantId))
+    .innerJoin(storageConns, eq(storageConns.tenantId, files.tenantId))
+    .where(and(toMove, eq(tenants.storageMode, "byo"), eq(storageConns.status, "ok")))
+    .groupBy(files.tenantId)
+    .orderBy(asc(min(files.id)))
+    .limit(limit);
+  return rows.map((row) => row.tenantId);
 }

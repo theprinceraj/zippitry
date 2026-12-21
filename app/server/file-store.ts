@@ -38,7 +38,13 @@ export type FileStore = {
   // Throws when nothing was deleted. Keys in neither list were not tried; `error` is the first refusal.
   remove: (keys: string[]) => Promise<{ deleted: string[]; refused: string[]; error?: unknown }>;
 };
-export type ByoStore = FileStore & { signer: Signer; cfAccountId: string; bucket: string };
+export type ByoStore = FileStore & {
+  signer: Signer;
+  cfAccountId: string;
+  bucket: string;
+  // Streams `size` bytes to `key`, for moving a trial file (SPEC §6.4). Throws when not stored.
+  put: (key: string, body: ReadableStream, size: number, mime: string) => Promise<void>;
+};
 
 // `tenants/{tenantId}/files/{fileId}/{name}` in our bucket, `zippitry/files/{fileId}/{name}` in the
 // creator's, which may hold files of their own (SPEC §6.2). A file id is never used again.
@@ -84,6 +90,9 @@ export const trialStore = (env: StoreEnv): FileStore => ({
   },
 });
 
+// A trial file is at most 50 MB, sent between two R2 buckets.
+const PUT_TIMEOUT_MS = 5 * 60 * 1000;
+
 // Deletes sent at a time: few, so a bucket that does not answer costs few requests.
 const DELETE_CONCURRENCY = 5;
 
@@ -112,6 +121,31 @@ export function byoStore(signer: Signer, cfAccountId: string, bucket: string): B
       const length = res.headers.get("Content-Length") ?? "";
       if (!res.ok || !/^\d+$/.test(length)) throw failed("head", res);
       return { size: Number(length) };
+    },
+    put: async (key, body, size, mime) => {
+      // Signed in the query with an unsigned payload, so the body is streamed, never held.
+      const signed = await signer.client.sign(signer.objectUrl(key), {
+        method: "PUT",
+        aws: { signQuery: true },
+      });
+      // R2 needs the length up front; this stream sends it and fails on any other.
+      const { readable, writable } = new FixedLengthStream(size);
+      // Never rejects: when the PUT fails first, the copy is abandoned with it.
+      const piped = body.pipeTo(writable).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      const res = await fetch(signed, {
+        method: "PUT",
+        headers: { "Content-Type": mime },
+        body: readable,
+        redirect: "manual",
+        signal: AbortSignal.timeout(PUT_TIMEOUT_MS),
+      });
+      if (!res.ok) throw failed("put", res);
+      const error = await piped;
+      if (error)
+        throw new StorageError("storage: put failed (reading the source)", { cause: error });
     },
     remove: async (keys) => {
       const deleted: string[] = [];

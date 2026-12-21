@@ -18,6 +18,8 @@ import {
   cfAccountIdSchema,
   secretAccessKeySchema,
 } from "~/server/db/schema";
+import { queueMigration } from "~/server/migrate";
+import { countTrialFilesToMove } from "~/server/repo/files";
 import { getStorageConn } from "~/server/repo/storage-conns";
 import { requireWorkspace } from "~/server/session";
 import { connectWithKeys, corsJson } from "~/server/storage";
@@ -83,7 +85,10 @@ function assertStorage({ context, request }: Route.LoaderArgs | Route.ActionArgs
 export async function loader(args: Route.LoaderArgs) {
   const { tenant, scope } = assertStorage(args);
   const { searchParams, origin } = new URL(args.request.url);
-  const conn = await getStorageConn(scope, getDb(env.DB));
+  const db = getDb(env.DB);
+  const conn = await getStorageConn(scope, db);
+  // What is still to move to the creator's bucket (SPEC §6.4).
+  const toMove = tenant.storageMode === "byo" ? await countTrialFilesToMove(scope, db) : null;
   const pick = searchParams.get("pick");
   const accounts = pick ? await readAccountPick(env.KV, scope, pick) : null;
   const code = pick && !accounts ? "bad_state" : searchParams.get("error");
@@ -101,6 +106,7 @@ export async function loader(args: Route.LoaderArgs) {
       ownStorage: tenant.storageMode === "byo",
       trialBytesUsed: tenant.trialBytesUsed,
       trialQuota: TRIAL_QUOTA_BYTES,
+      toMove,
       readOnly: readOnlyMessage(tenant.status, "its storage"),
       ready: canEncrypt(env),
       oauth: cloudflareConfig(env) !== null,
@@ -186,6 +192,8 @@ export async function action(args: Route.ActionArgs) {
     const conflict = result.problem === "in_use" || result.problem === "changed";
     return fail(conflict ? 409 : 400, KEY_PROBLEMS[result.problem], values);
   }
+  // Trial files move to the new bucket in the background (SPEC §6.4).
+  await queueMigration(env, scope.tenantId);
   return redirect(result.corsSet ? "/storage?connected=1" : "/storage?connected=cors");
 }
 
@@ -214,9 +222,41 @@ const External = ({ href, children }: { href: string; children: ReactNode }) => 
 // Cloudflare's dashboard replaces `:account` with the account the creator picks there.
 const R2_DASHBOARD = "https://dash.cloudflare.com/?to=/:account/r2/overview";
 
+// Where the files uploaded before connecting are (SPEC §6.4). They keep working while they move.
+type ToMove = { files: number; bytes: number; missing: number } | null;
+const filesText = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+function movingText(working: boolean, toMove: ToMove, used: number) {
+  const left = toMove?.files ?? 0;
+  const missing = toMove?.missing
+    ? ` ${filesText(toMove.missing)} could not be moved, because ${toMove.missing === 1 ? "its copy here is" : "their copies here are"} missing. Remove ${toMove.missing === 1 ? "it" : "them"} and upload again.`
+    : "";
+  if (left > 0 && working) {
+    return `Moving ${filesText(left)} (${formatBytes(toMove?.bytes ?? 0)}) from here to your bucket. They keep working meanwhile.${missing}`;
+  }
+  if (left > 0) {
+    return `Files you uploaded before connecting are still kept here and keep working. They move to your bucket once it works again.${missing}`;
+  }
+  if (used > 0) {
+    const yours = missing ? "Your other files" : "Your files";
+    return `${yours} are in your bucket. The space they used here is freed within an hour.${missing}`;
+  }
+  return `New uploads don't count toward this.${missing}`;
+}
+
 export default function Storage({ loaderData, actionData }: Route.ComponentProps) {
-  const { conn, readOnly, ready, oauth, accounts, r2Off, error, leftover, connected, cors } =
-    loaderData;
+  const {
+    conn,
+    readOnly,
+    ready,
+    oauth,
+    accounts,
+    r2Off,
+    error,
+    leftover,
+    connected,
+    cors,
+    toMove,
+  } = loaderData;
   const errors: Errors = actionData?.errors ?? {};
   const values = actionData?.values;
   const checking = useNavigation().state === "submitting";
@@ -305,10 +345,8 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
           max={loaderData.trialQuota}
         />
         {conn && loaderData.ownStorage && (
-          <p className="mt-2 text-sm text-muted">
-            {loaderData.trialBytesUsed > 0
-              ? "Files you uploaded before connecting are still kept here and keep working. New ones don't count toward this."
-              : "New uploads don't count toward this."}
+          <p role="status" className="mt-2 text-sm text-muted">
+            {movingText(conn.status === "ok", toMove, loaderData.trialBytesUsed)}
           </p>
         )}
       </Card>
