@@ -218,7 +218,7 @@ describe("the nightly rollup", () => {
     await expect(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the types forbid
       replaceStatsDays(w.scope as unknown as typeof PLATFORM_SCOPE, db, []),
-    ).rejects.toThrow("replaceStatsDays needs PLATFORM_SCOPE");
+    ).rejects.toThrow("needs PLATFORM_SCOPE");
   });
 
   it("runs in the hourly cron at its hour only", async () => {

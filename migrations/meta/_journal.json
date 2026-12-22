@@ -134,6 +134,13 @@
       "when": 1797926011463,
       "tag": "0018_gifted_nemesis",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797927009379,
+      "tag": "0019_premium_gamma_corps",
+      "breakpoints": true
     }
   ]
 }
