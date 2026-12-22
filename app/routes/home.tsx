@@ -3,15 +3,14 @@ import { data, Form, Link, redirect } from "react-router";
 
 import { CreatorProfile, type CreatorProfileData } from "~/components/creator-profile";
 import { DashboardFrame } from "~/components/dashboard-frame";
-import { Logo } from "~/components/logo";
+import { HOME_DESCRIPTION, HOME_HEADLINE, MarketingHome } from "~/components/marketing-home";
 import { PostMatch } from "~/components/post-match";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { PageHeader } from "~/components/ui/page-header";
 import { Pill, type PillProps } from "~/components/ui/pill";
-import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { cleanDisplayName } from "~/lib/profile";
-import { creatorSiteUrl, siteContext } from "~/lib/site";
+import { creatorSiteUrl, marketingUrls, siteContext } from "~/lib/site";
 import {
   skipSourceRevalidation,
   useCarriedQuery,
@@ -61,12 +60,19 @@ export async function loader({ context, request }: Route.LoaderArgs) {
   if (site.kind === "creator") {
     const creator = await creatorProfile(request, site.handle);
     return data(
-      { site, userName: null, workspace: null, resources: [], creator },
+      { site, userName: null, workspace: null, resources: [], creator, marketing: null },
       { headers: { "Cache-Control": CREATOR_CACHE_CONTROL } },
     );
   }
   if (site.kind !== "dashboard") {
-    return { site, userName: null, workspace: null, resources: [], creator: null };
+    return {
+      site,
+      userName: null,
+      workspace: null,
+      resources: [],
+      creator: null,
+      marketing: marketingUrls(request.url, env.ROOT_DOMAIN),
+    };
   }
   const { user, tenant, scope } = requireWorkspace(context, request);
   return {
@@ -78,6 +84,7 @@ export async function loader({ context, request }: Route.LoaderArgs) {
     },
     resources: await listResources(scope, getDb(env.DB)),
     creator: null,
+    marketing: null,
   };
 }
 
@@ -136,11 +143,25 @@ export function meta({ loaderData }: Route.MetaArgs) {
     ];
   }
   if (site?.kind === "dashboard") return [{ title: "Dashboard · Zippitry" }];
-  return [{ title: "Zippitry" }];
+  const home = loaderData?.marketing?.home;
+  if (!home) return [{ title: "Zippitry" }];
+  return [
+    { title: "Zippitry" },
+    { name: "description", content: HOME_DESCRIPTION },
+    { tagName: "link", rel: "canonical", href: home },
+    { property: "og:type", content: "website" },
+    { property: "og:site_name", content: "Zippitry" },
+    { property: "og:title", content: HOME_HEADLINE },
+    { property: "og:description", content: HOME_DESCRIPTION },
+    { property: "og:url", content: home },
+    { name: "twitter:card", content: "summary" },
+    { name: "twitter:title", content: HOME_HEADLINE },
+    { name: "twitter:description", content: HOME_DESCRIPTION },
+  ];
 }
 
 export default function Home({ loaderData, actionData }: Route.ComponentProps) {
-  const { site, userName, workspace, resources, creator } = loaderData;
+  const { site, userName, workspace, resources, creator, marketing } = loaderData;
   useReferrerSource(creator !== null);
   const query = useCarriedQuery(creator?.profile.query ?? "");
   if (creator) {
@@ -207,23 +228,5 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
     );
   }
 
-  return (
-    <main className="mx-auto max-w-xl p-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1>
-          <Logo className="h-14" />
-        </h1>
-        <ThemeToggle />
-      </header>
-      <p className="mt-2 text-muted">Coming soon.</p>
-      <footer className="mt-10 flex gap-4 text-sm text-muted">
-        <Link className="underline" to="/privacy">
-          Privacy
-        </Link>
-        <Link className="underline" to="/terms">
-          Terms
-        </Link>
-      </footer>
-    </main>
-  );
+  return marketing && <MarketingHome signInUrl={marketing.signIn} host={marketing.host} />;
 }

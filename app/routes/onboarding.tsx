@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { data, Form, redirect } from "react-router";
 
+import { Logo } from "~/components/logo";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { handleFromXUsername, handleProblem } from "~/lib/handle";
 import { cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
@@ -83,32 +83,31 @@ export default function Onboarding({ loaderData, actionData }: Route.ComponentPr
   const values = actionData?.values ?? loaderData;
   const errors: Errors = actionData?.errors ?? {};
   return (
-    <main className="mx-auto max-w-sm p-8">
-      <Card>
-        <h1 className="text-2xl font-semibold">Claim your handle</h1>
-        <p className="mt-2 text-sm text-muted">Your page lives at your handle's address.</p>
-        <Form method="post" className="mt-6 grid gap-4">
-          <Input
-            label="Handle"
-            name="handle"
-            defaultValue={values.handle}
-            error={errors.handle}
-            hint="3 to 30 lowercase letters, digits or hyphens."
-            required
-            autoCapitalize="none"
-            spellCheck={false}
-          />
-          <Input
-            label="Display name"
-            name="displayName"
-            defaultValue={values.displayName}
-            error={errors.displayName}
-            maxLength={DISPLAY_NAME_MAX}
-            required
-          />
-          <Button type="submit">Create my page</Button>
-        </Form>
-      </Card>
+    <main className="mx-auto max-w-sm px-4 py-12 sm:py-20">
+      <Logo className="mb-10 h-10" />
+      <h1 className="text-3xl font-semibold tracking-tight">Claim your handle</h1>
+      <p className="mt-2 text-muted">Your page lives at your handle's address.</p>
+      <Form method="post" className="mt-6 grid gap-4">
+        <Input
+          label="Handle"
+          name="handle"
+          defaultValue={values.handle}
+          error={errors.handle}
+          hint="3 to 30 lowercase letters, digits or hyphens."
+          required
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+        <Input
+          label="Display name"
+          name="displayName"
+          defaultValue={values.displayName}
+          error={errors.displayName}
+          maxLength={DISPLAY_NAME_MAX}
+          required
+        />
+        <Button type="submit">Create my page</Button>
+      </Form>
     </main>
   );
 }

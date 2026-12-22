@@ -42,5 +42,16 @@ export function creatorSiteUrl(requestUrl: string, rootDomain: string, handle: s
   return url.toString();
 }
 
+// The marketing homepage and the sign-in page, on the scheme and port of `requestUrl`. On a host
+// outside the root (a PR preview) they are the real ones of ROOT_DOMAIN: previews have no app.<host>.
+export function marketingUrls(requestUrl: string, rootDomain: string) {
+  const root = trimDot(rootDomain);
+  const home = new URL("/", requestUrl);
+  home.hostname = root;
+  const signIn = new URL("/login", requestUrl);
+  signIn.hostname = `app.${root}`;
+  return { host: home.host, home: home.toString(), signIn: signIn.toString() };
+}
+
 // Set by the Worker on every request React Router handles.
 export const siteContext = createContext<Site>();

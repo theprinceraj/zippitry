@@ -3,7 +3,6 @@ import { redirect } from "react-router";
 
 import { Logo } from "~/components/logo";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
 import { isDevLoginEnabled } from "~/lib/dev-ui";
 import { siteContext } from "~/lib/site";
 import { googleConfig } from "~/server/google";
@@ -55,41 +54,40 @@ export default function Login({
 }: Route.ComponentProps) {
   const back = redirectTo === "/" ? "" : `?redirectTo=${encodeURIComponent(redirectTo)}`;
   return (
-    <main className="mx-auto max-w-sm p-8">
-      <Logo className="mx-auto mb-8 h-12" />
-      <Card>
-        <h1 className="text-2xl font-semibold">Sign in</h1>
-        {error && (
-          <p role="alert" className="mt-2 text-sm text-danger">
-            {error}
-          </p>
-        )}
-        <div className="mt-6 grid gap-3">
-          {/* A plain form: the start route redirects off-site, so this is a full navigation. */}
-          <form method="get" action="/auth/google" className="grid">
-            <input type="hidden" name="redirectTo" value={redirectTo} />
-            <Button type="submit" variant="secondary" disabled={!google}>
-              Continue with Google
-            </Button>
-          </form>
-          {!google && <p className="text-sm text-muted">Google sign-in isn't set up yet.</p>}
-          <form method="get" action="/auth/x" className="grid">
-            <input type="hidden" name="redirectTo" value={redirectTo} />
-            <Button type="submit" variant="secondary" disabled={!x}>
-              Continue with X
-            </Button>
-          </form>
-          {!x && <p className="text-sm text-muted">X sign-in isn't set up yet.</p>}
-        </div>
-        {devLogin && (
-          <p className="mt-6 text-sm text-muted">
-            <a className="underline" href={`/_dev/login${back}`}>
-              Dev sign-in
-            </a>{" "}
-            (local dev only)
-          </p>
-        )}
-      </Card>
+    <main className="mx-auto max-w-sm px-4 py-12 sm:py-20">
+      <Logo className="mb-10 h-10" />
+      <h1 className="text-3xl font-semibold tracking-tight">Sign in</h1>
+      <p className="mt-2 text-muted">New here? This creates your account too.</p>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <div className="mt-6 grid gap-3">
+        {/* A plain form: the start route redirects off-site, so this is a full navigation. */}
+        <form method="get" action="/auth/google" className="grid">
+          <input type="hidden" name="redirectTo" value={redirectTo} />
+          <Button type="submit" variant="secondary" disabled={!google}>
+            Continue with Google
+          </Button>
+        </form>
+        {!google && <p className="text-sm text-muted">Google sign-in isn't set up yet.</p>}
+        <form method="get" action="/auth/x" className="grid">
+          <input type="hidden" name="redirectTo" value={redirectTo} />
+          <Button type="submit" variant="secondary" disabled={!x}>
+            Continue with X
+          </Button>
+        </form>
+        {!x && <p className="text-sm text-muted">X sign-in isn't set up yet.</p>}
+      </div>
+      {devLogin && (
+        <p className="mt-6 text-sm text-muted">
+          <a className="underline" href={`/_dev/login${back}`}>
+            Dev sign-in
+          </a>{" "}
+          (local dev only)
+        </p>
+      )}
     </main>
   );
 }
