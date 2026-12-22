@@ -147,7 +147,7 @@ export default function Privacy() {
       <ul>
         <li>
           <code>__Host-session</code> on the dashboard: keeps you signed in. It lasts 30 days from
-          your last visit and is removed when you sign out.
+          your last visit, at most 90 days after you signed in, and is removed when you sign out.
         </li>
         <li>
           <code>__Host-oauth</code> on the dashboard: lasts 10 minutes while you sign in or connect
@@ -204,7 +204,10 @@ export default function Privacy() {
       <h2>How long we keep data</h2>
       <ul>
         <li>Account and workspace data: while your account exists.</li>
-        <li>Sessions: until you sign out or 30 days after your last visit.</li>
+        <li>
+          Sessions: until you sign out, 30 days after your last visit or 90 days after you signed
+          in, whichever comes first.
+        </li>
         <li>
           Detailed visitor statistics: about three months. Daily totals per resource are kept for
           the life of the workspace.

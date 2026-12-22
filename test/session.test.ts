@@ -224,18 +224,17 @@ describe("dashboard sessions", () => {
         { db, kv: env.KV },
         { ownerUserId: user.id, handle: `all-out-${status}`, displayName: "S", status },
       );
+      const here = await createSession(db, user.id);
       // Due for a refresh, which must not set the cookie again.
-      const here = await createSession(db, user.id, Date.now() - 2 * DAY_MS);
-      const phone = await createSession(db, user.id);
+      const phone = await createSession(db, user.id, Date.now() - 2 * DAY_MS);
       expect(await (await fetchApp("/settings", { token: here.token })).text()).toContain(
         "Sign out of all devices",
       );
       const post = (origin: string) =>
-        fetchApp("/settings", {
+        fetchApp("/sign-out?all", {
           method: "POST",
           token: phone.token,
           headers: { Origin: origin },
-          body: new URLSearchParams({ intent: "sign-out-all" }),
         });
       expect((await post("https://evil.example")).status).toBe(403);
       expect(await sessionRow(here.token)).toBeDefined();
@@ -249,6 +248,19 @@ describe("dashboard sessions", () => {
       expect(await db.select().from(sessions).where(eq(sessions.userId, user.id))).toEqual([]);
     }
     expect(await sessionRow(other.token)).toBeDefined();
+  });
+
+  it("signs an admin without a workspace out of all devices, from /admin", async () => {
+    const admin = await newUser({ platformRole: "admin" });
+    const { token } = await createSession(db, admin.id);
+    const other = await createSession(db, admin.id);
+    expect(await (await fetchApp("/admin", { token })).text()).toContain("Sign out of all devices");
+    await fetchApp("/sign-out?all", { method: "POST", token, headers: { Origin: APP } });
+    expect(await sessionRow(token)).toBeUndefined();
+    expect(await sessionRow(other.token)).toBeUndefined();
+    // Signed out, it has nobody's sessions to end.
+    const res = await fetchApp("/sign-out?all", { method: "POST", headers: { Origin: APP } });
+    expect(res.headers.get("Location")).toBe("/login");
   });
 
   it("signs out a session due for a refresh with a single clearing Set-Cookie", async () => {
