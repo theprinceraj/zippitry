@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
+import { SignOutAll } from "~/components/sign-out-all";
 import { handleProblem } from "~/lib/handle";
 import { BIO_MAX, cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
@@ -122,7 +123,6 @@ export async function action(args: Route.ActionArgs) {
   // A suspended workspace's dashboard is read-only (SPEC §4).
   const readOnly = readOnlyMessage(tenant.status, "its settings");
   if (readOnly) return fail(403, { form: readOnly }, valuesOf(tenant));
-
   // Avatar uploads are the only large bodies; one without a length could be any size.
   if (imageFormTooLarge(args.request)) {
     return fail(413, { avatar: "Use an image of at most 1 MB." }, valuesOf(tenant));
@@ -299,6 +299,7 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
           </fieldset>
         </Form>
       </Card>
+      <SignOutAll />
     </main>
   );
 }
