@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { redirect } from "react-router";
 
+import { Logo } from "~/components/logo";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { isDevLoginEnabled } from "~/lib/dev-ui";
@@ -55,6 +56,7 @@ export default function Login({
   const back = redirectTo === "/" ? "" : `?redirectTo=${encodeURIComponent(redirectTo)}`;
   return (
     <main className="mx-auto max-w-sm p-8">
+      <Logo className="mx-auto mb-8 h-12" />
       <Card>
         <h1 className="text-2xl font-semibold">Sign in</h1>
         {error && (

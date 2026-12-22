@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { data, Form, Link, redirect } from "react-router";
 
 import { CreatorProfile, type CreatorProfileData } from "~/components/creator-profile";
+import { Logo } from "~/components/logo";
 import { PostMatch } from "~/components/post-match";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -149,18 +150,18 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       />
     );
   }
-  const [heading, text] =
-    site.kind === "dashboard"
-      ? ["Dashboard", userName ? `Signed in as ${userName}.` : "You are signed in."]
-      : ["Zippitry", "Coming soon."];
+  const signedIn = userName ? `Signed in as ${userName}.` : "You are signed in.";
 
   return (
     <main className="mx-auto max-w-xl p-8">
+      {site.kind === "dashboard" && <Logo className="mb-6 h-8" />}
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">{heading}</h1>
+        <h1 className="text-2xl font-semibold">
+          {site.kind === "dashboard" ? "Dashboard" : <Logo className="h-14" />}
+        </h1>
         <ThemeToggle />
       </header>
-      <p className="mt-2 text-muted">{text}</p>
+      <p className="mt-2 text-muted">{site.kind === "dashboard" ? signedIn : "Coming soon."}</p>
       {workspace && (
         <p className="mt-4">
           Your page:{" "}
