@@ -1,10 +1,11 @@
 import { env } from "cloudflare:workers";
 import type { ReactNode } from "react";
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { data, Form, redirect, useNavigation } from "react-router";
 
+import { DashboardFrame } from "~/components/dashboard-frame";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
+import { PageHeader } from "~/components/ui/page-header";
 import { Pill } from "~/components/ui/pill";
 import { formatBytes } from "~/lib/format-bytes";
 import { siteContext } from "~/lib/site";
@@ -222,7 +223,12 @@ const BROKEN_REASONS: Record<string, string> = {
 };
 
 const External = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a className="font-medium underline" href={href} target="_blank" rel="noreferrer">
+  <a
+    className="font-medium underline underline-offset-4"
+    href={href}
+    target="_blank"
+    rel="noreferrer"
+  >
     {children}
   </a>
 );
@@ -272,214 +278,220 @@ export default function Storage({ loaderData, actionData }: Route.ComponentProps
   const canConnect = readOnly === null && ready;
   const connectLabel = r2Off || error ? "Try again" : conn ? "Reconnect" : "Connect Cloudflare";
   return (
-    <main className="mx-auto max-w-xl p-4 sm:p-8">
-      <Link to="/" className="text-sm text-muted underline">
-        Back to dashboard
-      </Link>
-      <h1 className="mt-4 text-2xl font-semibold">Storage</h1>
-      {readOnly && <p className="mt-2 text-sm text-danger">{readOnly}</p>}
-      {!readOnly && !ready && <p className="mt-2 text-sm text-danger">{NOT_SET_UP}</p>}
-      {errors.form && errors.form !== readOnly && ready && (
-        <p role="alert" className="mt-2 text-sm text-danger">
-          {errors.form}
-        </p>
-      )}
-      {connected && !actionData && (
-        <p role="status" className="mt-2 text-sm text-success">
-          Your bucket is connected. A test file was written, read and deleted.
-        </p>
-      )}
-
-      <Card className="mt-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Your Cloudflare R2</h2>
-          <Pill tone={conn ? CONN_STATUS[conn.status].tone : "neutral"}>
-            {conn ? CONN_STATUS[conn.status].label : "Not connected"}
-          </Pill>
-        </div>
-        {conn ? (
-          <>
-            <dl className="mt-4 grid gap-3 text-sm">
-              <div>
-                <dt className="text-muted">Bucket</dt>
-                <dd className="font-mono break-all">{conn.bucket}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Cloudflare account ID</dt>
-                <dd className="font-mono break-all">{conn.accountId}</dd>
-              </div>
-            </dl>
-            {conn.status === "broken" && (
-              <p className="mt-4 text-sm text-danger">
-                Visitors can't download files kept in this bucket.{" "}
-                {conn.lastError && BROKEN_REASONS[conn.lastError]} Reconnect it below.
-              </p>
-            )}
-            {conn.status === "ok" && loaderData.ownStorage && (
-              <p className="mt-4 text-sm">New uploads go to this bucket, up to 2 GB a file.</p>
-            )}
-            <details className="mt-4 text-sm" open={connected === "cors"}>
-              <summary className="cursor-pointer font-medium">
-                {connected === "cors"
-                  ? "One more step: allow uploads from this page"
-                  : "The bucket's CORS policy"}
-              </summary>
-              <p className="mt-2 text-muted">
-                {connected === "cors" &&
-                  "Your key may not change the bucket's settings, so please do this by hand. "}
-                In <External href={R2_DASHBOARD}>Cloudflare's R2 page</External>, open the bucket,
-                then Settings, CORS Policy, JSON. It has to include this rule:
-              </p>
-              <pre className="mt-2 overflow-x-auto rounded-md bg-subtle p-3 font-mono text-xs">
-                {cors}
-              </pre>
-            </details>
-          </>
-        ) : (
-          <p className="mt-2 text-sm text-muted">
-            Keep your files in your own Cloudflare account. R2 has a free monthly allowance and no
-            download fees.
+    <DashboardFrame current="storage">
+      <PageHeader title="Storage" />
+      <div className="max-w-2xl">
+        {readOnly && <p className="mt-2 text-sm text-danger">{readOnly}</p>}
+        {!readOnly && !ready && <p className="mt-2 text-sm text-danger">{NOT_SET_UP}</p>}
+        {errors.form && errors.form !== readOnly && ready && (
+          <p role="alert" className="mt-2 text-sm text-danger">
+            {errors.form}
           </p>
         )}
-      </Card>
-
-      <Card className="mt-4">
-        <h2 className="text-lg font-semibold">Trial storage</h2>
-        <p className="mt-2 text-sm">{used}</p>
-        <progress
-          aria-label="Trial storage used"
-          className="mt-2 h-2 w-full appearance-none overflow-hidden rounded-full bg-subtle [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-subtle [&::-webkit-progress-value]:bg-accent"
-          value={loaderData.trialBytesUsed}
-          max={loaderData.trialQuota}
-        />
-        {conn && loaderData.ownStorage && (
-          <p role="status" className="mt-2 text-sm text-muted">
-            {movingText(conn.status === "ok", toMove, loaderData.trialBytesUsed)}
+        {connected && !actionData && (
+          <p role="status" className="mt-2 text-sm text-success">
+            Your bucket is connected. A test file was written, read and deleted.
           </p>
         )}
-      </Card>
 
-      {canConnect && (
-        <Card className="mt-4">
-          <h2 className="text-lg font-semibold">
-            {accounts ? "Choose an account" : conn ? "Reconnect" : "Connect Cloudflare"}
-          </h2>
-          {error && (
-            <p role="alert" className="mt-2 text-sm text-danger">
-              {error}
-            </p>
-          )}
-          {leftover && (
-            <p role="alert" className="mt-2 text-sm text-danger">
-              We couldn't clean up after that attempt. A bucket or API token whose name starts with
-              “zippitry-” may remain in your Cloudflare account. You can delete the ones created
-              just now; keep those your connection uses.
-            </p>
-          )}
-          {r2Off && (
-            <div role="alert" className="mt-2 text-sm">
-              <p className="text-danger">R2 isn't turned on in that Cloudflare account.</p>
-              <ol className="mt-2 list-decimal space-y-1 pl-5">
-                <li>
-                  Open <External href={R2_DASHBOARD}>R2 in Cloudflare's dashboard</External>.
-                </li>
-                <li>Finish the checkout. It asks for a card, and $0 is due today.</li>
-                <li>Come back here and press “Try again”.</li>
-              </ol>
-            </div>
-          )}
-          {oauth && accounts && (
+        <section className="mt-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-lg font-semibold tracking-tight">Your Cloudflare R2</h2>
+            <Pill tone={conn ? CONN_STATUS[conn.status].tone : "neutral"}>
+              {conn ? CONN_STATUS[conn.status].label : "Not connected"}
+            </Pill>
+          </div>
+          {conn ? (
             <>
-              <p className="mt-2 text-sm text-muted">
-                You shared several Cloudflare accounts. Where should your files go? Cloudflare then
-                asks once more: choose the same account and switch on “Account API Tokens Write”
-                again.
-              </p>
-              <ul className="mt-4 grid gap-2">
-                {accounts.map((account) => (
-                  <li key={account.id}>
-                    {/* A plain form: it goes off-site, so this is a full navigation. */}
-                    <form method="post" action="/storage" className="grid">
-                      <input type="hidden" name="intent" value="connect" />
-                      <input type="hidden" name="account" value={account.id} />
-                      <Button type="submit" variant="secondary" className="min-w-0">
-                        <span className="truncate">{account.name || account.id}</span>
-                      </Button>
-                    </form>
-                  </li>
-                ))}
-              </ul>
+              <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-muted">Bucket</dt>
+                  <dd className="font-mono break-all">{conn.bucket}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Cloudflare account ID</dt>
+                  <dd className="font-mono break-all">{conn.accountId}</dd>
+                </div>
+              </dl>
+              {conn.status === "broken" && (
+                <p className="mt-4 text-sm text-danger">
+                  Visitors can't download files kept in this bucket.{" "}
+                  {conn.lastError && BROKEN_REASONS[conn.lastError]} Reconnect it below.
+                </p>
+              )}
+              {conn.status === "ok" && loaderData.ownStorage && (
+                <p className="mt-4 text-sm">New uploads go to this bucket, up to 2 GB a file.</p>
+              )}
+              <details className="mt-4 text-sm" open={connected === "cors"}>
+                <summary className="cursor-pointer rounded-sm font-medium hover:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  {connected === "cors"
+                    ? "One more step: allow uploads from this page"
+                    : "The bucket's CORS policy"}
+                </summary>
+                <p className="mt-2 text-muted">
+                  {connected === "cors" &&
+                    "Your key may not change the bucket's settings, so please do this by hand. "}
+                  In <External href={R2_DASHBOARD}>Cloudflare's R2 page</External>, open the bucket,
+                  then Settings, CORS Policy, JSON. It has to include this rule:
+                </p>
+                <pre className="mt-2 overflow-x-auto rounded-md bg-subtle p-3 font-mono text-xs">
+                  {cors}
+                </pre>
+              </details>
             </>
-          )}
-          {oauth && !accounts && (
-            <>
-              <p className="mt-3 text-sm">
-                On Cloudflare's screen, switch on <strong>Account API Tokens Write</strong>. It is
-                off at first, and connecting doesn't work without it.
-              </p>
-              <p className="mt-2 text-sm text-muted">
-                We use the access once, to make a bucket and a key that opens only that bucket. Then
-                we give it back.
-                {conn &&
-                  " Reconnecting the same account keeps your bucket and makes a new key. You can delete the old one in Cloudflare."}
-              </p>
-              <form method="post" action="/storage" className="mt-4">
-                <input type="hidden" name="intent" value="connect" />
-                <Button type="submit">{connectLabel}</Button>
-              </form>
-            </>
-          )}
-          <details className="mt-6" open={!oauth || actionData !== undefined}>
-            <summary className="cursor-pointer text-sm font-medium">Paste keys by hand</summary>
+          ) : (
             <p className="mt-2 text-sm text-muted">
-              In <External href={R2_DASHBOARD}>Cloudflare's R2 page</External>, create a bucket,
-              then under API Tokens create a token with Object Read &amp; Write for that bucket
-              only. Buckets with a jurisdiction (EU, US, FedRAMP) are not supported.
+              Keep your files in your own Cloudflare account. R2 has a free monthly allowance and no
+              download fees.
             </p>
-            <Form method="post" action="/storage" className="mt-4 grid gap-4" autoComplete="off">
-              <input type="hidden" name="intent" value="keys" />
-              <Input
-                label="Account ID"
-                name="accountId"
-                defaultValue={values?.accountId}
-                error={errors.accountId}
-                required
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-              <Input
-                label="Bucket name"
-                name="bucket"
-                defaultValue={values?.bucket}
-                error={errors.bucket}
-                required
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-              <Input
-                label="Access key ID"
-                name="accessKeyId"
-                error={errors.accessKeyId}
-                required
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-              <Input
-                label="Secret access key"
-                name="secretAccessKey"
-                type="password"
-                autoComplete="off"
-                error={errors.secretAccessKey}
-                hint="Stored encrypted and never shown again."
-                required
-              />
-              <Button type="submit" variant="secondary" disabled={checking}>
-                {checking ? "Checking the keys…" : "Connect with these keys"}
-              </Button>
-            </Form>
-          </details>
-        </Card>
-      )}
-    </main>
+          )}
+        </section>
+
+        <section className="mt-10 border-t border-border pt-8">
+          <h2 className="text-lg font-semibold tracking-tight">Trial storage</h2>
+          <p className="mt-2 text-sm tabular-nums">{used}</p>
+          <progress
+            aria-label="Trial storage used"
+            className="mt-2 h-2 w-full appearance-none overflow-hidden rounded-full bg-subtle [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-subtle [&::-webkit-progress-value]:bg-accent"
+            value={loaderData.trialBytesUsed}
+            max={loaderData.trialQuota}
+          />
+          {conn && loaderData.ownStorage && (
+            <p role="status" className="mt-2 text-sm text-muted">
+              {movingText(conn.status === "ok", toMove, loaderData.trialBytesUsed)}
+            </p>
+          )}
+        </section>
+
+        {canConnect && (
+          <section className="mt-10 border-t border-border pt-8">
+            <h2 className="text-lg font-semibold tracking-tight">
+              {accounts ? "Choose an account" : conn ? "Reconnect" : "Connect Cloudflare"}
+            </h2>
+            {error && (
+              <p role="alert" className="mt-2 text-sm text-danger">
+                {error}
+              </p>
+            )}
+            {leftover && (
+              <p role="alert" className="mt-2 text-sm text-danger">
+                We couldn't clean up after that attempt. A bucket or API token whose name starts
+                with “zippitry-” may remain in your Cloudflare account. You can delete the ones
+                created just now; keep those your connection uses.
+              </p>
+            )}
+            {r2Off && (
+              <div role="alert" className="mt-2 text-sm">
+                <p className="text-danger">R2 isn't turned on in that Cloudflare account.</p>
+                <ol className="mt-2 list-decimal space-y-1 pl-5">
+                  <li>
+                    Open <External href={R2_DASHBOARD}>R2 in Cloudflare's dashboard</External>.
+                  </li>
+                  <li>Finish the checkout. It asks for a card, and $0 is due today.</li>
+                  <li>Come back here and press “Try again”.</li>
+                </ol>
+              </div>
+            )}
+            {oauth && accounts && (
+              <>
+                <p className="mt-2 text-sm text-muted">
+                  You shared several Cloudflare accounts. Where should your files go? Cloudflare
+                  then asks once more: choose the same account and switch on “Account API Tokens
+                  Write” again.
+                </p>
+                <ul className="mt-4 grid gap-2">
+                  {accounts.map((account) => (
+                    <li key={account.id}>
+                      {/* A plain form: it goes off-site, so this is a full navigation. */}
+                      <form method="post" action="/storage" className="grid">
+                        <input type="hidden" name="intent" value="connect" />
+                        <input type="hidden" name="account" value={account.id} />
+                        <Button type="submit" variant="secondary" className="min-w-0">
+                          <span className="truncate">{account.name || account.id}</span>
+                        </Button>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {oauth && !accounts && (
+              <>
+                <p className="mt-3 text-sm">
+                  On Cloudflare's screen, switch on <strong>Account API Tokens Write</strong>. It is
+                  off at first, and connecting doesn't work without it.
+                </p>
+                <p className="mt-2 text-sm text-muted">
+                  We use the access once, to make a bucket and a key that opens only that bucket.
+                  Then we give it back.
+                  {conn &&
+                    " Reconnecting the same account keeps your bucket and makes a new key. You can delete the old one in Cloudflare."}
+                </p>
+                <form method="post" action="/storage" className="mt-4">
+                  <input type="hidden" name="intent" value="connect" />
+                  <Button type="submit">{connectLabel}</Button>
+                </form>
+              </>
+            )}
+            <details className="mt-6" open={!oauth || actionData !== undefined}>
+              <summary className="cursor-pointer rounded-sm text-sm font-medium hover:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                Paste keys by hand
+              </summary>
+              <p className="mt-2 text-sm text-muted">
+                In <External href={R2_DASHBOARD}>Cloudflare's R2 page</External>, create a bucket,
+                then under API Tokens create a token with Object Read &amp; Write for that bucket
+                only. Buckets with a jurisdiction (EU, US, FedRAMP) are not supported.
+              </p>
+              <Form method="post" action="/storage" className="mt-4 grid gap-4" autoComplete="off">
+                <input type="hidden" name="intent" value="keys" />
+                <Input
+                  label="Account ID"
+                  name="accountId"
+                  defaultValue={values?.accountId}
+                  error={errors.accountId}
+                  required
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+                <Input
+                  label="Bucket name"
+                  name="bucket"
+                  defaultValue={values?.bucket}
+                  error={errors.bucket}
+                  required
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+                <Input
+                  label="Access key ID"
+                  name="accessKeyId"
+                  error={errors.accessKeyId}
+                  required
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+                <Input
+                  label="Secret access key"
+                  name="secretAccessKey"
+                  type="password"
+                  autoComplete="off"
+                  error={errors.secretAccessKey}
+                  hint="Stored encrypted and never shown again."
+                  required
+                />
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  disabled={checking}
+                  className="justify-self-start"
+                >
+                  {checking ? "Checking the keys…" : "Connect with these keys"}
+                </Button>
+              </Form>
+            </details>
+          </section>
+        )}
+      </div>
+    </DashboardFrame>
   );
 }

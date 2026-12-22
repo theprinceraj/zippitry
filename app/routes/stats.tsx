@@ -2,9 +2,10 @@ import { env } from "cloudflare:workers";
 import type { ReactNode } from "react";
 import { data, Link } from "react-router";
 
+import { DashboardFrame } from "~/components/dashboard-frame";
 import { PLATFORM_LABELS } from "~/components/post-links-panel";
 import { ShareLinks } from "~/components/share-links";
-import { Card } from "~/components/ui/card";
+import { PageHeader } from "~/components/ui/page-header";
 import { SOURCE_LABELS } from "~/lib/share";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
 import { loaderCacheControl } from "~/server/creator";
@@ -105,16 +106,16 @@ const number = new Intl.NumberFormat("en");
 
 function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
-    <section className="mt-8">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <p className="mt-1 text-sm text-muted">{hint}</p>
+    <section className="mt-12">
+      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+      <p className="mt-1 max-w-prose text-sm text-muted">{hint}</p>
       {children}
     </section>
   );
 }
 
 const Note = ({ children }: { children: ReactNode }) => (
-  <p className="mt-3 text-muted">{children}</p>
+  <p className="mt-4 rounded-xl bg-subtle p-6 text-muted">{children}</p>
 );
 const NOT_AVAILABLE = <Note>Not available right now. Try again later.</Note>;
 
@@ -129,7 +130,7 @@ function CountTable({
   rows: { key: string; name: ReactNode; counts: number[] }[];
 }) {
   return (
-    <table className="mt-3 w-full table-fixed text-sm">
+    <table className="mt-4 w-full table-fixed text-sm">
       <thead>
         <tr className="border-b border-border text-muted">
           <th scope="col" className="py-2 text-left font-medium">
@@ -164,20 +165,21 @@ function CountTable({
   );
 }
 
-// The funnel's steps as bars on one scale. The numbers are text; the bars only repeat them.
+// The funnel's steps as bars on one scale. The numbers are text; the bars only repeat them. The last
+// step, the unlock, is green.
 function Funnel({ steps }: { steps: [label: string, value: number][] }) {
   const max = Math.max(...steps.map(([, value]) => value), 1);
   return (
     <dl className="mt-4 grid gap-4">
-      {steps.map(([label, value]) => (
+      {steps.map(([label, value], i) => (
         // The bar is inside the dd, as a group in a dl holds only dt and dd; it is placed under both.
         <div key={label} className="relative flex items-baseline justify-between gap-3 pb-4.5">
           <dt className="text-sm">{label}</dt>
-          <dd className="font-semibold">
+          <dd className="font-semibold tabular-nums">
             {number.format(value)}
             <span
               aria-hidden
-              className="absolute bottom-0 left-0 h-3 rounded-r-sm bg-accent"
+              className={`absolute bottom-0 left-0 h-3 rounded-r-sm ${i === steps.length - 1 ? "bg-success" : "bg-border-strong"}`}
               style={{ width: `${(value / max) * 100}%` }}
             />
           </dd>
@@ -198,24 +200,21 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
     ["Emails collected", emails],
   ];
   return (
-    <main className="mx-auto max-w-2xl p-4 sm:p-8">
-      <Link to="/" className="text-sm text-muted underline">
-        Back to dashboard
-      </Link>
-      <h1 className="mt-4 text-2xl font-semibold">Stats</h1>
-      <nav aria-label="Date range" className="mt-4 flex flex-wrap gap-2">
+    <DashboardFrame current="stats">
+      <PageHeader title="Stats" />
+      <nav aria-label="Date range" className="mt-6 flex flex-wrap gap-1">
         {RANGES.map((range) => (
           <Link
             key={range}
             to={`/stats?days=${range}`}
             aria-current={range === days ? "page" : undefined}
-            className={`rounded-full border border-border-strong px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${range === days ? "bg-accent text-accent-foreground" : "hover:bg-subtle"}`}
+            className="rounded-md px-3 py-2 text-sm font-medium text-muted hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-[current=page]:bg-tint aria-[current=page]:text-tint-ink"
           >
             Last {range} days
           </Link>
         ))}
       </nav>
-      <p className="mt-3 text-sm text-muted">
+      <p className="mt-3 max-w-prose text-sm text-muted">
         {from} to {to}, in UTC. These count actions, not people, and large numbers are estimates.
         {recentDays &&
           ` Days more than ${recentDays} days ago come from totals saved each night, so they are there only from when that started.`}
@@ -225,16 +224,17 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
           Stats are not available right now.
         </p>
       )}
-      <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {/* One strip: each number draws its left and top line, and the strip clips the outer ones. */}
+      <dl className="mt-6 grid grid-cols-2 overflow-hidden border-y border-border sm:grid-cols-4">
         {tiles.map(
           ([label, value]) =>
             (available || value !== undefined) && (
-              <Card key={label} className="p-4">
+              <div key={label} className="-mt-px -ml-px border-t border-l border-border px-4 py-4">
                 <dt className="text-sm text-muted">{label}</dt>
-                <dd className="mt-1 text-xl font-semibold">
+                <dd className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">
                   {value === undefined ? "Not available" : number.format(value)}
                 </dd>
-              </Card>
+              </div>
             ),
         )}
       </dl>
@@ -271,7 +271,10 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
                     title === null ? (
                       <span className="text-muted">Deleted resource</span>
                     ) : (
-                      <Link to={`/resources/${id}`} className="underline">
+                      <Link
+                        to={`/resources/${id}`}
+                        className="underline underline-offset-4 hover:text-muted"
+                      >
                         {title}
                       </Link>
                     ),
@@ -337,13 +340,13 @@ export default function Stats({ loaderData }: Route.ComponentProps) {
         </>
       )}
       {pageUrl && (
-        <div className="mt-8">
+        <div className="mt-12 border-t border-border pt-8">
           <ShareLinks
             pageUrl={pageUrl}
             hint="Links to your profile. Use the matching one on each platform, so your stats show where visitors came from. A published resource has its own links on its page in the dashboard."
           />
         </div>
       )}
-    </main>
+    </DashboardFrame>
   );
 }

@@ -72,6 +72,11 @@ describe("/resources/:id access", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('value="my-guide"');
+    // Outside the form's element, so they are saved only through its id.
+    expect(html).toMatch(/<form[^>]*id="details"/);
+    for (const name of ["slug", "sort", "featured"]) {
+      expect(html).toMatch(new RegExp(`<input[^>]*form="details"[^>]*name="${name}"`));
+    }
     expect(html).toContain("Publish");
   });
 

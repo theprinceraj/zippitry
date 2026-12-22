@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 
 import { showsFileList } from "~/components/blocks/block-renderer";
+import { DashboardFrame } from "~/components/dashboard-frame";
 import { ResourceEditor } from "~/components/editor/resource-editor";
 import { draftOf, editGates } from "~/components/gates/edit";
 import { GatesPanel } from "~/components/gates/gates-panel";
@@ -18,7 +19,9 @@ import { ShareLinks } from "~/components/share-links";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
+import { PageHeader } from "~/components/ui/page-header";
 import { Pill, type PillProps } from "~/components/ui/pill";
+import { Textarea } from "~/components/ui/textarea";
 import {
   SAVE_CLOCK,
   SAVE_GONE,
@@ -377,6 +380,10 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return [{ title: `${loaderData?.values.title ?? "Resource"} · Zippitry` }];
 }
 
+// The form of the title, summary, address, order and featured. Some of its fields are in the side
+// column, outside its element, and join it by this id.
+const DETAILS_FORM = "details";
+
 export default function ResourcePage({ loaderData, actionData }: Route.ComponentProps) {
   // After a POST, show what was submitted (or saved): the loader may have read it before.
   const values = actionData?.values ?? loaderData.values;
@@ -384,34 +391,42 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
   const { status, coverKey, readOnly } = loaderData;
   const gateEdit = actionData?.gateEdit;
   return (
-    <main className="mx-auto max-w-xl p-4 sm:p-8">
-      <p className="flex justify-between gap-3 text-sm">
-        <Link to="/" className="text-muted underline">
-          Back to dashboard
-        </Link>
-        <Link to={`/resources/${loaderData.id}/preview`} className="font-medium underline">
+    <DashboardFrame current="resources">
+      <Link
+        to="/"
+        className="mb-3 inline-block rounded-md text-sm font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <span aria-hidden>← </span>Resources
+      </Link>
+      <PageHeader title={loaderData.values.title}>
+        <Link
+          to={`/resources/${loaderData.id}/preview`}
+          className="inline-flex h-10 items-center rounded-md border border-border-strong px-4 text-sm font-medium hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
           Preview
         </Link>
-      </p>
-      <Card className="mt-4 max-sm:p-4">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="truncate text-2xl font-semibold">{loaderData.values.title}</h1>
+      </PageHeader>
+      {readOnly && <p className="mt-2 text-sm text-danger">{readOnly}</p>}
+      {!readOnly && status === "suspended" && (
+        <p className="mt-2 text-sm text-danger">{SUSPENDED}</p>
+      )}
+      {errors.form && !readOnly && errors.form !== SUSPENDED && (
+        <p className="mt-2 text-sm text-danger">{errors.form}</p>
+      )}
+      {actionData?.saved && (
+        <p role="status" className="mt-2 text-sm text-muted">
+          Saved.
+        </p>
+      )}
+      {/* Wide screens: the content at the left, everything about it at the right. One column
+          otherwise, with publishing first. Grid columns and fieldsets default to their content's
+          width; these may shrink on phones. */}
+      <fieldset
+        disabled={readOnly !== null}
+        className="mt-6 grid min-w-0 grid-cols-1 gap-x-10 gap-y-8 xl:grid-cols-[minmax(0,1fr)_20rem] xl:grid-rows-[auto_1fr]"
+      >
+        <Card className="flex items-center justify-between gap-3 xl:col-start-2">
           <Pill tone={statusTone[status]}>{status}</Pill>
-        </header>
-        {readOnly && <p className="mt-2 text-sm text-danger">{readOnly}</p>}
-        {!readOnly && status === "suspended" && (
-          <p className="mt-2 text-sm text-danger">{SUSPENDED}</p>
-        )}
-        {errors.form && !readOnly && errors.form !== SUSPENDED && (
-          <p className="mt-2 text-sm text-danger">{errors.form}</p>
-        )}
-        {actionData?.saved && (
-          <p role="status" className="mt-2 text-sm text-muted">
-            Saved.
-          </p>
-        )}
-        {/* Grid columns and fieldsets default to their content's width; these may shrink on phones. */}
-        <fieldset disabled={readOnly !== null} className="mt-6 grid min-w-0 grid-cols-1 gap-6">
           {status !== "suspended" && (
             <Form method="post">
               <input
@@ -424,42 +439,9 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
               </Button>
             </Form>
           )}
-          <section className="grid grid-cols-1 gap-2">
-            {coverKey ? (
-              <img
-                src={`/_img/${coverKey}`}
-                alt="Cover"
-                className="aspect-video w-full rounded-md object-cover"
-              />
-            ) : (
-              <div aria-hidden className="aspect-video w-full rounded-md bg-subtle" />
-            )}
-            <Form method="post" encType="multipart/form-data" className="flex items-end gap-2">
-              <input type="hidden" name="intent" value="cover" />
-              <Input
-                label="Cover image"
-                name="cover"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                error={errors.cover}
-                hint="PNG, JPEG or WebP, up to 1 MB."
-                required
-                className="py-2"
-              />
-              <Button type="submit" variant="secondary">
-                Upload
-              </Button>
-            </Form>
-            {coverKey && (
-              <Form method="post">
-                <input type="hidden" name="intent" value="remove-cover" />
-                <Button type="submit" variant="ghost" size="sm">
-                  Remove cover
-                </Button>
-              </Form>
-            )}
-          </section>
-          <Form method="post" className="grid gap-4">
+        </Card>
+        <div className="grid grid-cols-1 content-start gap-8 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+          <Form method="post" id={DETAILS_FORM} className="grid grid-cols-1 gap-5">
             <input type="hidden" name="intent" value="save" />
             <Input
               label="Title"
@@ -469,54 +451,24 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
               maxLength={RESOURCE_TITLE_MAX}
               required
             />
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="summary" className="text-sm font-medium text-ink">
-                Summary
-              </label>
-              <textarea
-                id="summary"
-                name="summary"
-                rows={3}
-                defaultValue={values.summary}
-                maxLength={SUMMARY_MAX}
-                aria-describedby="summary-hint"
-                aria-invalid={errors.summary ? true : undefined}
-                className="rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              />
-              <p
-                id="summary-hint"
-                className={`text-sm ${errors.summary ? "text-danger" : "text-muted"}`}
-              >
-                {errors.summary ?? `Optional, up to ${SUMMARY_MAX} characters.`}
-              </p>
-            </div>
-            <Input
-              label="Slug"
-              name="slug"
-              defaultValue={values.slug}
-              error={errors.slug}
-              hint="The end of the resource's address. Changing it breaks links to the old one."
-              maxLength={SLUG_MAX}
-              required
-              autoCapitalize="none"
-              spellCheck={false}
+            <Textarea
+              label="Summary"
+              id="summary"
+              name="summary"
+              rows={3}
+              defaultValue={values.summary}
+              error={errors.summary}
+              hint={`Optional, up to ${SUMMARY_MAX} characters.`}
+              maxLength={SUMMARY_MAX}
             />
-            <Input
-              label="Order"
-              name="sort"
-              type="number"
-              min={0}
-              max={SORT_MAX}
-              defaultValue={values.sort}
-              error={errors.sort}
-              hint="Lower numbers come first."
-              required
-            />
-            <label className="flex items-center gap-2 text-sm text-ink">
-              <input type="checkbox" name="featured" defaultChecked={values.featured} />
-              Featured
-            </label>
-            <Button type="submit">Save</Button>
+            {/* The main action once there is nothing to publish. */}
+            <Button
+              type="submit"
+              variant={status === "draft" ? "secondary" : "primary"}
+              className="justify-self-start"
+            >
+              Save
+            </Button>
           </Form>
           <ResourceEditor
             key={loaderData.id}
@@ -529,11 +481,95 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
             ownStorage={loaderData.ownStorage}
             readOnly={readOnly !== null}
           />
+        </div>
+        <div className="grid grid-cols-1 content-start divide-y divide-border *:py-8 *:first:pt-0 *:last:pb-0 max-xl:border-t max-xl:border-border max-xl:pt-8 xl:col-start-2">
+          <section className="grid grid-cols-1 gap-3">
+            {coverKey ? (
+              <img
+                src={`/_img/${coverKey}`}
+                alt="Cover"
+                className="aspect-video w-full max-w-md rounded-md border border-border object-cover"
+              />
+            ) : (
+              <div aria-hidden className="aspect-video w-full max-w-md rounded-md bg-subtle" />
+            )}
+            <Form method="post" encType="multipart/form-data" className="flex items-start gap-3">
+              <input type="hidden" name="intent" value="cover" />
+              <div className="min-w-0 flex-1">
+                <Input
+                  label="Cover image"
+                  name="cover"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  error={errors.cover}
+                  hint="PNG, JPEG or WebP, up to 1 MB."
+                  required
+                  className="py-2 file:mr-3 file:border-0 file:bg-transparent file:p-0 file:font-medium file:text-ink"
+                />
+              </div>
+              <Button type="submit" variant="secondary" className="mt-6.5">
+                Upload
+              </Button>
+            </Form>
+            {coverKey && (
+              <Form method="post">
+                <input type="hidden" name="intent" value="remove-cover" />
+                <Button type="submit" variant="ghost" size="sm" className="-ml-3">
+                  Remove cover
+                </Button>
+              </Form>
+            )}
+          </section>
           <GatesPanel
             drafts={gateEdit?.drafts ?? loaderData.gates}
             errors={gateEdit?.errors ?? {}}
             notice={gateEdit?.notice}
           />
+          <section className="grid grid-cols-1 gap-5">
+            <Input
+              form={DETAILS_FORM}
+              label="Slug"
+              name="slug"
+              defaultValue={values.slug}
+              error={errors.slug}
+              hint="The end of the resource's address. Changing it breaks links to the old one."
+              maxLength={SLUG_MAX}
+              required
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+            <Input
+              form={DETAILS_FORM}
+              label="Order"
+              name="sort"
+              type="number"
+              min={0}
+              max={SORT_MAX}
+              defaultValue={values.sort}
+              error={errors.sort}
+              hint="Lower numbers come first."
+              required
+            />
+            <label className="flex items-center gap-2 justify-self-start text-sm font-medium text-ink">
+              <input
+                form={DETAILS_FORM}
+                type="checkbox"
+                name="featured"
+                defaultChecked={values.featured}
+                className="size-4 accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              />
+              Featured
+            </label>
+            {/* The same form's Save, for these fields: on phones the other one is far up. */}
+            <Button
+              form={DETAILS_FORM}
+              type="submit"
+              variant="secondary"
+              className="justify-self-start"
+            >
+              Save
+            </Button>
+          </section>
           <PostLinksPanel
             key={loaderData.posts.length}
             posts={loaderData.posts}
@@ -548,8 +584,10 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
           )}
           {status !== "suspended" && (
             <details>
-              <summary className="cursor-pointer text-sm text-danger">Delete this resource</summary>
-              <Form method="post" className="mt-2 grid justify-items-start gap-2">
+              <summary className="cursor-pointer rounded-sm text-sm font-medium text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                Delete this resource
+              </summary>
+              <Form method="post" className="mt-3 grid justify-items-start gap-3">
                 <input type="hidden" name="intent" value="delete" />
                 <p className="text-sm text-muted">
                   This deletes the resource, its cover, its files and its post links for good. It
@@ -561,8 +599,8 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
               </Form>
             </details>
           )}
-        </fieldset>
-      </Card>
-    </main>
+        </div>
+      </fieldset>
+    </DashboardFrame>
   );
 }

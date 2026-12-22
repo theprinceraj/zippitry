@@ -1,7 +1,10 @@
 import { env } from "cloudflare:workers";
 import { data, Form, Link } from "react-router";
 
+import { DashboardFrame } from "~/components/dashboard-frame";
 import { Button } from "~/components/ui/button";
+import { PageHeader } from "~/components/ui/page-header";
+import { Select } from "~/components/ui/select";
 import { siteContext } from "~/lib/site";
 import { loaderCacheControl } from "~/server/creator";
 import { getDb } from "~/server/db/client";
@@ -72,53 +75,49 @@ export function meta() {
 export default function Leads({ loaderData }: Route.ComponentProps) {
   const { leads, resources, resource, newestHref, olderHref } = loaderData;
   return (
-    <main className="mx-auto max-w-2xl p-4 sm:p-8">
-      <Link to="/" className="text-sm text-muted underline">
-        Back to dashboard
-      </Link>
-      <header className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Leads</h1>
+    <DashboardFrame current="leads">
+      <PageHeader
+        title="Leads"
+        description="Email addresses visitors gave to unlock your resources. Nobody checked that they are theirs."
+      >
         {/* A plain link: the browser downloads it, the router must not fetch it. */}
-        <a href="/leads/export" download className="font-medium underline">
+        <a
+          href="/leads/export"
+          download
+          className="inline-flex h-10 items-center rounded-md border border-border-strong px-4 text-sm font-medium hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
           Export all as CSV
         </a>
-      </header>
-      <p className="mt-2 text-muted">
-        Email addresses visitors gave to unlock your resources. Nobody checked that they are theirs.
-      </p>
-      <Form method="get" className="mt-6 flex flex-wrap items-end gap-3">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <label htmlFor="resource" className="text-sm font-medium text-ink">
-            Resource
-          </label>
-          <select
-            // Remounts when the filter changes by navigation, so it shows the applied one.
-            key={resource}
-            id="resource"
-            name="resource"
-            defaultValue={resource}
-            className="h-10 w-64 max-w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <option value="">All resources</option>
-            {resources.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
+      </PageHeader>
+      <Form method="get" className="mt-8 flex flex-wrap items-end gap-3">
+        <Select
+          // Remounts when the filter changes by navigation, so it shows the applied one.
+          key={resource}
+          label="Resource"
+          id="resource"
+          name="resource"
+          defaultValue={resource}
+          className="w-64"
+        >
+          <option value="">All resources</option>
+          {resources.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
         <Button type="submit" variant="secondary">
           Filter
         </Button>
       </Form>
       {leads.length === 0 ? (
-        <p className="mt-6 text-muted">
+        <p className="mt-6 rounded-xl bg-subtle p-6 text-muted">
           {resource || newestHref
             ? "No leads here."
             : "No leads yet. Add an email gate to a resource to collect them."}
         </p>
       ) : (
-        <ul className="mt-6 divide-y divide-border">
+        <ul className="mt-6 divide-y divide-border border-y border-border">
           {leads.map((lead) => (
             <li key={lead.id} className="flex items-start justify-between gap-4 py-3">
               <div className="min-w-0">
@@ -128,7 +127,7 @@ export default function Leads({ loaderData }: Route.ComponentProps) {
                   {lead.deleted && " (deleted)"}
                 </p>
               </div>
-              <time dateTime={lead.date} className="shrink-0 text-sm text-muted">
+              <time dateTime={lead.date} className="shrink-0 text-sm text-muted tabular-nums">
                 {lead.date}
               </time>
             </li>
@@ -138,19 +137,25 @@ export default function Leads({ loaderData }: Route.ComponentProps) {
       {(newestHref || olderHref) && (
         <nav aria-label="Pages" className="mt-6 flex justify-between gap-4">
           {newestHref ? (
-            <Link className="font-medium underline" to={newestHref}>
+            <Link
+              className="rounded-sm font-medium underline underline-offset-4 hover:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              to={newestHref}
+            >
               Newest
             </Link>
           ) : (
             <span />
           )}
           {olderHref && (
-            <Link className="font-medium underline" to={olderHref}>
+            <Link
+              className="rounded-sm font-medium underline underline-offset-4 hover:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              to={olderHref}
+            >
               Older
             </Link>
           )}
         </nav>
       )}
-    </main>
+    </DashboardFrame>
   );
 }

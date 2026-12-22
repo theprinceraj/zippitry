@@ -58,8 +58,11 @@ export function meta({ loaderData }: Route.MetaArgs) {
 export default function ResourcePreview({ loaderData }: Route.ComponentProps) {
   return (
     <>
-      <p className="mx-auto max-w-2xl px-4 pt-6 sm:px-8">
-        <Link to={`/resources/${loaderData.id}`} className="text-sm text-muted underline">
+      <p className="border-b border-border bg-subtle px-4 py-2 text-sm sm:px-8">
+        <Link
+          to={`/resources/${loaderData.id}`}
+          className="inline-block rounded-md py-1 font-medium text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
           Back to editor
         </Link>
       </p>

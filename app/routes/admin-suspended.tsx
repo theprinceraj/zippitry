@@ -1,9 +1,9 @@
 import { env } from "cloudflare:workers";
 import { data, Form } from "react-router";
 
-import { AdminPage, NoteField, Pager, PublicLink, selectClass } from "~/components/admin";
+import { AdminPage, NoteField, Pager, PublicLink } from "~/components/admin";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
+import { Select } from "~/components/ui/select";
 import { creatorSiteUrl } from "~/lib/site";
 import { adminAction } from "~/server/admin";
 import { loaderCacheControl } from "~/server/creator";
@@ -68,46 +68,40 @@ export default function Suspended({ loaderData, actionData }: Route.ComponentPro
   const { kind, items, newestHref, olderHref } = loaderData;
   return (
     <AdminPage title="Suspended" result={actionData}>
-      <Form method="get" className="mt-6 flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="kind" className="text-sm font-medium text-ink">
-            Show
-          </label>
-          {/* Remounts when the filter changes by navigation, so it shows the applied one. */}
-          <select key={kind} id="kind" name="kind" defaultValue={kind} className={selectClass}>
-            <option value="tenant">Workspaces</option>
-            <option value="resource">Resources</option>
-          </select>
-        </div>
+      <Form method="get" className="mt-8 flex flex-wrap items-end gap-3">
+        {/* Remounts when the filter changes by navigation, so it shows the applied one. */}
+        <Select key={kind} label="Show" id="kind" name="kind" defaultValue={kind} className="w-48">
+          <option value="tenant">Workspaces</option>
+          <option value="resource">Resources</option>
+        </Select>
         <Button type="submit" variant="secondary">
           Filter
         </Button>
       </Form>
       {items.length === 0 ? (
-        <p className="mt-4 text-muted">Nothing suspended here.</p>
+        <p className="mt-6 rounded-xl bg-subtle p-6 text-muted">Nothing suspended here.</p>
       ) : (
-        <ul className="mt-4 grid gap-4">
+        <ul className="mt-6 divide-y divide-border border-y border-border">
           {items.map((item) => (
-            <li key={item.id}>
-              <Card className="grid gap-3 p-4">
-                <p className="text-sm break-words">
-                  <PublicLink href={item.url}>{item.handle}</PublicLink>
-                  {item.detail && ` / ${item.detail}`}
-                </p>
-                <Form method="post" className="grid justify-items-start gap-3">
-                  <input type="hidden" name={kind} value={item.id} />
-                  <NoteField />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    variant="secondary"
-                    name="intent"
-                    value={`restore-${kind}`}
-                  >
-                    Restore
-                  </Button>
-                </Form>
-              </Card>
+            <li key={item.id} className="grid gap-3 py-6">
+              <p className="text-sm break-words">
+                <PublicLink href={item.url}>{item.handle}</PublicLink>
+                {item.detail && ` / ${item.detail}`}
+              </p>
+              <Form method="post" className="grid gap-3">
+                <input type="hidden" name={kind} value={item.id} />
+                <NoteField />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  className="justify-self-start"
+                  name="intent"
+                  value={`restore-${kind}`}
+                >
+                  Restore
+                </Button>
+              </Form>
             </li>
           ))}
         </ul>
