@@ -12,6 +12,34 @@ export type Article = {
 
 export const ARTICLES: Article[] = [
   {
+    slug: "collect-emails-with-a-free-download",
+    title: "How to collect emails with a free download",
+    description:
+      "To collect emails with a free download, offer one useful file, ask only for an email address, and say what you will send. Here is each step.",
+    published: "2026-12-22",
+  },
+  {
+    slug: "share-a-free-resource-from-a-post",
+    title: "How to share a free resource from an Instagram or X post",
+    description:
+      "Give each resource its own page, then lead people there from the post: a link where the app allows it, your bio, or the post's own link.",
+    published: "2026-12-22",
+  },
+  {
+    slug: "comment-to-dm-or-a-resource-page",
+    title: "Comment-to-DM or a resource page: which should you use?",
+    description:
+      "Comment-to-DM sends a link to people who comment a keyword. A resource page is always open. What each does well, and when to use both.",
+    published: "2026-12-22",
+  },
+  {
+    slug: "where-to-host-files-you-give-away",
+    title: "Where to host files you give away",
+    description:
+      "A shared drive is fine for a few people. For a public giveaway, look at size limits, download costs and who owns the files. How to choose.",
+    published: "2026-12-22",
+  },
+  {
     slug: "what-is-a-follow-gate",
     title: "What is a follow gate?",
     description:
