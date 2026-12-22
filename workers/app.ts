@@ -1,6 +1,7 @@
 import { createRequestHandler, RouterContextProvider } from "react-router";
 
 import { routeHost, siteContext } from "~/lib/site";
+import { newNonce, NO_FRAMING, nonceContext, pagePolicy } from "~/server/csp";
 import { getDb } from "~/server/db/client";
 import { serveImage } from "~/server/images";
 import { logError, newRequestId, withRequestId } from "~/server/log";
@@ -24,13 +25,18 @@ const requestHandler = createRequestHandler(
   import.meta.env.MODE,
 );
 
-async function handle(request: Request, env: Env): Promise<Response> {
+async function handle(request: Request, env: Env, nonce: string): Promise<Response> {
+  const url = new URL(request.url);
+  // HSTS covers a browser only after its first secure visit. Local dev has no HTTPS.
+  if (url.protocol === "http:" && env.ROOT_DOMAIN !== "localhost") {
+    url.protocol = "https:";
+    return Response.redirect(url.toString(), 308);
+  }
   // CSRF (SPEC §10), for every host and route.
   if (isCrossOriginMutation(request)) {
     return new Response("Forbidden", { status: 403 });
   }
 
-  const url = new URL(request.url);
   const route = routeHost(url.hostname, env.ROOT_DOMAIN);
 
   if (route.kind === "redirect") {
@@ -50,6 +56,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
   const context = new RouterContextProvider();
   context.set(siteContext, route.site);
+  context.set(nonceContext, nonce);
   if (route.site.kind !== "dashboard") return requestHandler(request, context);
 
   // Sessions live only on app.<root>: resolve the user and workspace once, before any loader runs.
@@ -88,9 +95,10 @@ export default {
   fetch(request, env) {
     const requestId = newRequestId(request);
     return withRequestId(requestId, async () => {
+      const nonce = newNonce();
       let response: Response;
       try {
-        response = await handle(request, env);
+        response = await handle(request, env, nonce);
       } catch (error) {
         logError("request failed", error);
         response = new Response("Internal Server Error", {
@@ -102,9 +110,16 @@ export default {
       const identified = new Response(response.body, response);
       identified.headers.set("x-request-id", requestId);
       // Every answer, every host (#46): no MIME sniffing, and no page may be framed by another
-      // site. Appended, so a route's own policy (images.ts) is enforced alongside this one.
+      // site; pages also say which scripts may run (#142). Appended, so a route's own policy
+      // (images.ts) is enforced alongside this one.
       identified.headers.set("X-Content-Type-Options", "nosniff");
-      identified.headers.append("Content-Security-Policy", "frame-ancestors 'none'");
+      const isPage = response.headers.get("Content-Type")?.startsWith("text/html") ?? false;
+      identified.headers.append(
+        "Content-Security-Policy",
+        isPage ? pagePolicy(new URL(request.url).hostname, env.ROOT_DOMAIN, nonce) : NO_FRAMING,
+      );
+      // Production only (wrangler.jsonc): a browser remembers it for a year, whatever we do later.
+      if (env.HSTS) identified.headers.set("Strict-Transport-Security", env.HSTS);
       return identified;
     });
   },
