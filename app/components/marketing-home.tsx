@@ -89,9 +89,6 @@ function Tiles({ signInUrl }: { signInUrl: string }) {
             <Icon name="instagram" className="size-7" />
           </span>
           <span className={chip}>
-            <Icon name="tiktok" className="size-7" />
-          </span>
-          <span className={chip}>
             <Icon name="youtube" className="size-7" />
           </span>
           <span className={chip}>
@@ -153,11 +150,70 @@ function Tiles({ signInUrl }: { signInUrl: string }) {
   );
 }
 
+function PostStep({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <li className="flex flex-col gap-5">
+      <div
+        aria-hidden
+        className="flex h-44 flex-col justify-center gap-4 rounded-xl bg-surface p-5 text-ink"
+      >
+        {children}
+      </div>
+      <h3 className="text-xl font-semibold tracking-tight text-balance">{title}</h3>
+    </li>
+  );
+}
+
+const pill = "flex items-center gap-2 self-start rounded-full px-4 py-2 font-semibold";
+
+// "Paste the post link" (SPEC §7) in three pictures. Names only X and Instagram (owner, #170).
+function PostLinkSteps() {
+  return (
+    <ol className="mt-10 grid grid-cols-1 gap-8 rounded-2xl bg-violet p-6 text-[#fff] sm:p-8 lg:grid-cols-3 lg:gap-6">
+      <PostStep title="Someone copies the link of your post">
+        <span className="flex items-center gap-2.5">
+          <XIcon className="size-6" />
+          <Icon name="instagram" className="size-7" />
+        </span>
+        <span className="text-lg leading-snug font-medium">“12 reel hooks that work”</span>
+        <span className={`${pill} bg-subtle`}>
+          <Icon name="copy" className="size-5" />
+          Copy link
+        </span>
+      </PostStep>
+      <PostStep title="They paste it on your page">
+        <span className="truncate rounded-lg border border-border bg-background px-4 py-3">
+          https://instagram.com/reel/C8hooks
+        </span>
+        <span className={`${pill} bg-accent text-accent-foreground`}>Find resource</span>
+      </PostStep>
+      <PostStep title="It takes them to the right resource">
+        <span className="flex items-center gap-4">
+          <span className="relative size-20 shrink-0 overflow-hidden rounded-lg">
+            <Art name="hills" className="absolute inset-0 size-full" />
+          </span>
+          <span className="grid gap-1">
+            <span className="text-lg leading-snug font-semibold">Reel hooks that work</span>
+            <span className="flex items-center gap-1.5 text-muted">
+              <LockIcon className="size-4" />2 steps to open
+            </span>
+          </span>
+        </span>
+      </PostStep>
+    </ol>
+  );
+}
+
 const QUESTIONS = [
+  {
+    question: "How does my post lead to a resource?",
+    answer:
+      "In your dashboard, add your X or Instagram post's link to the resource it goes with. When someone copies that post's link and pastes it on your page, they land on that resource. You can also share the resource's own link.",
+  },
   {
     question: "What can I ask people to do?",
     answer:
-      "Follow you on X, Instagram or TikTok, subscribe on YouTube, like a post on any of them, or leave an email. Use one step or several. Emails go into a list you can export.",
+      "Follow you on X or Instagram, subscribe on YouTube, like a post on any of them, or leave an email. Use one step or several. Emails go into a list you can export.",
   },
   {
     question: "What do my visitors need?",
@@ -209,6 +265,10 @@ export function MarketingHome({ signInUrl, host }: { signInUrl: string; host: st
           </section>
         </div>
         <div className="mx-auto max-w-6xl px-4 sm:px-8">
+          <section className="pt-20 sm:pt-24">
+            <h2 className={heading}>From your post to your page</h2>
+            <PostLinkSteps />
+          </section>
           <section className="pt-20 sm:pt-24">
             <h2 className={heading}>Pick what opens it</h2>
             <Tiles signInUrl={signInUrl} />
