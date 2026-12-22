@@ -108,7 +108,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 
 ## Uploaded image
 - Definition: an image uploaded into an image block; a `files` row of kind `media` (PNG, JPEG, WebP or GIF, at most 10 MB), shown through a 1 h signed URL.
-- Boundary: never listed in a file list, zipped into a bundle or served by `/d/`. An image block holds a link or an uploaded image, not both.
+- Boundary: never listed in a file list, zipped into a bundle or served by `/d/`. An image block holds only an uploaded image, never a link (#143).
 - Avoid: "media file" in UI copy.
 - Resolved ambiguity: removing it from the document starts a 3 h grace (`unused_since`); undo within it restores the image, after it the image is deleted.
 
