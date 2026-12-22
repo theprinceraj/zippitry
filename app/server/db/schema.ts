@@ -208,6 +208,20 @@ export const tenants = sqliteTable(
   ],
 );
 
+// A handle a workspace renamed away from, kept for it until `expires_at` (SPEC §8), so nobody else can
+// take over its old links. Past that the row means nothing; the next claim of the handle removes it.
+export const handleHolds = sqliteTable(
+  "handle_holds",
+  {
+    handle: text("handle").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("handle_holds_tenant_idx").on(t.tenantId)],
+);
+
 // A workspace's own R2 bucket (SPEC §6.1). The secret key is stored only encrypted
 // (app/server/storage-crypto.ts); `key_version` names the master key that encrypted it.
 export const storageConns = sqliteTable(

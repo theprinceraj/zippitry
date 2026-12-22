@@ -1,11 +1,28 @@
 import { waitUntil } from "cloudflare:workers";
-import { eq, getTableColumns, isNull } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  exists,
+  getTableColumns,
+  gt,
+  isNull,
+  ne,
+  notExists,
+  sql,
+} from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { uuidv7 } from "../db/ids";
-import { tenantInsertSchema, tenants, tenantUpdateSchema } from "../db/schema";
+import { handleHolds, tenantInsertSchema, tenants, tenantUpdateSchema } from "../db/schema";
 import { logError } from "../log";
-import { type HandleScope, handleScope, type TenantScope, tenantScope } from "./scope";
+import {
+  type HandleScope,
+  handleScope,
+  scopeTenantId,
+  type TenantScope,
+  tenantScope,
+} from "./scope";
 import { scopedTable, type Statement } from "./scoped";
 
 // A tenant's own row is scoped by its id, so a creator can only write their own profile.
@@ -112,7 +129,7 @@ export async function markFirstUnlock(scope: TenantScope, db: Db): Promise<boole
 export const getTenant = (scope: TenantScope, ctx: Ctx) =>
   tenantRows.select(scope, ctx.db).then(([row]) => row);
 
-// A create or update lost a UNIQUE race: the handle is taken, or the owner has a workspace.
+// The handle is taken or held for another workspace, or the owner has a workspace.
 export class TenantConflictError extends Error {
   constructor(readonly column: "handle" | "owner") {
     super(column === "handle" ? "Handle is taken" : "User already owns a workspace");
@@ -128,19 +145,124 @@ function uniqueConflict(error: unknown): TenantConflictError | null {
   return null;
 }
 
+// How long a handle stays reserved for the workspace that renamed away from it (SPEC §8).
+export const HANDLE_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
+// Holds one workspace can have at once, so renaming cannot be used to reserve handles in bulk.
+export const HANDLE_HOLDS_MAX = 5;
+
+// The workspace already holds HANDLE_HOLDS_MAX old handles, so it cannot leave another one yet.
+export class HandleHoldLimitError extends Error {
+  constructor() {
+    super("Too many handle changes");
+  }
+}
+
+// `handle`, still held at `now` for a workspace other than `tenantId`.
+const heldForOther = (db: Db, handle: string, tenantId: string, now: number) =>
+  db
+    .select({ handle: handleHolds.handle })
+    .from(handleHolds)
+    .where(
+      and(
+        eq(handleHolds.handle, handle),
+        ne(handleHolds.tenantId, tenantId),
+        gt(handleHolds.expiresAt, new Date(now)),
+      ),
+    );
+
 // Creates a workspace; the new row's id becomes its scope. Throws TenantConflictError when the
 // handle or the owner is already taken: the UNIQUE indexes decide, so racing requests are safe.
+// A handle held for another workspace counts as taken; the check is in the insert's transaction.
 export async function createTenant(
   ctx: Ctx,
   values: Omit<typeof tenants.$inferInsert, "id">,
 ): Promise<typeof tenants.$inferSelect> {
-  const [row] = await tenantRows
-    .insert(tenantScope(uuidv7()), ctx.db, values)
+  const id = uuidv7();
+  const parsed = tenantInsertSchema.parse({ ...values, id });
+  const { db } = ctx;
+  const [[row], refused] = await db
+    .batch([
+      db
+        .insert(tenants)
+        .values({ ...parsed, id })
+        .returning(),
+      // Takes the insert back when the handle is held: SQLite has no conditional INSERT ... VALUES.
+      db
+        .delete(tenants)
+        .where(and(eq(tenants.id, id), exists(heldForOther(db, parsed.handle, id, Date.now()))))
+        .returning({ id: tenants.id }),
+      // What is left is an expired hold; the handle has a new owner.
+      db
+        .delete(handleHolds)
+        .where(and(eq(handleHolds.handle, parsed.handle), exists(ownRow(db, id, parsed.handle)))),
+    ])
     .catch((error: unknown) => {
       throw uniqueConflict(error) ?? error;
     });
+  if (refused.length > 0) throw new TenantConflictError("handle");
   // Drop a cached "unknown handle" so the new site is reachable at once.
   await forgetHandles(ctx, row.handle);
+  return row;
+}
+
+// The workspace's row, only while it has `handle`.
+const ownRow = (db: Db, tenantId: string, handle: string) =>
+  db
+    .select({ id: tenants.id })
+    .from(tenants)
+    .where(and(eq(tenants.id, tenantId), eq(tenants.handle, handle)));
+
+// A rename, in one transaction: the old handle is held for the workspace, the new one is taken
+// unless it is held for another, and the workspace's own hold on it ends. Undefined when refused.
+async function renameTenant(
+  scope: TenantScope,
+  db: Db,
+  set: Parameters<typeof tenantRows.update>[2] & { handle: string },
+) {
+  const tenantId = scopeTenantId(scope);
+  if (tenantId === null) throw new TypeError("a rename needs a tenant scope");
+  const now = Date.now();
+  const expiresAt = new Date(now + HANDLE_HOLD_MS);
+  const { handle } = set;
+  const free = notExists(heldForOther(db, handle, tenantId, now));
+
+  const [{ holds }] = await db
+    .select({ holds: count() })
+    .from(handleHolds)
+    .where(
+      and(
+        eq(handleHolds.tenantId, tenantId),
+        gt(handleHolds.expiresAt, new Date(now)),
+        // Taking a held handle back ends its hold.
+        ne(handleHolds.handle, handle),
+      ),
+    );
+  if (holds >= HANDLE_HOLDS_MAX) throw new HandleHoldLimitError();
+
+  const [, [row]] = await db.batch([
+    db
+      .insert(handleHolds)
+      .select(
+        db
+          .select({
+            handle: tenants.handle,
+            tenantId: tenants.id,
+            expiresAt: sql<Date>`${expiresAt.getTime()}`.as("expires_at"),
+          })
+          .from(tenants)
+          .where(and(eq(tenants.id, tenantId), ne(tenants.handle, handle), free)),
+      )
+      // An old, expired hold of the handle, whoever had it.
+      .onConflictDoUpdate({ target: handleHolds.handle, set: { tenantId, expiresAt } }),
+    db
+      .update(tenants)
+      .set(set)
+      .where(and(eq(tenants.id, tenantId), free))
+      .returning(),
+    db
+      .delete(handleHolds)
+      .where(and(eq(handleHolds.handle, handle), exists(ownRow(db, tenantId, handle)))),
+  ]);
   return row;
 }
 
@@ -154,10 +276,19 @@ export async function updateTenant(
   // Only a handle or status change affects the cache, so only then read the old handle.
   const affectsCache = "handle" in set || "status" in set;
   const before = affectsCache ? await getTenant(scope, ctx) : undefined;
-  // A handle another tenant holds throws TenantConflictError("handle"), as in createTenant.
-  const [row] = await tenantRows.update(scope, ctx.db, set).catch((error: unknown) => {
+  const parsed = tenantUpdateSchema.parse(set);
+  delete parsed.id;
+  const { handle } = parsed;
+  const renames = before !== undefined && handle !== undefined && handle !== before.handle;
+  // A handle another tenant has or holds throws TenantConflictError("handle"), as in createTenant.
+  const row = await (
+    renames
+      ? renameTenant(scope, ctx.db, { ...parsed, handle })
+      : tenantRows.update(scope, ctx.db, set).then((rows) => rows[0])
+  ).catch((error: unknown) => {
     throw uniqueConflict(error) ?? error;
   });
+  if (renames && !row) throw new TenantConflictError("handle");
   // Handle or status changes must show on the public site now, not after the TTL.
   if (before && row) await forgetHandles(ctx, before.handle, row.handle);
   return row;

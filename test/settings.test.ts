@@ -3,11 +3,13 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { getDb } from "~/server/db/client";
-import { tenants, users } from "~/server/db/schema";
+import { handleHolds, tenants, users } from "~/server/db/schema";
 import { tenantScope } from "~/server/repo/scope";
 import {
   createTenant,
   findTenantByHandle,
+  HANDLE_HOLD_MS,
+  HANDLE_HOLDS_MAX,
   TenantConflictError,
   updateTenant,
 } from "~/server/repo/tenants";
@@ -212,6 +214,96 @@ describe("/settings handle change", () => {
     await handleCacheEntry("stay-put");
     await fetchApp("/settings", cookie, formFor("stay-put", { displayName: "Other" }));
     expect(await env.KV.get("tenant-by-handle:stay-put", "json")).not.toBeNull();
+  });
+});
+
+const holdOf = async (handle: string) =>
+  (await db.select().from(handleHolds).where(eq(handleHolds.handle, handle)))[0];
+const expire = (handle: string) =>
+  db
+    .update(handleHolds)
+    .set({ expiresAt: new Date(Date.now() - 1) })
+    .where(eq(handleHolds.handle, handle));
+const rename = (id: string, handle: string) => updateTenant(tenantScope(id), ctx, { handle });
+
+describe("held handles", () => {
+  it("holds the old handle for 30 days against other workspaces and onboarding", async () => {
+    const mine = await workspace("held-old");
+    const other = await workspace("held-other");
+    const before = Date.now();
+    await fetchApp("/settings", mine.cookie, formFor("held-new"));
+    const hold = await holdOf("held-old");
+    expect(hold.tenantId).toBe(mine.tenant.id);
+    expect(hold.expiresAt.getTime()).toBeGreaterThanOrEqual(before + HANDLE_HOLD_MS);
+    expect(hold.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + HANDLE_HOLD_MS);
+
+    const res = await fetchApp("/settings", other.cookie, formFor("held-old"));
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("That handle is taken.");
+    expect((await rowOf(other.tenant.id)).handle).toBe("held-other");
+    // The refused rename holds nothing.
+    expect(await holdOf("held-other")).toBeUndefined();
+
+    const [user] = await db.insert(users).values({ name: "New" }).returning();
+    const cookie = (await startSession(db, user.id)).split(";")[0];
+    const claim = await fetchApp("/onboarding", cookie, {
+      handle: "held-old",
+      displayName: "New",
+    });
+    expect(claim.status).toBe(409);
+    expect(await claim.text()).toContain("That handle is taken.");
+    expect(await db.select().from(tenants).where(eq(tenants.ownerUserId, user.id))).toEqual([]);
+    expect(await holdOf("held-old")).toEqual(hold);
+  });
+
+  it("lets the workspace take its handle back, which ends that hold", async () => {
+    const { tenant, cookie } = await workspace("back-old");
+    await rename(tenant.id, "back-new");
+    const res = await fetchApp("/settings", cookie, formFor("back-old"));
+    expect(res.status).toBe(200);
+    expect((await rowOf(tenant.id)).handle).toBe("back-old");
+    expect(await holdOf("back-old")).toBeUndefined();
+    expect((await holdOf("back-new")).tenantId).toBe(tenant.id);
+  });
+
+  it("frees the handle once the hold expired, for a rename and for a new workspace", async () => {
+    const mine = await workspace("expired-one");
+    await rename(mine.tenant.id, "expired-two");
+    await rename(mine.tenant.id, "expired-three");
+    await expire("expired-one");
+    await expire("expired-two");
+
+    const mover = await workspace("expired-mover");
+    expect(await rename(mover.tenant.id, "expired-one")).toMatchObject({ handle: "expired-one" });
+    expect(await holdOf("expired-one")).toBeUndefined();
+    expect((await workspace("expired-two")).tenant.handle).toBe("expired-two");
+    expect(await holdOf("expired-two")).toBeUndefined();
+    // Its next owner's rename holds it for them.
+    await rename(mover.tenant.id, "expired-moved");
+    expect((await holdOf("expired-one")).tenantId).toBe(mover.tenant.id);
+  });
+
+  it("keeps the old handle and saves nothing when the new one is taken", async () => {
+    await workspace("lost-taken");
+    const { tenant } = await workspace("lost-mine");
+    await expect(rename(tenant.id, "lost-taken")).rejects.toThrow(TenantConflictError);
+    expect(await holdOf("lost-mine")).toBeUndefined();
+  });
+
+  it("refuses to hold more than the limit, but still lets a held handle be taken back", async () => {
+    const { tenant, cookie } = await workspace("many-0");
+    for (let i = 1; i <= HANDLE_HOLDS_MAX; i++) await rename(tenant.id, `many-${i}`);
+    const res = await fetchApp("/settings", cookie, formFor("many-more"));
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("You changed your handle too often.");
+    expect((await rowOf(tenant.id)).handle).toBe(`many-${HANDLE_HOLDS_MAX}`);
+    expect(await rename(tenant.id, "many-0")).toMatchObject({ handle: "many-0" });
+  });
+
+  it("does not hold a handle when only other settings change", async () => {
+    const { cookie } = await workspace("same-handle");
+    await fetchApp("/settings", cookie, formFor("same-handle", { bio: "Hi" }));
+    expect(await holdOf("same-handle")).toBeUndefined();
   });
 });
 
