@@ -55,6 +55,8 @@ export default [
   // <root> only: the blog, one module per article, and what crawlers read.
   route("blog", "routes/blog.tsx"),
   ...ARTICLES.map(({ slug }) => route(articlePath(slug).slice(1), `content/blog/${slug}.tsx`)),
+  route("compare", "routes/compare.tsx"),
+  route("compare/:tool", "routes/compare-tool.tsx"),
   route("robots.txt", "routes/robots.ts"),
   route("sitemap.xml", "routes/sitemap.ts"),
   route("llms.txt", "routes/llms.ts"),
