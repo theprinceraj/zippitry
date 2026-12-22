@@ -30,7 +30,6 @@ import {
   CUSTOM_BLOCK_PROPS,
   type CustomBlockType,
   IMAGE_ALT_MAX,
-  imageUrl,
   stepsOf,
   videoUrl,
 } from "~/lib/blocks";
@@ -272,12 +271,10 @@ const signedMedia = z.object({ url: z.string() });
 function ImageUpload({
   fileId,
   editable,
-  onUploading,
   onChange,
 }: {
   fileId: string;
   editable: boolean;
-  onUploading: (uploading: boolean) => void;
   onChange: (fileId: string) => boolean;
 }) {
   const ctx = useContext(ResourceFilesContext);
@@ -309,7 +306,6 @@ function ImageUpload({
     if (!resourceId) return;
     setError(null);
     setProgress({ loaded: 0, total: file.size });
-    onUploading(true);
     onUpload(1);
     let id: string | undefined;
     try {
@@ -328,7 +324,6 @@ function ImageUpload({
       // Failed, or not taken: gives its reserved space back, as in the file list.
       if (id) await post(resourceId, { intent: "remove", fileId: id }).catch(() => {});
       setProgress(null);
-      onUploading(false);
       onUpload(-1);
     }
   }
@@ -353,7 +348,7 @@ function ImageUpload({
       )}
       {editable && !progress && !fileId && (
         <label className="cursor-pointer justify-self-start underline">
-          Or upload an image: PNG, JPEG, WebP or GIF, up to 10 MB
+          Upload an image: PNG, JPEG, WebP or GIF, up to 10 MB
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
@@ -375,34 +370,16 @@ const imageBlock = createReactBlockSpec(
   {
     render: function ImageBlock({ block, editor }) {
       const editable = useEditable(editor);
-      const [uploading, setUploading] = useState(false);
-      const { url, alt, fileId } = block.props;
-      // Read when the upload ends: the block may have got a link, or gone, meanwhile.
+      const { alt, fileId } = block.props;
+      // Read when the upload ends: the block may be gone.
       const take = (next: string) => {
-        const current = editor.getBlock(block.id);
-        if (current?.type !== "image" || (next && current.props.url)) return false;
-        editor.updateBlock(block.id, { props: { fileId: next, url: "" } });
+        if (editor.getBlock(block.id)?.type !== "image") return false;
+        editor.updateBlock(block.id, { props: { fileId: next } });
         return true;
       };
       return (
         <Frame label="Image" block={block} editor={editor}>
-          {!fileId && !uploading && (
-            <UrlField
-              label="Image link"
-              value={url}
-              schema={imageUrl}
-              editable={editable}
-              onCommit={(next) => editor.updateBlock(block, { props: { url: next } })}
-            />
-          )}
-          {!url && (
-            <ImageUpload
-              fileId={fileId}
-              editable={editable}
-              onUploading={setUploading}
-              onChange={take}
-            />
-          )}
+          <ImageUpload fileId={fileId} editable={editable} onChange={take} />
           <input
             value={alt}
             readOnly={!editable}
@@ -412,7 +389,6 @@ const imageBlock = createReactBlockSpec(
             onChange={(event) => editor.updateBlock(block, { props: { alt: event.target.value } })}
             className={field}
           />
-          {url && <img src={url} alt={alt} className="max-h-80 rounded-md object-contain" />}
         </Frame>
       );
     },
@@ -477,7 +453,7 @@ const ITEMS: Record<CustomBlockType, Omit<DefaultReactSuggestionItem, "onItemCli
   prompt: { title: "Prompt", subtext: "Text visitors can copy", aliases: ["code", "copy"] },
   steps: { title: "Steps", subtext: "A numbered how-to", aliases: ["howto", "list"] },
   callout: { title: "Callout", subtext: "A highlighted note", aliases: ["note", "tip"] },
-  image: { title: "Image", subtext: "A linked or uploaded image", aliases: ["picture", "photo"] },
+  image: { title: "Image", subtext: "An uploaded image", aliases: ["picture", "photo"] },
   video: { title: "Video", subtext: "A YouTube or Vimeo video", aliases: ["youtube", "vimeo"] },
   fileList: { title: "File list", subtext: "The resource's files", aliases: ["download"] },
 };
