@@ -156,7 +156,7 @@ export function MarketingHome({ signInUrl, host }: { signInUrl: string; host: st
             </Step>
             <Step number={3} title="Share the link">
               Put it in your post or bio. Visitors do the steps and get the resource. They don't
-              need an account.
+              need a Zippitry account.
             </Step>
           </ol>
         </section>
