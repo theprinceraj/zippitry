@@ -103,6 +103,10 @@
 }
 
 @layer base {
+  /* Keeps what has keyboard focus from sitting behind the bar (gate-modal.tsx). */
+  html:has([data-unlock-bar]) {
+    scroll-padding-bottom: 5.5rem;
+  }
   /* Dark values for every color token; same contrast guarantees as the light palette. */
   :root {
     color-scheme: light;

@@ -177,7 +177,7 @@ type ListType = keyof typeof LISTS;
 const isList = (type: string): type is ListType => Object.hasOwn(LISTS, type);
 const TONES = {
   info: "bg-subtle",
-  tip: "bg-tint text-tint-ink",
+  tip: "border-l-4 border-accent bg-tint text-tint-ink",
   warning: "bg-danger-soft",
 };
 

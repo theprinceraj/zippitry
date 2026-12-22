@@ -166,7 +166,7 @@ describe("custom blocks", () => {
         })),
       ),
     ).toMatchInlineSnapshot(
-      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><aside role="note" class="rounded-md px-4 py-3 bg-subtle"><span>info</span></aside><aside role="note" class="rounded-md px-4 py-3 bg-tint text-tint-ink"><span>tip</span></aside><aside role="note" class="rounded-md px-4 py-3 bg-danger-soft"><span>warning</span></aside></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><aside role="note" class="rounded-md px-4 py-3 bg-subtle"><span>info</span></aside><aside role="note" class="rounded-md px-4 py-3 border-l-4 border-accent bg-tint text-tint-ink"><span>tip</span></aside><aside role="note" class="rounded-md px-4 py-3 bg-danger-soft"><span>warning</span></aside></div>"`,
     );
   });
 

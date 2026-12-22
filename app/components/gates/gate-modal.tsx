@@ -80,7 +80,10 @@ export function GateModal({
   return (
     <>
       {/* Stays in view while the visitor scrolls what is public. */}
-      <div className="sticky bottom-0 mt-8 border-t border-border bg-background py-3">
+      <div
+        data-unlock-bar
+        className="sticky bottom-0 mt-8 border-t border-border bg-background py-3"
+      >
         <a
           href=""
           onClick={(event) => {
