@@ -79,7 +79,7 @@ export function ResourceView({
         <ThemeToggle />
       </header>
       <article className="mt-6">
-        <h1 className="font-display text-4xl text-ink">{title}</h1>
+        <h1 className="font-semibold tracking-tight text-4xl text-ink">{title}</h1>
         {summary && <p className="mt-2 text-lg text-muted">{summary}</p>}
         {coverKey && (
           <img

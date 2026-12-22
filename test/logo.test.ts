@@ -18,7 +18,7 @@ describe("logo", () => {
     expect(await html("http://app.localhost/login")).toContain(LOGO);
   });
 
-  it("is on the dashboard home, above its heading", async () => {
+  it("is on the dashboard home, in the menu", async () => {
     const db = getDb(env.DB);
     const [user] = await db.insert(users).values({ name: "Creator" }).returning();
     await createTenant(
@@ -31,7 +31,7 @@ describe("logo", () => {
       redirect: "manual",
     });
     expect(res.status).toBe(200);
-    expect(await res.text()).toMatch(new RegExp(`${LOGO}[^]*<h1[^>]*>Dashboard</h1>`));
+    expect(await res.text()).toMatch(new RegExp(`${LOGO}[^]*<h1[^>]*>Resources</h1>`));
   });
 });
 

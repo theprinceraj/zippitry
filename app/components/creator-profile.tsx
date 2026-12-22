@@ -70,12 +70,12 @@ export function CreatorProfile({
         ) : (
           <div
             aria-hidden
-            className="flex size-24 items-center justify-center rounded-full bg-subtle font-display text-4xl text-muted"
+            className="flex size-24 items-center justify-center rounded-full bg-subtle font-semibold tracking-tight text-4xl text-muted"
           >
             {displayName.slice(0, 1).toUpperCase()}
           </div>
         )}
-        <h1 className="mt-4 font-display text-4xl text-ink">{displayName}</h1>
+        <h1 className="mt-4 font-semibold tracking-tight text-4xl text-ink">{displayName}</h1>
         <p className="text-sm text-muted">@{handle}</p>
         {bio && <p className="mt-3 max-w-prose whitespace-pre-line text-ink">{bio}</p>}
         {links.length > 0 && (
@@ -96,7 +96,7 @@ export function CreatorProfile({
       </Card>
       {postMatch}
       <section className="mt-8" aria-labelledby="resources-heading">
-        <h2 id="resources-heading" className="font-display text-2xl text-ink">
+        <h2 id="resources-heading" className="font-semibold tracking-tight text-2xl text-ink">
           Resources
         </h2>
         {resources.length === 0 ? (

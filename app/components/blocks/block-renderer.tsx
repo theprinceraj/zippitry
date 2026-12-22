@@ -321,7 +321,7 @@ function defaultBlock(block: Node, children: ReactNode): ReactNode {
     case "heading": {
       const Tag = HEADINGS[p.level - 1];
       return (
-        <Tag style={look} className="font-display text-2xl">
+        <Tag style={look} className="font-semibold tracking-tight text-2xl">
           <Inline content={block.content} />
         </Tag>
       );

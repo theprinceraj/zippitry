@@ -2,10 +2,12 @@ import { env } from "cloudflare:workers";
 import { data, Form, Link, redirect } from "react-router";
 
 import { CreatorProfile, type CreatorProfileData } from "~/components/creator-profile";
+import { DashboardFrame } from "~/components/dashboard-frame";
 import { Logo } from "~/components/logo";
 import { PostMatch } from "~/components/post-match";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { PageHeader } from "~/components/ui/page-header";
 import { Pill, type PillProps } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { cleanDisplayName } from "~/lib/profile";
@@ -150,61 +152,24 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       />
     );
   }
-  const signedIn = userName ? `Signed in as ${userName}.` : "You are signed in.";
-
-  return (
-    <main className="mx-auto max-w-xl p-8">
-      {site.kind === "dashboard" && <Logo className="mb-6 h-8" />}
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">
-          {site.kind === "dashboard" ? "Dashboard" : <Logo className="h-14" />}
-        </h1>
-        <ThemeToggle />
-      </header>
-      <p className="mt-2 text-muted">{site.kind === "dashboard" ? signedIn : "Coming soon."}</p>
-      {workspace && (
-        <p className="mt-4">
-          Your page:{" "}
-          <a className="font-medium underline" href={workspace.url}>
-            {new URL(workspace.url).host}
-          </a>{" "}
-          <span className="text-muted">({workspace.handle})</span>
-        </p>
-      )}
-      {workspace && (
-        <p className="mt-2 flex gap-4">
-          <Link className="font-medium underline" to="/stats">
-            Stats
-          </Link>
-          <Link className="font-medium underline" to="/leads">
-            Leads
-          </Link>
-          <Link className="font-medium underline" to="/storage">
-            Storage
-          </Link>
-          <Link className="font-medium underline" to="/settings">
-            Settings
-          </Link>
-        </p>
-      )}
-      {site.kind === "dashboard" && (
-        <section className="mt-8">
-          <h2 className="text-lg font-semibold">Resources</h2>
-          {resources.length === 0 ? (
-            <p className="mt-2 text-muted">No resources yet. Create your first one below.</p>
-          ) : (
-            <ul className="mt-3 divide-y divide-border">
-              {resources.map((r) => (
-                <li key={r.id} className="flex items-center justify-between gap-3 py-2">
-                  <Link className="truncate underline" to={`/resources/${r.id}`}>
-                    {r.title}
-                  </Link>
-                  <Pill tone={statusTone[r.status]}>{r.status}</Pill>
-                </li>
-              ))}
-            </ul>
+  if (site.kind === "dashboard") {
+    return (
+      <DashboardFrame current="resources">
+        <PageHeader
+          title="Resources"
+          description={userName ? `Signed in as ${userName}.` : "You are signed in."}
+        >
+          {workspace && (
+            <a
+              href={workspace.url}
+              className="inline-flex h-10 items-center rounded-md border border-border-strong px-4 text-sm font-medium hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {`View ${new URL(workspace.url).host}`}
+            </a>
           )}
-          <Form method="post" className="mt-4 grid justify-items-start gap-3">
+        </PageHeader>
+        <Form method="post" className="mt-8 flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1 basis-60">
             <Input
               label="New resource"
               name="title"
@@ -214,27 +179,51 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
               maxLength={RESOURCE_TITLE_MAX}
               required
             />
-            <Button type="submit">Create</Button>
-          </Form>
-        </section>
-      )}
-      {site.kind === "dashboard" && (
-        <Form method="post" action="/sign-out" className="mt-6">
-          <Button type="submit" variant="secondary">
-            Sign out
+          </div>
+          <Button type="submit" className="mt-6.5">
+            Create
           </Button>
         </Form>
-      )}
-      {site.kind === "marketing" && (
-        <footer className="mt-10 flex gap-4 text-sm text-muted">
-          <Link className="underline" to="/privacy">
-            Privacy
-          </Link>
-          <Link className="underline" to="/terms">
-            Terms
-          </Link>
-        </footer>
-      )}
+        {resources.length === 0 ? (
+          <p className="mt-8 rounded-xl bg-subtle p-6 text-muted">
+            No resources yet. Give your first one a title above.
+          </p>
+        ) : (
+          <ul className="mt-8 divide-y divide-border border-y border-border">
+            {resources.map((r) => (
+              <li key={r.id}>
+                <Link
+                  className="flex items-center justify-between gap-3 px-2 py-4 font-medium hover:bg-subtle focus-visible:outline-2 focus-visible:outline-ring"
+                  to={`/resources/${r.id}`}
+                >
+                  <span className="min-w-0 truncate">{r.title}</span>
+                  <Pill tone={statusTone[r.status]}>{r.status}</Pill>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </DashboardFrame>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-xl p-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1>
+          <Logo className="h-14" />
+        </h1>
+        <ThemeToggle />
+      </header>
+      <p className="mt-2 text-muted">Coming soon.</p>
+      <footer className="mt-10 flex gap-4 text-sm text-muted">
+        <Link className="underline" to="/privacy">
+          Privacy
+        </Link>
+        <Link className="underline" to="/terms">
+          Terms
+        </Link>
+      </footer>
     </main>
   );
 }

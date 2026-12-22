@@ -87,9 +87,9 @@ export function GateModal({
         ref={ref}
         open
         aria-labelledby={titleId}
-        className="fixed inset-0 z-10 m-auto h-fit max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-[rgb(28_26_23/0.4)]"
+        className="fixed inset-0 z-10 m-auto h-fit max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-[rgb(17_14_24/0.55)]"
       >
-        <h2 id={titleId} className="font-display text-3xl">
+        <h2 id={titleId} className="font-semibold tracking-tight text-3xl">
           {`Unlock in ${steps.length} ${steps.length === 1 ? "step" : "steps"}`}
         </h2>
         {hasLinks && (
