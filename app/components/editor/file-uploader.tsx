@@ -208,7 +208,7 @@ export function FileUploader({ editable }: { editable: boolean }) {
               </span>
             ) : (
               <progress
-                className="w-full"
+                className="w-full accent-accent"
                 max={u.total}
                 value={u.loaded}
                 aria-label={`Uploading ${u.name}`}
@@ -219,10 +219,10 @@ export function FileUploader({ editable }: { editable: boolean }) {
       </ul>
       {removeError && <p className="text-sm text-danger">{removeError}</p>}
       {editable && (
-        <div>
+        <div className="group">
           <label
             htmlFor={inputId}
-            className="cursor-pointer text-sm font-medium text-ink underline"
+            className="cursor-pointer rounded-sm text-sm font-medium text-ink underline underline-offset-4 outline-offset-2 outline-ring group-has-[input:focus-visible]:outline-2 hover:text-muted"
           >
             Upload files
           </label>

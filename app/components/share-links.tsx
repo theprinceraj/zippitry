@@ -9,13 +9,13 @@ export function ShareLinks({ pageUrl, hint }: { pageUrl: string; hint: string })
   const id = useId();
   return (
     <section aria-labelledby={id} className="grid grid-cols-1 gap-3">
-      <h2 id={id} className="text-lg font-semibold">
+      <h2 id={id} className="text-lg font-semibold tracking-tight">
         Share links
       </h2>
-      <p className="text-sm text-muted">{hint}</p>
-      <ul className="grid grid-cols-1 gap-2">
+      <p className="max-w-prose text-sm text-muted">{hint}</p>
+      <ul className="divide-y divide-border">
         {shareLinks(pageUrl).map(({ source, label, url }) => (
-          <li key={source} className="flex items-center justify-between gap-3 text-sm">
+          <li key={source} className="flex items-center justify-between gap-3 py-2.5 text-sm">
             <span className="min-w-0">
               <span className="font-medium">{label}</span>{" "}
               <span className="break-all text-muted">{url}</span>

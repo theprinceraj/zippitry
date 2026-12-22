@@ -72,6 +72,11 @@ describe("/resources/:id access", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('value="my-guide"');
+    // Outside the form's element, so they are saved only through its id.
+    expect(html).toMatch(/<form[^>]*id="details"/);
+    for (const name of ["slug", "sort", "featured"]) {
+      expect(html).toMatch(new RegExp(`<input[^>]*form="details"[^>]*name="${name}"`));
+    }
     expect(html).toContain("Publish");
   });
 
@@ -127,8 +132,10 @@ describe("/resources/:id edit", () => {
       status: "draft",
     });
     // An emptied summary is NULL and an unchecked box clears featured.
-    await post(resource.id, cookie, edit());
+    const emptied = await post(resource.id, cookie, edit());
     expect(await rowOf(resource.id)).toMatchObject({ summary: null, featured: false, sort: 0 });
+    // At the top and beside both Save buttons.
+    expect((await emptied.text()).split(">Saved.<")).toHaveLength(4);
   });
 
   it("shows inline errors and saves nothing for invalid fields", async () => {
@@ -166,7 +173,10 @@ describe("/resources/:id edit", () => {
     await createResource(scope, db, { title: "Taken" });
     const res = await post(resource.id, cookie, edit({ slug: "taken" }));
     expect(res.status).toBe(409);
-    expect(await res.text()).toContain("Another of your resources uses that slug.");
+    const html = await res.text();
+    expect(html).toContain("Another of your resources uses that slug.");
+    // Beside both Save buttons, as the field can be off screen.
+    expect(html.split("Not saved. Check the slug.")).toHaveLength(3);
     expect((await rowOf(resource.id)).slug).toBe("my-guide");
     // Another tenant's slug is free to use.
     const other = await workspace();

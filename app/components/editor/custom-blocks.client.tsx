@@ -95,9 +95,9 @@ function Frame({
   const editable = useEditable(editor);
   const { gated } = block.props;
   return (
-    <div className="my-1 grid w-full grid-cols-1 gap-2 rounded-md border border-border bg-background p-3">
+    <div className="my-1 grid w-full grid-cols-1 gap-2 rounded-md bg-subtle p-3">
       <div contentEditable={false} className="flex flex-wrap items-center gap-2 text-xs text-muted">
-        <span className="font-medium uppercase tracking-wide">{label}</span>
+        <span className="font-medium text-ink">{label}</span>
         <span className="flex-1" />
         {tools}
         <button
@@ -106,7 +106,7 @@ function Frame({
           disabled={!editable}
           title={gated ? "Gated: hidden until a visitor unlocks" : "Public: shown to every visitor"}
           onClick={() => editor.updateBlock(block.id, { props: { gated: !gated } })}
-          className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-ink hover:bg-subtle aria-pressed:border-ink"
+          className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface px-2 py-0.5 text-ink hover:bg-tint focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 aria-pressed:bg-tint aria-pressed:text-tint-ink"
         >
           <LockIcon open={!gated} />
           {gated ? "Gated" : "Public"}
@@ -179,7 +179,7 @@ const promptBlock = createReactBlockSpec(
         <button
           type="button"
           onClick={() => void copy()}
-          className="rounded-full border border-border px-2 py-0.5 text-ink hover:bg-subtle"
+          className="rounded-full border border-border-strong bg-surface px-2 py-0.5 text-ink hover:bg-tint focus-visible:outline-2 focus-visible:outline-ring"
         >
           {copied ? "Copied" : "Copy"}
         </button>
@@ -245,7 +245,7 @@ const calloutBlock = createReactBlockSpec(
             const tone = CALLOUT_TONES.find((t) => t === event.target.value);
             if (tone) editor.updateBlock(block, { props: { tone } });
           }}
-          className="rounded-md border border-border bg-surface px-1 text-ink"
+          className="rounded-md border border-border-strong bg-surface px-1 py-0.5 text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
         >
           {CALLOUT_TONES.map((tone) => (
             <option key={tone} value={tone}>
@@ -334,7 +334,7 @@ function ImageUpload({
       {fileId && src && <img src={src} alt="" className="max-h-80 rounded-md object-contain" />}
       {progress && (
         <progress
-          className="w-full"
+          className="w-full accent-accent"
           max={progress.total}
           value={progress.loaded}
           aria-label="Uploading image"
@@ -342,12 +342,16 @@ function ImageUpload({
       )}
       {error && <span className="text-danger">{error}</span>}
       {editable && !progress && fileId && (
-        <button type="button" onClick={() => onChange("")} className="justify-self-start underline">
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          className="justify-self-start rounded-sm underline underline-offset-4 hover:text-muted focus-visible:outline-2 focus-visible:outline-ring"
+        >
           Remove image
         </button>
       )}
       {editable && !progress && !fileId && (
-        <label className="cursor-pointer justify-self-start underline">
+        <label className="cursor-pointer justify-self-start rounded-sm underline underline-offset-4 outline-ring hover:text-muted has-focus-visible:outline-2">
           Upload an image: PNG, JPEG, WebP or GIF, up to 10 MB
           <input
             type="file"

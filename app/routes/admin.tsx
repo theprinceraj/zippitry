@@ -1,11 +1,11 @@
 import { env } from "cloudflare:workers";
 import { data, Form } from "react-router";
 
-import { AdminPage, NoteField, Pager, PublicLink, selectClass } from "~/components/admin";
+import { AdminPage, NoteField, Pager, PublicLink } from "~/components/admin";
 import { SignOutAll } from "~/components/sign-out-all";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
 import { Pill } from "~/components/ui/pill";
+import { Select } from "~/components/ui/select";
 import { REPORT_REASON_LABELS } from "~/lib/report";
 import { creatorSiteUrl } from "~/lib/site";
 import { adminAction, unlocksToday } from "~/server/admin";
@@ -99,86 +99,73 @@ function ReportItem({ report }: { report: Report }) {
   const { tenantStatus, resourceStatus, resourceId, resourceUrl, deletedTitle } = report;
   const suspended = tenantStatus === "suspended" || resourceStatus === "suspended";
   return (
-    <li>
-      <Card className="grid gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-medium">{REPORT_REASON_LABELS[report.reason]}</p>
-          <p className="text-sm text-muted">{report.time}</p>
-        </div>
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          <PublicLink href={report.pageUrl}>{report.handle}</PublicLink>
-          {tenantStatus !== "active" && <Pill tone="danger">{tenantStatus}</Pill>}
-          <span aria-hidden>/</span>
-          {resourceUrl ? (
-            <PublicLink href={resourceUrl}>{report.title}</PublicLink>
-          ) : (
-            <span className="break-words">
-              {deletedTitle === null ? "Whole page" : `${deletedTitle} (deleted)`}
-            </span>
-          )}
-          {resourceStatus && (
-            <Pill tone={resourceStatus === "suspended" ? "danger" : "neutral"}>
-              {resourceStatus}
-            </Pill>
-          )}
-        </p>
-        {/* A stranger's text: shown as plain text, and its links are not links. */}
-        {report.details && (
-          <p
-            dir="auto"
-            className="rounded-md bg-subtle p-3 text-sm break-words whitespace-pre-wrap"
-          >
-            {report.details}
-          </p>
+    <li className="grid gap-3 py-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">{REPORT_REASON_LABELS[report.reason]}</p>
+        <p className="text-sm text-muted">{report.time}</p>
+      </div>
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <PublicLink href={report.pageUrl}>{report.handle}</PublicLink>
+        {tenantStatus !== "active" && <Pill tone="danger">{tenantStatus}</Pill>}
+        <span aria-hidden>/</span>
+        {resourceUrl ? (
+          <PublicLink href={resourceUrl}>{report.title}</PublicLink>
+        ) : (
+          <span className="break-words">
+            {deletedTitle === null ? "Whole page" : `${deletedTitle} (deleted)`}
+          </span>
         )}
-        <Form method="post" className="grid gap-3">
-          <input type="hidden" name="report" value={report.id} />
-          <input type="hidden" name="tenant" value={report.tenantId} />
-          {resourceId && <input type="hidden" name="resource" value={resourceId} />}
-          <NoteField />
-          <div className="flex flex-wrap gap-2">
-            {resourceStatus && (
-              <Button
-                type="submit"
-                size="sm"
-                variant="secondary"
-                name="intent"
-                value={resourceStatus === "suspended" ? "restore-resource" : "suspend-resource"}
-              >
-                {resourceStatus === "suspended" ? "Restore resource" : "Suspend resource"}
-              </Button>
-            )}
-            {tenantStatus !== "deleted" && (
-              <Button
-                type="submit"
-                size="sm"
-                variant="secondary"
-                name="intent"
-                value={tenantStatus === "suspended" ? "restore-tenant" : "suspend-tenant"}
-              >
-                {tenantStatus === "suspended" ? "Restore workspace" : "Suspend workspace"}
-              </Button>
-            )}
-            {/* Suspended through another report: this one can still be closed as acted on. */}
-            {report.status === "open" && suspended && (
-              <Button
-                type="submit"
-                size="sm"
-                variant="secondary"
-                name="intent"
-                value="mark-actioned"
-              >
-                Mark as actioned
-              </Button>
-            )}
-            {report.status === "open" && (
-              <Button type="submit" size="sm" variant="ghost" name="intent" value="dismiss">
-                Dismiss
-              </Button>
-            )}
-          </div>
-        </Form>
-      </Card>
+        {resourceStatus && (
+          <Pill tone={resourceStatus === "suspended" ? "danger" : "neutral"}>{resourceStatus}</Pill>
+        )}
+      </p>
+      {/* A stranger's text: shown as plain text, and its links are not links. */}
+      {report.details && (
+        <p dir="auto" className="rounded-md bg-subtle p-3 text-sm break-words whitespace-pre-wrap">
+          {report.details}
+        </p>
+      )}
+      <Form method="post" className="grid gap-3">
+        <input type="hidden" name="report" value={report.id} />
+        <input type="hidden" name="tenant" value={report.tenantId} />
+        {resourceId && <input type="hidden" name="resource" value={resourceId} />}
+        <NoteField />
+        <div className="flex flex-wrap gap-2">
+          {resourceStatus && (
+            <Button
+              type="submit"
+              size="sm"
+              variant="secondary"
+              name="intent"
+              value={resourceStatus === "suspended" ? "restore-resource" : "suspend-resource"}
+            >
+              {resourceStatus === "suspended" ? "Restore resource" : "Suspend resource"}
+            </Button>
+          )}
+          {tenantStatus !== "deleted" && (
+            <Button
+              type="submit"
+              size="sm"
+              variant="secondary"
+              name="intent"
+              value={tenantStatus === "suspended" ? "restore-tenant" : "suspend-tenant"}
+            >
+              {tenantStatus === "suspended" ? "Restore workspace" : "Suspend workspace"}
+            </Button>
+          )}
+          {/* Suspended through another report: this one can still be closed as acted on. */}
+          {report.status === "open" && suspended && (
+            <Button type="submit" size="sm" variant="secondary" name="intent" value="mark-actioned">
+              Mark as actioned
+            </Button>
+          )}
+          {report.status === "open" && (
+            <Button type="submit" size="sm" variant="ghost" name="intent" value="dismiss">
+              Dismiss
+            </Button>
+          )}
+        </div>
+      </Form>
     </li>
   );
 }
@@ -192,52 +179,49 @@ export default function Admin({ loaderData, actionData }: Route.ComponentProps) 
   ];
   return (
     <AdminPage title="Admin" result={actionData}>
-      <dl className="mt-6 grid gap-3 sm:grid-cols-3">
+      {/* One strip: each number draws its left and top line, and the strip clips the outer ones. */}
+      <dl className="mt-6 grid overflow-hidden border-y border-border sm:grid-cols-3">
         {stats.map(([label, value]) => (
-          <Card key={label} className="p-4">
+          <div key={label} className="-mt-px -ml-px border-t border-l border-border px-4 py-4">
             <dt className="text-sm text-muted">{label}</dt>
-            <dd className="mt-1 text-xl font-semibold">{value}</dd>
-          </Card>
+            <dd className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{value}</dd>
+          </div>
         ))}
       </dl>
-      <h2 className="mt-8 text-lg font-semibold">Reports</h2>
+      <h2 className="mt-12 text-lg font-semibold tracking-tight">Reports</h2>
       <Form method="get" className="mt-3 flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="status" className="text-sm font-medium text-ink">
-            Status
-          </label>
-          {/* Remounts when the filter changes by navigation, so it shows the applied one. */}
-          <select
-            key={status}
-            id="status"
-            name="status"
-            defaultValue={status}
-            className={selectClass}
-          >
-            {Object.entries(STATUS_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
+        {/* Remounts when the filter changes by navigation, so it shows the applied one. */}
+        <Select
+          key={status}
+          label="Status"
+          id="status"
+          name="status"
+          defaultValue={status}
+          className="w-48"
+        >
+          {Object.entries(STATUS_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
         <Button type="submit" variant="secondary">
           Filter
         </Button>
       </Form>
       {reports.length === 0 ? (
-        <p className="mt-4 text-muted">No reports here.</p>
+        <p className="mt-6 rounded-xl bg-subtle p-6 text-muted">No reports here.</p>
       ) : (
-        <ul className="mt-4 grid gap-4">
+        <ul className="mt-6 divide-y divide-border border-y border-border">
           {reports.map((report) => (
             <ReportItem key={report.id} report={report} />
           ))}
         </ul>
       )}
       <Pager newestHref={newestHref} olderHref={olderHref} />
-      <h2 className="mt-8 text-lg font-semibold">Latest actions</h2>
+      <h2 className="mt-12 text-lg font-semibold tracking-tight">Latest actions</h2>
       {audit.length === 0 ? (
-        <p className="mt-3 text-muted">No actions yet.</p>
+        <p className="mt-3 rounded-xl bg-subtle p-6 text-muted">No actions yet.</p>
       ) : (
         <ul className="mt-3 divide-y divide-border">
           {audit.map((entry) => (

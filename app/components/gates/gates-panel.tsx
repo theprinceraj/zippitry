@@ -3,6 +3,7 @@ import { Form } from "react-router";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Pill } from "~/components/ui/pill";
+import { Select } from "~/components/ui/select";
 import { GATES_MAX } from "~/server/db/schema";
 
 import {
@@ -31,7 +32,7 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
   const full = drafts.length >= GATES_MAX;
   return (
     <section aria-labelledby="gates-heading" className="grid grid-cols-1 gap-3">
-      <h2 id="gates-heading" className="text-lg font-semibold">
+      <h2 id="gates-heading" className="text-lg font-semibold tracking-tight">
         Gates
       </h2>
       <p className="text-sm text-muted">
@@ -55,14 +56,11 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
         {drafts.length === 0 ? (
           <p className="text-sm text-muted">No gates yet.</p>
         ) : (
-          <ol className="grid grid-cols-1 gap-3">
+          <ol className="divide-y divide-border border-y border-border">
             {drafts.map((draft, i) => {
               const field = fieldOf(draft.kind);
               return (
-                <li
-                  key={i}
-                  className="grid grid-cols-1 gap-2 rounded-md border border-border-strong p-3"
-                >
+                <li key={i} className="grid grid-cols-1 gap-2 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-medium">
                       {`Step ${i + 1}: ${GATE_LABELS[draft.kind]}`}
@@ -88,7 +86,7 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
                       it is theirs.
                     </p>
                   )}
-                  <div className="flex flex-wrap gap-2">
+                  <div className="-ml-3 flex flex-wrap">
                     <Button
                       type="submit"
                       name="op"
@@ -119,27 +117,24 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
           </ol>
         )}
         {drafts.length > 0 && (
-          <Button type="submit" name="op" value="save" className="justify-self-start">
+          <Button
+            type="submit"
+            name="op"
+            value="save"
+            variant="secondary"
+            className="justify-self-start"
+          >
             Save gates
           </Button>
         )}
         <div className="flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="new-kind" className="text-sm font-medium text-ink">
-              New step
-            </label>
-            <select
-              id="new-kind"
-              name="new-kind"
-              className="h-10 rounded-md border border-border-strong bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            >
-              {GATE_KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {GATE_LABELS[kind]}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Select label="New step" id="new-kind" name="new-kind">
+            {GATE_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {GATE_LABELS[kind]}
+              </option>
+            ))}
+          </Select>
           <Button type="submit" name="op" value="add" variant="secondary" disabled={full}>
             Add step
           </Button>

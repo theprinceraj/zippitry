@@ -166,7 +166,7 @@ export function ResourceEditor({
   return (
     <section className="grid grid-cols-1 gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-medium text-ink">Content</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Content</h2>
         <p role="status" className="flex items-center gap-2 text-sm text-muted">
           {error === null ? (
             status
@@ -178,7 +178,7 @@ export function ResourceEditor({
                   href={fix.href}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-medium text-ink underline"
+                  className="font-medium text-ink underline underline-offset-4"
                 >
                   {fix.label}
                 </a>

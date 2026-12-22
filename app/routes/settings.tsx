@@ -1,10 +1,12 @@
 import { env } from "cloudflare:workers";
-import { data, Form, Link } from "react-router";
+import { data, Form } from "react-router";
 import { z } from "zod";
 
+import { DashboardFrame } from "~/components/dashboard-frame";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
+import { PageHeader } from "~/components/ui/page-header";
+import { Textarea } from "~/components/ui/textarea";
 import { SignOutAll } from "~/components/sign-out-all";
 import { handleProblem } from "~/lib/handle";
 import { BIO_MAX, cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
@@ -191,14 +193,9 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
   const errors: Errors = actionData?.errors ?? {};
   const readOnly = loaderData.readOnly;
   return (
-    <main className="mx-auto max-w-xl p-8">
-      <p>
-        <Link to="/" className="text-sm text-muted underline">
-          Back to dashboard
-        </Link>
-      </p>
-      <Card className="mt-4">
-        <h1 className="text-2xl font-semibold">Settings</h1>
+    <DashboardFrame current="settings">
+      <PageHeader title="Settings" />
+      <div className="max-w-2xl">
         {readOnly && <p className="mt-2 text-sm text-danger">{readOnly}</p>}
         {errors.form && !readOnly && <p className="mt-2 text-sm text-danger">{errors.form}</p>}
         {actionData?.saved && (
@@ -206,32 +203,37 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
             Saved.
           </p>
         )}
-        <section className="mt-6 flex items-center gap-4">
+        <section className="mt-8 flex flex-wrap items-start gap-4">
           {loaderData.avatarKey ? (
             <img
               src={`/_img/${loaderData.avatarKey}`}
               alt="Your avatar"
               width={64}
               height={64}
-              className="size-16 rounded-full object-cover"
+              className="size-16 rounded-full border border-border object-cover"
             />
           ) : (
             <div aria-hidden className="size-16 rounded-full bg-subtle" />
           )}
-          <fieldset disabled={readOnly !== null} className="grid gap-2">
-            <Form method="post" encType="multipart/form-data" className="flex items-end gap-2">
+          <fieldset
+            disabled={readOnly !== null}
+            className="grid min-w-0 flex-1 basis-60 grid-cols-1 gap-2"
+          >
+            <Form method="post" encType="multipart/form-data" className="flex items-start gap-3">
               <input type="hidden" name="intent" value="avatar" />
-              <Input
-                label="Avatar"
-                name="avatar"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                error={errors.avatar}
-                hint="PNG, JPEG or WebP, up to 1 MB."
-                required
-                className="py-2"
-              />
-              <Button type="submit" variant="secondary">
+              <div className="min-w-0 flex-1">
+                <Input
+                  label="Avatar"
+                  name="avatar"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  error={errors.avatar}
+                  hint="PNG, JPEG or WebP, up to 1 MB."
+                  required
+                  className="py-2 file:mr-3 file:border-0 file:bg-transparent file:p-0 file:font-medium file:text-ink"
+                />
+              </div>
+              <Button type="submit" variant="secondary" className="mt-6.5">
                 Upload
               </Button>
             </Form>
@@ -245,8 +247,8 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
             )}
           </fieldset>
         </section>
-        <Form method="post" className="mt-6">
-          <fieldset disabled={readOnly !== null} className="grid gap-4">
+        <Form method="post" className="mt-8 border-t border-border pt-8">
+          <fieldset disabled={readOnly !== null} className="grid min-w-0 grid-cols-1 gap-5">
             <Input
               label="Display name"
               name="displayName"
@@ -255,24 +257,16 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
               maxLength={DISPLAY_NAME_MAX}
               required
             />
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="bio" className="text-sm font-medium text-ink">
-                Bio
-              </label>
-              <textarea
-                id="bio"
-                name="bio"
-                rows={3}
-                defaultValue={values.bio}
-                maxLength={BIO_MAX}
-                aria-describedby="bio-hint"
-                aria-invalid={errors.bio ? true : undefined}
-                className="rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              />
-              <p id="bio-hint" className={`text-sm ${errors.bio ? "text-danger" : "text-muted"}`}>
-                {errors.bio ?? `Up to ${BIO_MAX} characters.`}
-              </p>
-            </div>
+            <Textarea
+              label="Bio"
+              id="bio"
+              name="bio"
+              rows={3}
+              defaultValue={values.bio}
+              error={errors.bio}
+              hint={`Up to ${BIO_MAX} characters.`}
+              maxLength={BIO_MAX}
+            />
             <Input
               label="Handle"
               name="handle"
@@ -283,23 +277,27 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
               autoCapitalize="none"
               spellCheck={false}
             />
-            {SOCIAL_PLATFORMS.map((p) => (
-              <Input
-                key={p}
-                label={SOCIAL_LABELS[p]}
-                name={`socials.${p}`}
-                defaultValue={values.socials[p]}
-                error={errors[`socials.${p}`]}
-                hint="Your username, without @. Leave empty to hide it."
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-            ))}
-            <Button type="submit">Save</Button>
+            <div className="grid gap-5 sm:grid-cols-2">
+              {SOCIAL_PLATFORMS.map((p) => (
+                <Input
+                  key={p}
+                  label={SOCIAL_LABELS[p]}
+                  name={`socials.${p}`}
+                  defaultValue={values.socials[p]}
+                  error={errors[`socials.${p}`]}
+                  hint="Your username, without @. Leave empty to hide it."
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+              ))}
+            </div>
+            <Button type="submit" className="justify-self-start">
+              Save
+            </Button>
           </fieldset>
         </Form>
-      </Card>
-      <SignOutAll />
-    </main>
+        <SignOutAll />
+      </div>
+    </DashboardFrame>
   );
 }
