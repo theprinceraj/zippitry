@@ -24,6 +24,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return [
     ...pageMeta({ title, description: tool.answer }, loaderData),
     breadcrumbJsonLd([
+      { name: "Home", url: home },
       { name: "Compare", url: new URL("/compare", home).toString() },
       { name: title, url: canonical },
     ]),

@@ -2,10 +2,10 @@ import { Fragment } from "react";
 
 import { type Tool, TOPICS, zippitryFacts } from "~/lib/comparisons";
 
-const cell = "border-b border-border px-3 py-4 text-left align-top";
+const cell = "border-b border-border px-2 py-4 text-left wrap-anywhere sm:px-3 align-top";
 
-// Zippitry and `tools` side by side, one row per topic. On a small screen it scrolls sideways, so
-// it can be focused and scrolled with the keyboard.
+// Zippitry and `tools` side by side, one row per topic. One tool fits a phone; several scroll
+// sideways, so the area can be focused and scrolled with the keyboard.
 export function CompareTable({
   tools,
   host,
@@ -24,11 +24,11 @@ export function CompareTable({
       className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <table
-        className={`w-full border-collapse text-base ${tools.length > 1 ? "min-w-5xl" : "min-w-xl"}`}
+        className={`w-full border-collapse ${tools.length > 1 ? "min-w-5xl" : "table-fixed text-sm sm:text-base"}`}
       >
         <thead>
           <tr>
-            <td className={cell} />
+            <td className={`${cell} w-20 sm:w-36`} />
             <th scope="col" className={`${cell} bg-tint text-tint-ink`}>
               Zippitry
             </th>
@@ -42,7 +42,7 @@ export function CompareTable({
         <tbody>
           {TOPICS.map(({ key, label: topic }) => (
             <tr key={key}>
-              <th scope="row" className={`${cell} w-36 pl-0 font-semibold`}>
+              <th scope="row" className={`${cell} pl-0 sm:pl-0 font-semibold`}>
                 {topic}
               </th>
               <td className={`${cell} bg-tint text-tint-ink`}>{zippitry[key]}</td>

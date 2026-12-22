@@ -30,7 +30,6 @@ describe("comparison pages", () => {
     expect(page).toContain("22 December 2026");
     expect(page).toMatch(/is the better choice<\/h2>/);
     expect(page).toContain(`<link rel="canonical" href="http://localhost${path}"/>`);
-    expect(page).toContain('"@type":"BreadcrumbList"');
   });
 
   it("cites only the tool's own site", () => {
@@ -45,6 +44,13 @@ describe("comparison pages", () => {
         expect(`.${new URL(source).hostname}`.endsWith(`.${hosts[slug]}`)).toBe(true);
       }
     }
+  });
+
+  it.each(paths)("has breadcrumbs from the homepage in %s", async (path) => {
+    const page = await html(path);
+    expect(page).toContain('"@type":"BreadcrumbList"');
+    expect(page).toContain('"position":1,"name":"Home","item":"http://localhost/"');
+    expect(page).toContain(`"item":"http://localhost${path}"`);
   });
 
   // Owner's rule (#172): silent on whether social gates are checked, never the opposite.

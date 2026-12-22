@@ -5,7 +5,7 @@ import { CompareTable } from "~/components/compare-table";
 import { MarketingFrame, SignUpPanel } from "~/components/marketing-frame";
 import { formatDay } from "~/lib/articles";
 import { CHECKED_ON, comparePath, compareTitle, TOOLS } from "~/lib/comparisons";
-import { pageMeta } from "~/lib/marketing-meta";
+import { breadcrumbJsonLd, pageMeta } from "~/lib/marketing-meta";
 import { marketingLoader } from "~/server/marketing";
 
 import type { Route } from "./+types/compare";
@@ -17,7 +17,7 @@ export function loader(args: Route.LoaderArgs) {
 }
 
 export function meta({ loaderData }: Route.MetaArgs) {
-  return pageMeta(
+  const tags = pageMeta(
     {
       title: TITLE,
       description:
@@ -25,6 +25,14 @@ export function meta({ loaderData }: Route.MetaArgs) {
     },
     loaderData,
   );
+  if (!loaderData) return tags;
+  return [
+    ...tags,
+    breadcrumbJsonLd([
+      { name: "Home", url: loaderData.home },
+      { name: "Compare", url: loaderData.canonical },
+    ]),
+  ];
 }
 
 export default function Compare({ loaderData }: Route.ComponentProps) {

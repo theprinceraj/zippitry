@@ -29,9 +29,11 @@ export type Tool = {
 
 // `host` is <root>.
 export const zippitryFacts = (host: string): Record<Topic, string> => ({
-  price: "Free forever. Files beyond the 50 MB trial go in your own Cloudflare R2 storage.",
+  price:
+    "Free forever. We keep your first 50 MB of files. Beyond that, you connect your own Cloudflare R2 storage: it needs a card, and Cloudflare bills you past its free allowance.",
   fees: "Zippitry has no store, so there are no sales or fees.",
-  giveaway: "Yes, up to 2 GB per file, plus prompts and guides that people read on the page.",
+  giveaway:
+    "Yes. Up to 2 GB per file with your own R2 storage, 50 MB in total before that. Also prompts and guides that people read on the page.",
   steps:
     "A follow or like on X or Instagram, a subscribe or like on YouTube, or an email. One or several.",
   emails: "Collected by an email step. You can export them as CSV. Zippitry does not send emails.",
@@ -58,11 +60,12 @@ export const TOOLS: Tool[] = [
       giveaway: {
         text: "Yes, on any plan. Up to 100 MB per file and 1 GB per product.",
         sources: [
+          "https://linktr.ee/help/articles/11126119-who-can-use-linktree-s-earn-features",
           "https://linktr.ee/help/articles/10631437-how-to-offer-digital-products-on-your-linktree",
         ],
       },
       steps: {
-        text: "An email for a free file. For a link: a subscription to your Linktree, a code or password, or a date of birth. We found no step for a social follow or like in its docs.",
+        text: "A name and an email for a free file. For a link: a subscription to your Linktree, a code or password, or a date of birth. We found no step for a social follow or like in its docs.",
         sources: [
           "https://linktr.ee/help/articles/10631437-how-to-offer-digital-products-on-your-linktree",
           "https://linktr.ee/help/articles/5983826-add-subscribe-lock-link",
@@ -160,7 +163,10 @@ export const TOOLS: Tool[] = [
     facts: {
       price: {
         text: "$29, $99 or $299 a month. No free plan; the trial lasts 14 days.",
-        sources: ["https://help.stan.store/article/31-creator-vs-creator-pro"],
+        sources: [
+          "https://help.stan.store/article/31-creator-vs-creator-pro",
+          "https://stan.store/",
+        ],
       },
       fees: {
         text: "0% to Stan on every plan. Payment processing is added.",
@@ -171,7 +177,7 @@ export const TOOLS: Tool[] = [
         sources: ["https://help.stan.store/article/13-collect-emails-applications-product"],
       },
       steps: {
-        text: "A name and an email. We found no step for a social follow or like in its docs.",
+        text: "A name and an email, plus fields you add, such as a phone number. We found no step for a social follow or like in its docs.",
         sources: ["https://help.stan.store/article/13-collect-emails-applications-product"],
       },
       emails: {
@@ -210,7 +216,7 @@ export const TOOLS: Tool[] = [
         sources: ["https://gumroad.com/pricing"],
       },
       fees: {
-        text: "10% + $0.50 per direct sale, plus card processing. 30% on sales through its marketplace. Free products have no fee.",
+        text: "10% + $0.50 per direct sale, or 5% + $0.50 after $20,000 of sales in a month, plus card processing. 30% on marketplace sales, processing included.",
         sources: ["https://gumroad.com/help/article/66-gumroads-fees"],
       },
       giveaway: {
