@@ -10,7 +10,7 @@ import {
   tenants,
 } from "../db/schema";
 import { fileRows } from "./files";
-import { type PlatformScope, scopeTenantId, type TenantScope } from "./scope";
+import { assertPlatform, type PlatformScope, scopeTenantId, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 const connRows = scopedTable(storageConns, {
@@ -113,13 +113,15 @@ export async function saveStorageConn(
 // whose files are being moved, which the move itself looks after.
 const CHECKED_STATUSES = ["ok", "broken"] as const;
 
-export const listConnsToCheck = (_scope: PlatformScope, db: Db, limit: number) =>
-  db
+export async function listConnsToCheck(scope: PlatformScope, db: Db, limit: number) {
+  assertPlatform(scope);
+  return db
     .select()
     .from(storageConns)
     .where(inArray(storageConns.status, CHECKED_STATUSES))
     .orderBy(asc(storageConns.lastCheckedAt))
     .limit(limit);
+}
 
 // `result` is what the check found (status and last error), undefined when it is not known: only
 // the time is kept. Each row is written only while it is still the one checked (`secretIv`) and
@@ -131,7 +133,8 @@ export type ConnCheck = {
   result: { status: "ok" | "broken"; lastError: string | null } | undefined;
 };
 
-export async function recordConnChecks(_scope: PlatformScope, db: Db, checks: ConnCheck[]) {
+export async function recordConnChecks(scope: PlatformScope, db: Db, checks: ConnCheck[]) {
+  assertPlatform(scope);
   const [first, ...rest] = checks.map(({ tenantId, secretIv, checkedAt, result }) => {
     const set = storageConnUpdateSchema.parse({ lastCheckedAt: checkedAt, ...result });
     return db

@@ -26,7 +26,13 @@ import {
   storageConns,
   tenants,
 } from "../db/schema";
-import { type PlatformScope, type Scope, scopeTenantId, type TenantScope } from "./scope";
+import {
+  assertPlatform,
+  type PlatformScope,
+  type Scope,
+  scopeTenantId,
+  type TenantScope,
+} from "./scope";
 import { scopedTable } from "./scoped";
 
 export const fileRows = scopedTable(files, {
@@ -401,11 +407,12 @@ export function listDueDeletions(
 
 // The workspaces with deletions due in their own buckets, longest due first.
 export async function listByoDeletionTenants(
-  _scope: PlatformScope,
+  scope: PlatformScope,
   db: Db,
   now: number,
   limit: number,
 ) {
+  assertPlatform(scope);
   const rows = await db
     .select({ tenantId: fileDeletions.tenantId })
     .from(fileDeletions)
@@ -602,7 +609,8 @@ export async function switchToByo(
 
 // Workspaces storing in their own, working bucket that still have trial files to move, for the
 // sweep at 03:00 UTC (SPEC §6.4), the longest waiting first.
-export async function listTenantsToMigrate(_scope: PlatformScope, db: Db, limit: number) {
+export async function listTenantsToMigrate(scope: PlatformScope, db: Db, limit: number) {
+  assertPlatform(scope);
   const rows = await db
     .select({ tenantId: files.tenantId })
     .from(files)

@@ -19,18 +19,13 @@ import {
   tenants,
   users,
 } from "../db/schema";
-import { type PlatformScope, scopeTenantId } from "./scope";
+import { assertPlatform, type PlatformScope } from "./scope";
 import { forgetHandles } from "./tenants";
 
 type Ctx = { db: Db; kv: KVNamespace };
 // Newest first by id (UUIDv7); `before` is the last id of the page before.
 type Page = { before?: string; limit: number };
 type By = { adminUserId: string; note: string | null };
-
-// The type already says it; this also refuses a cast, as scopedTable does.
-function assertPlatform(scope: PlatformScope) {
-  if (scopeTenantId(scope) !== null) throw new TypeError("admin access needs PLATFORM_SCOPE");
-}
 
 export function listReports(
   scope: PlatformScope,

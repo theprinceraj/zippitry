@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import * as schema from "~/server/db/schema";
 
-import { findTenantAccess } from "./tenant-access";
+import { findIgnoredScopes, findTenantAccess } from "./tenant-access";
 
 // Derived, so a new table with a `tenantId` column is covered without editing this test. Holds
 // both the export name (for imports) and the SQL name (for raw SQL).
@@ -53,6 +53,23 @@ describe("tenant table access", () => {
       findTenantAccess(path.slice(1), code, tenantTables),
     );
     expect(violations).toEqual([]);
+  });
+
+  it("has no repo function that takes a scope and ignores it", () => {
+    const ignored = Object.entries(sources).flatMap(([path, code]) =>
+      findIgnoredScopes(path.slice(1), code),
+    );
+    expect(ignored).toEqual([]);
+    const code = [
+      "export const a = (_scope: PlatformScope, db: Db) => db.select();",
+      "export async function b(scope: TenantScope | HandleScope, db: Db) { return db; }",
+      "export const c = (scope: TenantScope, db: Db) => rows.select(scope, db);",
+      "export function d(scope: PlatformScope) { assertPlatform(scope); }",
+    ].join("\n");
+    expect(findIgnoredScopes("app/server/repo/x.ts", code)).toEqual([
+      "app/server/repo/x.ts:1 ignores its scope",
+      "app/server/repo/x.ts:2 ignores its scope",
+    ]);
   });
 
   it("reports every bypass in the fixture", () => {

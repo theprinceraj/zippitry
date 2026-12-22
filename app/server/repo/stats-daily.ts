@@ -5,7 +5,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import type { Db } from "../db/client";
 import { statsDaily, statsDailyInsertSchema, statsDailyUpdateSchema } from "../db/schema";
-import { PLATFORM_SCOPE, type PlatformScope, type TenantScope } from "./scope";
+import { assertPlatform, type PlatformScope, type TenantScope } from "./scope";
 import { scopedTable } from "./scoped";
 
 const statRows = scopedTable(statsDaily, {
@@ -26,7 +26,7 @@ export async function replaceStatsDays(
   db: Db,
   days: { day: string; rows: StatsDayRow[] }[],
 ) {
-  if (scope !== PLATFORM_SCOPE) throw new TypeError("replaceStatsDays needs PLATFORM_SCOPE");
+  assertPlatform(scope);
   const statements = days.flatMap(({ day, rows }) => {
     const parsed = rows.map((row) => statsDailyInsertSchema.parse({ ...row, day }));
     const inserts = [];

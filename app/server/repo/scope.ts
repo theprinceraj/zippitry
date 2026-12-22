@@ -49,6 +49,12 @@ export const PLATFORM_SCOPE: PlatformScope = Object.freeze({
   [BRAND]: true as const,
 });
 
+// For functions that work across tenants and so have no tenant to filter on: the type already asks for
+// PLATFORM_SCOPE, and this also refuses a cast.
+export function assertPlatform(scope: PlatformScope) {
+  if (scope !== PLATFORM_SCOPE) throw new TypeError("needs PLATFORM_SCOPE");
+}
+
 // The tenant id to filter on, or null for PLATFORM_SCOPE. Fails closed on anything else.
 export function scopeTenantId(scope: Scope): string | null {
   if (scope === PLATFORM_SCOPE) return null;
