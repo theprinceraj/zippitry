@@ -8,7 +8,6 @@ import {
   BLOCKS_MAX_DEPTH,
   CUSTOM_BLOCK_PROP_SCHEMAS,
   type CustomBlockType,
-  imageUrl,
   isCustomBlockType,
   isGated,
   stepsOf,
@@ -274,11 +273,7 @@ function customBlock(
     case "image": {
       // An uploaded image shows only when the server signed it for this page.
       const fileId = typeof p.fileId === "string" ? p.fileId : "";
-      const src = fileId
-        ? media?.[fileId]
-        : url && imageUrl.safeParse(url).success
-          ? new URL(url).href
-          : undefined;
+      const src = fileId ? media?.[fileId] : undefined;
       if (!src) return null;
       const alt = typeof p.alt === "string" ? p.alt : "";
       return (

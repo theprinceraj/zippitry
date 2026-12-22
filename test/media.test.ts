@@ -65,7 +65,7 @@ async function uploadImage(id: string, cookie: string, name = "photo.png", size 
 const image = (id: string, fileId: string, gated = false): Block => ({
   id,
   type: "image",
-  props: { gated, url: "", alt: "A photo", fileId },
+  props: { gated, alt: "A photo", fileId },
   children: [],
 });
 let seq = 1;
@@ -199,9 +199,32 @@ describe("image blocks with an uploaded image", () => {
       image("a", ""),
       { ...image("b", mine.id), children: [image("c", "")] },
     ]);
-    // A link and an uploaded image together is not valid content.
-    const both = { ...image("a", mine.id), props: { ...image("a", mine.id).props, url: LINK } };
-    expect((await save(resource.id, cookie, [both])).status).toBe(400);
+  });
+
+  it("refuses a link, and never sends one saved before #143 to a page", async () => {
+    const { handle, scope, cookie, resource } = await workspace();
+    const linked: Block = {
+      ...image("a", ""),
+      props: { gated: false, url: LINK, alt: "A photo" },
+    };
+    expect((await save(resource.id, cookie, [linked])).status).toBe(400);
+
+    await db
+      .update(resources)
+      .set({ blocks: [linked] })
+      .where(eq(resources.id, resource.id));
+    await setResourceStatus(scope, db, resource.id, "published");
+    for (const res of [
+      await exports.default.fetch(`http://${handle}.localhost/r/my-guide`),
+      await exports.default.fetch(`${APP}/resources/${resource.id}/preview`, {
+        headers: { Cookie: cookie },
+      }),
+    ]) {
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).not.toContain("cdn.example.com");
+      expect(html).not.toContain("<img");
+    }
   });
 
   it("keeps a dropped image 3 hours, so a save using it again brings it back", async () => {

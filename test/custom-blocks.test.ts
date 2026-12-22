@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  BLOCK_URL_MAX,
   CUSTOM_BLOCK_PROPS,
-  imageUrl,
   isCustomBlockType,
   isGated,
   normalizeLegacyBlocks,
@@ -33,7 +31,7 @@ const blocks: Record<keyof typeof CUSTOM_BLOCK_PROPS, Block> = {
   image: {
     id: "i",
     type: "image",
-    props: { gated: false, url: "https://cdn.example.com/a.png", alt: "A chart" },
+    props: { gated: false, alt: "A chart", fileId: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b" },
     children: [],
   },
   video: {
@@ -58,7 +56,7 @@ const withDefaults = (block: Block): Block => {
 };
 const withoutGated = (block: Block): Block =>
   withProps(block, Object.fromEntries(Object.entries(block.props).filter(([n]) => n !== "gated")));
-const accepted = (schema: typeof imageUrl, urls: string[]) =>
+const accepted = (schema: typeof videoUrl, urls: string[]) =>
   urls.filter((url) => schema.safeParse(url).success);
 
 describe("custom blocks in blocksSchema", () => {
@@ -91,7 +89,7 @@ describe("custom blocks in blocksSchema", () => {
     expect(valid(withProps(blocks.prompt, { gated: false }))).toBe(false);
     expect(valid(withProps(blocks.prompt, { gated: false, text: 1 }))).toBe(false);
     expect(valid(withProps(blocks.callout, { gated: false, tone: "danger" }))).toBe(false);
-    expect(valid(withProps(blocks.image, { gated: false, url: "" }))).toBe(false);
+    expect(valid(withProps(blocks.image, { gated: false }))).toBe(false);
     expect(valid(prompt("x".repeat(20_001)))).toBe(false);
   });
 
@@ -104,31 +102,21 @@ describe("custom blocks in blocksSchema", () => {
   });
 
   it("checks custom blocks nested in other blocks", () => {
-    const bad = withProps(blocks.image, { gated: false, url: "javascript:alert(1)", alt: "" });
+    const bad = withProps(blocks.image, { gated: false, alt: "", fileId: "javascript:alert(1)" });
     const parent: Block = { ...blocks.prompt, id: "parent", children: [bad] };
     expect(valid(parent)).toBe(false);
     expect(valid({ ...parent, children: [blocks.image] })).toBe(true);
   });
 });
 
+const linked = (url: string) => valid(withProps(blocks.image, { gated: false, url, alt: "" }));
+
 describe("block URLs", () => {
-  it("takes https image links, or none yet", () => {
-    const good = ["", "https://example.com/a.png", "https://img.example.co.uk/x?y=1"];
-    expect(accepted(imageUrl, good)).toEqual(good);
-    expect(
-      accepted(imageUrl, [
-        "http://example.com/a.png",
-        "javascript:alert(1)",
-        "JAVASCRIPT:alert(1)",
-        "data:image/png;base64,AAAA",
-        "//example.com/a.png",
-        "example.com/a.png",
-        "https://user:pass@example.com/a.png",
-        "https://example.com:8443/a.png",
-        `https://example.com/${"a".repeat(BLOCK_URL_MAX)}`,
-        " ",
-      ]),
-    ).toEqual([]);
+  it("refuses a link in an image block, and takes the empty one older documents hold", () => {
+    expect(linked("")).toBe(true);
+    for (const url of ["https://example.com/a.png", "/_img/a.png", "data:image/png;base64,AAAA"]) {
+      expect(linked(url)).toBe(false);
+    }
   });
 
   it("takes YouTube and Vimeo links only for video", () => {
@@ -221,10 +209,10 @@ describe("normalizeLegacyBlocks", () => {
       {
         id: "i1",
         type: "image",
-        props: { gated: false, url: "https://example.com/a.png", alt: "" },
+        props: { gated: false, alt: "", fileId: "" },
         children: [],
       },
-      { id: "i2", type: "image", props: { gated: false, url: "", alt: "" }, children: [] },
+      { id: "i2", type: "image", props: { gated: false, alt: "", fileId: "" }, children: [] },
       // The audio child of v1 is dropped; the file block's child takes its place.
       { id: "v1", type: "video", props: { gated: false, url: "" }, children: [] },
       {
@@ -235,6 +223,22 @@ describe("normalizeLegacyBlocks", () => {
       },
       blocks.prompt,
     ]);
+  });
+
+  it("drops the link of an image saved before #143, and keeps the rest", () => {
+    const withLink = withProps(blocks.image, {
+      gated: true,
+      url: "https://cdn.example.com/a.png",
+      alt: "A chart",
+      fileId: "",
+    });
+    expect(normalizeLegacyBlocks([withLink])[0].props).toEqual({
+      gated: true,
+      alt: "A chart",
+      fileId: "",
+    });
+    const uploaded = withProps(blocks.image, { ...blocks.image.props, url: "" });
+    expect(normalizeLegacyBlocks([uploaded])).toEqual([blocks.image]);
   });
 
   it("leaves current documents as they are", () => {

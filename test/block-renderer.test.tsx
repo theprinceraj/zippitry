@@ -170,18 +170,14 @@ describe("custom blocks", () => {
     );
   });
 
-  it("image", () => {
+  it("an image block without an upload, or with a link, as nothing", () => {
     expect(
       html([
-        {
-          type: "image",
-          props: { gated: false, url: "https://cdn.example.com/a b.png", alt: "A" },
-        },
+        { type: "image", props: { gated: false, url: "https://cdn.example.com/a.png", alt: "A" } },
         { type: "image", props: { gated: false, url: "", alt: "" } },
+        { type: "image", props: { gated: false, alt: "", fileId: "" } },
       ]),
-    ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><img src="https://cdn.example.com/a%20b.png" alt="A" loading="lazy" referrerPolicy="no-referrer" class="max-w-full rounded-md"/></div>"`,
-    );
+    ).toMatchInlineSnapshot(`"<div class="grid gap-3 text-ink"></div>"`);
   });
 
   it("an uploaded image only from the URL the server signed for it", () => {
@@ -220,11 +216,15 @@ describe("safety", () => {
     const out = html([
       { type: "paragraph", content: [text("<script>alert(1)</script>")] },
       { type: "prompt", props: { gated: false, text: "</pre><script>x</script>" } },
-      { type: "image", props: { gated: false, url: "https://a.example/i.png", alt: '"><script>' } },
     ]);
+    const id = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    const image = { type: "image", props: { gated: false, alt: '"><script>', fileId: id } };
+    const media = { [id]: "https://r2.example/signed" };
+    const img = renderToStaticMarkup(<BlockRenderer blocks={[block(image)]} media={media} />);
     expect(out).not.toContain("<script");
     expect(out).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(out).toContain('alt="&quot;&gt;&lt;script&gt;"');
+    expect(img).not.toContain("<script");
+    expect(img).toContain('alt="&quot;&gt;&lt;script&gt;"');
   });
 
   it("links: only http, https and mailto, normalised, the rest as plain text", () => {

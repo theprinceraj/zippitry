@@ -20,8 +20,9 @@ export const CUSTOM_BLOCK_PROPS = {
   prompt: { gated, text: { default: "" } },
   steps: { gated, text: { default: "" } },
   callout: { gated, tone: { default: "info", values: CALLOUT_TONES } },
-  // `fileId` is an uploaded image (a `media` file of the resource); a block has it or `url`.
-  image: { gated, url: { default: "" }, alt: { default: "" }, fileId: { default: "" } },
+  // `fileId` is an uploaded image (a `media` file of the resource); empty until there is one. Never a
+  // link: a creator page loads images only from hosts we control (SPEC §6.3).
+  image: { gated, alt: { default: "" }, fileId: { default: "" } },
   video: { gated, url: { default: "" } },
   fileList: { gated: { default: true } },
 } as const;
@@ -30,39 +31,37 @@ export type CustomBlockType = keyof typeof CUSTOM_BLOCK_PROPS;
 export const INLINE_CONTENT_BLOCKS: readonly CustomBlockType[] = ["callout"];
 
 // An empty URL is a block that has none yet. Userinfo or a port can disguise the real host.
-const blockUrl = (hosts?: readonly string[]) =>
-  z.union([
-    z.literal(""),
-    z
-      .url({ protocol: /^https$/, error: "Use an https:// link." })
-      .max(BLOCK_URL_MAX)
-      // An unparsable URL already failed z.url, so it gets no second message.
-      .refine((url) => {
-        const u = URL.parse(url);
-        return !u || (!u.username && !u.password && !u.port);
-      }, "Use an https:// link without a port or login.")
-      .refine((url) => {
-        const host = URL.parse(url)?.hostname;
-        return !hosts || !host || hosts.some((h) => host === h || host.endsWith(`.${h}`));
-      }, "Use a YouTube or Vimeo link."),
-  ]);
-export const imageUrl = blockUrl();
-export const videoUrl = blockUrl(VIDEO_HOSTS);
+export const videoUrl = z.union([
+  z.literal(""),
+  z
+    .url({ protocol: /^https$/, error: "Use an https:// link." })
+    .max(BLOCK_URL_MAX)
+    // An unparsable URL already failed z.url, so it gets no second message.
+    .refine((url) => {
+      const u = URL.parse(url);
+      return !u || (!u.username && !u.password && !u.port);
+    }, "Use an https:// link without a port or login.")
+    .refine((url) => {
+      const host = URL.parse(url)?.hostname;
+      return !host || VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+    }, "Use a YouTube or Vimeo link."),
+]);
 
 const blockText = z.string().max(BLOCK_TEXT_MAX);
+const imageAlt = z.string().max(IMAGE_ALT_MAX);
+const imageFileId = z.union([z.literal(""), z.uuid()]);
 export const CUSTOM_BLOCK_PROP_SCHEMAS = {
   prompt: z.strictObject({ gated: z.boolean(), text: blockText }),
   steps: z.strictObject({ gated: z.boolean(), text: blockText }),
   callout: z.strictObject({ gated: z.boolean(), tone: z.enum(CALLOUT_TONES) }),
-  image: z
-    .strictObject({
-      gated: z.boolean(),
-      url: imageUrl,
-      alt: z.string().max(IMAGE_ALT_MAX),
-      // Optional: documents saved before uploads have none.
-      fileId: z.union([z.literal(""), z.uuid()]).optional(),
-    })
-    .refine((p) => !(p.url && p.fileId), "Use a link or an uploaded image, not both."),
+  image: z.strictObject({
+    gated: z.boolean(),
+    alt: imageAlt,
+    // Optional: documents saved before uploads have none.
+    fileId: imageFileId.optional(),
+    // Documents and open editors from before uploads only (#143) still send it, empty.
+    url: z.literal("", { error: "Upload the image instead of linking to it." }).optional(),
+  }),
   video: z.strictObject({ gated: z.boolean(), url: videoUrl }),
   fileList: z.strictObject({ gated: z.boolean() }),
 } satisfies Record<CustomBlockType, z.ZodType>;
@@ -89,9 +88,10 @@ export const REMOVED_BLOCK_TYPES: readonly string[] = ["audio", "file"];
 
 type DocBlock = { type: string; props: Record<string, string | number | boolean> };
 // Documents saved before our blocks (#18) may hold BlockNote's image, video, audio and file
-// blocks, which the editor cannot load or the server would refuse. Image and video keep a URL
-// that passes our rule and lose their other props; audio and file blocks are dropped, their
-// children taking their place. A file list without its `gated` flag gets it spelled out (isGated).
+// blocks, which the editor cannot load or the server would refuse. Video keeps a URL that passes our
+// rule and loses its other props. Image keeps its description and uploaded image; one with a link
+// (allowed before #143) becomes empty. Audio and file blocks are dropped, their children taking
+// their place. A file list without its `gated` flag gets it spelled out (isGated).
 export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(blocks: B[]): B[] {
   return blocks.flatMap((block): B[] => {
     const children = normalizeLegacyBlocks(block.children);
@@ -99,13 +99,18 @@ export function normalizeLegacyBlocks<B extends DocBlock & { children: B[] }>(bl
     if (block.type === "fileList") {
       return [{ ...block, props: { ...block.props, gated: isGated(block) }, children }];
     }
-    if (block.type !== "image" && block.type !== "video") return [{ ...block, children }];
-    if (CUSTOM_BLOCK_PROP_SCHEMAS[block.type].safeParse(block.props).success) {
+    const isLocked = block.props.gated === true;
+    if (block.type === "image") {
+      const alt = imageAlt.safeParse(block.props.alt).data ?? "";
+      const fileId = imageFileId.safeParse(block.props.fileId).data ?? "";
+      return [{ ...block, props: { gated: isLocked, alt, fileId }, children }];
+    }
+    if (block.type !== "video") return [{ ...block, children }];
+    if (CUSTOM_BLOCK_PROP_SCHEMAS.video.safeParse(block.props).success) {
       return [{ ...block, children }];
     }
-    const url = (block.type === "image" ? imageUrl : videoUrl).safeParse(block.props.url);
-    const props = { gated: block.props.gated === true, url: url.success ? url.data : "" };
-    return [{ ...block, props: block.type === "image" ? { ...props, alt: "" } : props, children }];
+    const url = videoUrl.safeParse(block.props.url).data ?? "";
+    return [{ ...block, props: { gated: isLocked, url }, children }];
   });
 }
 
