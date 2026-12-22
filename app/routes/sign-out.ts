@@ -13,13 +13,20 @@ export function loader() {
 }
 
 // POST /sign-out: deletes the session row and clears the cookie; with `?all`, every session of the
-// signed-in user (none when signed out). The Worker checks Origin first.
+// signed-in user. The Worker checks Origin first.
 export async function action({ request, context }: Route.ActionArgs) {
   if (context.get(siteContext).kind !== "dashboard") {
     throw new Response("Not Found", { status: 404 });
   }
   const db = getDb(env.DB);
-  const user = new URL(request.url).searchParams.has("all") ? context.get(userContext) : null;
-  const setCookie = user ? await endAllSessions(db, user.id) : await endSession(db, request);
+  if (new URL(request.url).searchParams.has("all")) {
+    const user = context.get(userContext);
+    // An expired session, or a failed lookup: nothing was ended, so don't look as if it was. Signing
+    // in leads back to the button.
+    if (!user) return redirect("/login?redirectTo=/settings");
+    const cleared = await endAllSessions(db, user.id);
+    return redirect("/login", { headers: { "Set-Cookie": cleared } });
+  }
+  const setCookie = await endSession(db, request);
   return redirect("/login", { headers: { "Set-Cookie": setCookie } });
 }

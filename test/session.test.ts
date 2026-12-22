@@ -258,9 +258,10 @@ describe("dashboard sessions", () => {
     await fetchApp("/sign-out?all", { method: "POST", token, headers: { Origin: APP } });
     expect(await sessionRow(token)).toBeUndefined();
     expect(await sessionRow(other.token)).toBeUndefined();
-    // Signed out, it has nobody's sessions to end.
+    // Signed out, it ends nothing and says so by leading back to the button.
     const res = await fetchApp("/sign-out?all", { method: "POST", headers: { Origin: APP } });
-    expect(res.headers.get("Location")).toBe("/login");
+    expect(res.headers.get("Location")).toBe("/login?redirectTo=/settings");
+    expect(res.headers.has("Set-Cookie")).toBe(false);
   });
 
   it("signs out a session due for a refresh with a single clearing Set-Cookie", async () => {
