@@ -10,6 +10,7 @@ import {
   findTenantByHandle,
   HANDLE_HOLD_MS,
   HANDLE_HOLDS_MAX,
+  HandleHoldLimitError,
   TenantConflictError,
   updateTenant,
 } from "~/server/repo/tenants";
@@ -298,6 +299,17 @@ describe("held handles", () => {
     expect(await res.text()).toContain("You changed your handle too often.");
     expect((await rowOf(tenant.id)).handle).toBe(`many-${HANDLE_HOLDS_MAX}`);
     expect(await rename(tenant.id, "many-0")).toMatchObject({ handle: "many-0" });
+  });
+
+  it("keeps the limit when a workspace sends many renames at once", async () => {
+    const { tenant } = await workspace("burst-old");
+    const names = Array.from({ length: HANDLE_HOLDS_MAX + 10 }, (_, i) => `burst-${i}`);
+    const results = await Promise.allSettled(names.map((name) => rename(tenant.id, name)));
+    const refused = results.filter((r) => r.status === "rejected");
+    expect(refused).toHaveLength(10);
+    expect(refused.every((r) => r.reason instanceof HandleHoldLimitError)).toBe(true);
+    const holds = await db.select().from(handleHolds).where(eq(handleHolds.tenantId, tenant.id));
+    expect(holds).toHaveLength(HANDLE_HOLDS_MAX);
   });
 
   it("does not hold a handle when only other settings change", async () => {

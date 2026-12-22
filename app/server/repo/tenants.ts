@@ -1,16 +1,5 @@
 import { waitUntil } from "cloudflare:workers";
-import {
-  and,
-  count,
-  eq,
-  exists,
-  getTableColumns,
-  gt,
-  isNull,
-  ne,
-  notExists,
-  sql,
-} from "drizzle-orm";
+import { and, eq, exists, getTableColumns, gt, isNull, ne, notExists, or, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { uuidv7 } from "../db/ids";
@@ -212,8 +201,9 @@ const ownRow = (db: Db, tenantId: string, handle: string) =>
     .from(tenants)
     .where(and(eq(tenants.id, tenantId), eq(tenants.handle, handle)));
 
-// A rename, in one transaction: the old handle is held for the workspace, the new one is taken
-// unless it is held for another, and the workspace's own hold on it ends. Undefined when refused.
+// An update that names a handle, in one transaction, so racing requests of the workspace itself or of
+// others cannot slip in between: the old handle is held for the workspace, the new one is taken unless
+// it is held for another, and the workspace's own hold on it ends. An unchanged handle holds nothing.
 async function renameTenant(
   scope: TenantScope,
   db: Db,
@@ -224,22 +214,19 @@ async function renameTenant(
   const now = Date.now();
   const expiresAt = new Date(now + HANDLE_HOLD_MS);
   const { handle } = set;
-  const free = notExists(heldForOther(db, handle, tenantId, now));
+  const isTenant = eq(tenants.id, tenantId);
+  // Leaves out the handle it takes back, and the one it leaves: the insert below holds that one
+  // before the update reads this again.
+  const holds = sql`(select count(*) from ${handleHolds} where ${handleHolds.tenantId} = ${tenants.id} and ${handleHolds.expiresAt} > ${now} and ${handleHolds.handle} not in (${handle}, ${tenants.handle}))`;
+  const allowed = and(
+    isTenant,
+    notExists(heldForOther(db, handle, tenantId, now)),
+    or(eq(tenants.handle, handle), sql`${holds} < ${HANDLE_HOLDS_MAX}`),
+  );
 
-  const [{ holds }] = await db
-    .select({ holds: count() })
-    .from(handleHolds)
-    .where(
-      and(
-        eq(handleHolds.tenantId, tenantId),
-        gt(handleHolds.expiresAt, new Date(now)),
-        // Taking a held handle back ends its hold.
-        ne(handleHolds.handle, handle),
-      ),
-    );
-  if (holds >= HANDLE_HOLDS_MAX) throw new HandleHoldLimitError();
-
-  const [, [row]] = await db.batch([
+  const [[before], held, , [row]] = await db.batch([
+    db.select({ handle: tenants.handle }).from(tenants).where(isTenant),
+    heldForOther(db, handle, tenantId, now),
     db
       .insert(handleHolds)
       .select(
@@ -250,20 +237,18 @@ async function renameTenant(
             expiresAt: sql<Date>`${expiresAt.getTime()}`.as("expires_at"),
           })
           .from(tenants)
-          .where(and(eq(tenants.id, tenantId), ne(tenants.handle, handle), free)),
+          .where(and(allowed, ne(tenants.handle, handle))),
       )
       // An old, expired hold of the handle, whoever had it.
       .onConflictDoUpdate({ target: handleHolds.handle, set: { tenantId, expiresAt } }),
-    db
-      .update(tenants)
-      .set(set)
-      .where(and(eq(tenants.id, tenantId), free))
-      .returning(),
+    db.update(tenants).set(set).where(allowed).returning(),
     db
       .delete(handleHolds)
       .where(and(eq(handleHolds.handle, handle), exists(ownRow(db, tenantId, handle)))),
   ]);
-  return row;
+  if (held.length > 0) throw new TenantConflictError("handle");
+  if (before && !row) throw new HandleHoldLimitError();
+  return { row, before };
 }
 
 // Accepts every column, including status and ownerUserId: dashboard routes must .pick
@@ -273,23 +258,21 @@ export async function updateTenant(
   ctx: Ctx,
   set: Parameters<typeof tenantRows.update>[2],
 ) {
-  // Only a handle or status change affects the cache, so only then read the old handle.
-  const affectsCache = "handle" in set || "status" in set;
-  const before = affectsCache ? await getTenant(scope, ctx) : undefined;
   const parsed = tenantUpdateSchema.parse(set);
   delete parsed.id;
   const { handle } = parsed;
-  const renames = before !== undefined && handle !== undefined && handle !== before.handle;
-  // A handle another tenant has or holds throws TenantConflictError("handle"), as in createTenant.
-  const row = await (
-    renames
-      ? renameTenant(scope, ctx.db, { ...parsed, handle })
-      : tenantRows.update(scope, ctx.db, set).then((rows) => rows[0])
-  ).catch((error: unknown) => {
-    throw uniqueConflict(error) ?? error;
-  });
-  if (renames && !row) throw new TenantConflictError("handle");
-  // Handle or status changes must show on the public site now, not after the TTL.
-  if (before && row) await forgetHandles(ctx, before.handle, row.handle);
+  if (handle !== undefined) {
+    // A handle another tenant has or holds throws TenantConflictError("handle"), as in createTenant.
+    const { row, before } = await renameTenant(scope, ctx.db, { ...parsed, handle }).catch(
+      (error: unknown) => {
+        throw uniqueConflict(error) ?? error;
+      },
+    );
+    // Handle or status changes must show on the public site now, not after the TTL.
+    if (row) await forgetHandles(ctx, before.handle, row.handle);
+    return row;
+  }
+  const [row] = await tenantRows.update(scope, ctx.db, set);
+  if (row && "status" in set) await forgetHandles(ctx, row.handle);
   return row;
 }
