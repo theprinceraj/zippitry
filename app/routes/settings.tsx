@@ -12,7 +12,7 @@ import { readOnlyMessage } from "~/lib/workspace";
 import { getDb } from "~/server/db/client";
 import { deleteImage, imageFormTooLarge, storeImage } from "~/server/images";
 import { SOCIAL_PLATFORMS, type SocialPlatform, socialsSchema } from "~/server/db/schema";
-import { TenantConflictError, updateTenant } from "~/server/repo/tenants";
+import { HandleHoldLimitError, TenantConflictError, updateTenant } from "~/server/repo/tenants";
 import type { TenantScope } from "~/server/repo/scope";
 import type { SessionTenant } from "~/server/repo/sessions";
 import { requireWorkspace } from "~/server/session";
@@ -171,6 +171,10 @@ export async function action(args: Route.ActionArgs) {
       handle === tenant.handle ? profile : { ...profile, handle },
     );
   } catch (error) {
+    if (error instanceof HandleHoldLimitError) {
+      const message = "You changed your handle too often. Go back to an old one, or try later.";
+      return fail(409, { handle: message }, values);
+    }
     if (!(error instanceof TenantConflictError) || error.column !== "handle") throw error;
     return fail(409, { handle: "That handle is taken." }, values);
   }
@@ -274,7 +278,7 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
               name="handle"
               defaultValue={values.handle}
               error={errors.handle}
-              hint="Changing it moves your page to the new address; the old one stops working."
+              hint="Changing it moves your page to the new address; the old one stops working, and stays reserved for you for 30 days."
               required
               autoCapitalize="none"
               spellCheck={false}
