@@ -78,7 +78,8 @@ describe("Content-Security-Policy", () => {
     for (const url of [`${host}/`, `${host}/`, "http://localhost/", "http://app.localhost/login"]) {
       const { html, nonce } = await page(url);
       const inline = [...html.matchAll(/<script\b([^>]*)>/g)].filter(
-        ([, a]) => !a.includes("src="),
+        // Structured data (#172) is a data block: browsers never run it, so CSP does not cover it.
+        ([, a]) => !a.includes("src=") && !a.includes('type="application/ld+json"'),
       );
       expect(inline.length).toBeGreaterThan(0);
       for (const [, attributes] of inline) expect(attributes).toContain(`nonce="${nonce}"`);

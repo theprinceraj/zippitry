@@ -1,5 +1,7 @@
 import { type RouteConfig, index, route } from "@react-router/dev/routes";
 
+import { ARTICLES, articlePath } from "./lib/articles";
+
 export default [
   index("routes/home.tsx"),
   // Gated in its loader: 404 outside local dev and PR previews.
@@ -50,6 +52,12 @@ export default [
   // <root> only (the marketing site): the privacy policy and the terms of service.
   route("privacy", "routes/privacy.tsx"),
   route("terms", "routes/terms.tsx"),
+  // <root> only: the blog, one module per article, and what crawlers read.
+  route("blog", "routes/blog.tsx"),
+  ...ARTICLES.map(({ slug }) => route(articlePath(slug).slice(1), `content/blog/${slug}.tsx`)),
+  route("robots.txt", "routes/robots.ts"),
+  route("sitemap.xml", "routes/sitemap.ts"),
+  route("llms.txt", "routes/llms.ts"),
   // Last: unmatched URLs 404 through the root ErrorBoundary with the theme applied.
   route("*", "routes/not-found.tsx"),
 ] satisfies RouteConfig;

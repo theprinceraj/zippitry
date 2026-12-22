@@ -9,6 +9,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { PageHeader } from "~/components/ui/page-header";
 import { Pill, type PillProps } from "~/components/ui/pill";
+import { homeJsonLd } from "~/lib/marketing-meta";
 import { cleanDisplayName } from "~/lib/profile";
 import { creatorSiteUrl, marketingUrls, siteContext } from "~/lib/site";
 import {
@@ -157,6 +158,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
     { name: "twitter:card", content: "summary" },
     { name: "twitter:title", content: HOME_HEADLINE },
     { name: "twitter:description", content: HOME_DESCRIPTION },
+    homeJsonLd(home),
   ];
 }
 
