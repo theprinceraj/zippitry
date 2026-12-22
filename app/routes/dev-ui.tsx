@@ -35,14 +35,14 @@ export default function DevUi() {
           <p className="font-mono text-xs text-muted uppercase">/_dev/ui</p>
           <ThemeToggle />
         </div>
-        <h1 className="mt-2 font-display text-5xl">
+        <h1 className="mt-2 font-semibold tracking-tight text-5xl">
           UI kit <em>preview</em>
         </h1>
         <p className="mt-2 text-muted">Design tokens and primitives. Not shipped to production.</p>
       </header>
 
       <section aria-labelledby="buttons" className="flex flex-col gap-4">
-        <h2 id="buttons" className="font-display text-3xl">
+        <h2 id="buttons" className="font-semibold tracking-tight text-3xl">
           Buttons
         </h2>
         {(["primary", "secondary", "ghost"] as const).map((variant) => (
@@ -60,7 +60,7 @@ export default function DevUi() {
       </section>
 
       <section aria-labelledby="cards" className="flex flex-col gap-4">
-        <h2 id="cards" className="font-display text-3xl">
+        <h2 id="cards" className="font-semibold tracking-tight text-3xl">
           Cards and pills
         </h2>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -84,7 +84,7 @@ export default function DevUi() {
       </section>
 
       <section aria-labelledby="inputs" className="flex flex-col gap-4">
-        <h2 id="inputs" className="font-display text-3xl">
+        <h2 id="inputs" className="font-semibold tracking-tight text-3xl">
           Inputs
         </h2>
         <Card className="flex flex-col gap-4">
@@ -94,7 +94,7 @@ export default function DevUi() {
       </section>
 
       <section aria-labelledby="modal" className="flex flex-col items-start gap-4">
-        <h2 id="modal" className="font-display text-3xl">
+        <h2 id="modal" className="font-semibold tracking-tight text-3xl">
           Modal
         </h2>
         <Button onClick={() => setOpen(true)}>Open modal</Button>

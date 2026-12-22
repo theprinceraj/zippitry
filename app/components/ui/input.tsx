@@ -7,6 +7,10 @@ export type InputProps = ComponentProps<"input"> & {
   error?: string | null;
 };
 
+// Shared by every field: Input, Select and Textarea.
+export const fieldClass =
+  "rounded-md border border-border-strong bg-surface px-3 text-sm text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60";
+
 export function Input({ label, hint, error, id, className = "", ...props }: InputProps) {
   const fallbackId = useId();
   const inputId = id ?? fallbackId;
@@ -21,7 +25,7 @@ export function Input({ label, hint, error, id, className = "", ...props }: Inpu
         id={inputId}
         aria-describedby={note ? hintId : undefined}
         aria-invalid={error ? true : undefined}
-        className={`h-10 rounded-md border border-border-strong bg-surface px-3 text-sm text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${className}`}
+        className={`h-10 ${fieldClass} ${className}`}
         {...props}
       />
       {note && (

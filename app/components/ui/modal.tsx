@@ -34,9 +34,9 @@ export function Modal({ open, onClose, title, description, children }: ModalProp
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onClose={onClose}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-[rgb(28_26_23/0.4)]"
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-surface p-6 text-ink shadow-card backdrop:bg-[rgb(17_14_24/0.55)]"
     >
-      <h2 id={titleId} className="font-display text-3xl">
+      <h2 id={titleId} className="font-semibold tracking-tight text-3xl">
         {title}
       </h2>
       {description && (

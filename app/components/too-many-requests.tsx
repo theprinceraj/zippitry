@@ -6,7 +6,7 @@ export const TOO_MANY_REQUESTS =
 export function TooManyRequests() {
   return (
     <main className="mx-auto max-w-xl px-4 py-16 sm:px-8">
-      <h1 className="font-display text-4xl text-ink">Too many requests</h1>
+      <h1 className="font-semibold tracking-tight text-4xl text-ink">Too many requests</h1>
       <p className="mt-2 text-muted">{TOO_MANY_REQUESTS}</p>
       {/* A plain link to this address: a fresh GET, also after a refused form post. */}
       <a

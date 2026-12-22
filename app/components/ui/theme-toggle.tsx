@@ -25,7 +25,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
       <div
         role="group"
         aria-label="Theme"
-        className="inline-flex rounded-full border border-border-strong bg-subtle p-0.5"
+        className="inline-flex rounded-md border border-border bg-background p-0.5"
       >
         {options.map(({ value, label }) => (
           <button
@@ -34,7 +34,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
             name="theme"
             value={value}
             aria-pressed={current === value}
-            className="h-8 rounded-full px-3 text-sm font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:shadow-card"
+            className="h-7 rounded-sm px-2.5 text-xs font-medium text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-tint aria-pressed:text-tint-ink"
           >
             {label}
           </button>

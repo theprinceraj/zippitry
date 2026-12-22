@@ -81,7 +81,7 @@ describe("default blocks", () => {
     expect(
       html([1, 2, 3].map((level) => ({ type: "heading", props: { level }, content: [text("H")] }))),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><h2 class="font-display text-2xl"><span>H</span></h2><h3 class="font-display text-2xl"><span>H</span></h3><h4 class="font-display text-2xl"><span>H</span></h4></div>"`,
+      `"<div class="grid gap-3 text-ink"><h2 class="font-semibold tracking-tight text-2xl"><span>H</span></h2><h3 class="font-semibold tracking-tight text-2xl"><span>H</span></h3><h4 class="font-semibold tracking-tight text-2xl"><span>H</span></h4></div>"`,
     );
   });
 

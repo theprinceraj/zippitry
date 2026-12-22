@@ -181,12 +181,12 @@ export default function Report({ loaderData, actionData }: Route.ComponentProps)
       </header>
       {sent ? (
         <div role="status">
-          <h1 className="mt-6 font-display text-4xl text-ink">Report sent</h1>
+          <h1 className="mt-6 font-semibold tracking-tight text-4xl text-ink">Report sent</h1>
           <p className="mt-2 text-muted">Thank you. The Zippitry team will look at it.</p>
         </div>
       ) : (
         <>
-          <h1 className="mt-6 font-display text-4xl text-ink">
+          <h1 className="mt-6 font-semibold tracking-tight text-4xl text-ink">
             {resource ? "Report this resource" : "Report this page"}
           </h1>
           <p className="mt-2 break-words text-ink">

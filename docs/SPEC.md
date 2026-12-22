@@ -30,7 +30,7 @@ Principles:
 | Visitor entry | Direct resource link, "paste the post link" matching, creator profile page |
 | Gates v1 | Honor follow/subscribe/like (X, Instagram, TikTok, YouTube), email capture (unverified) |
 | Editor | Notion-style block editor |
-| Design | Shara-like: light and dark themes on the same tokens, everywhere (System default via `prefers-color-scheme`; System/Light/Dark toggle stored in a first-party `theme` cookie and rendered server-side, no flash), Instrument Serif display + Geist / Geist Mono, cards, smooth unlock animation, our own brand |
+| Design | Clean and quiet: white pages, near-black text, small corners, lilac panels and violet buttons, green for the logo and for what is live or open. Light and dark themes on the same tokens, everywhere (System default via `prefers-color-scheme`; System/Light/Dark toggle stored in a first-party `theme` cookie and rendered server-side, no flash), Geist / Geist Mono, smooth unlock animation, our own brand (`docs/brand/`) |
 | Billing | None in v1 |
 | Admin | Minimal: reports, suspend workspace or resource, basic stats |
 
