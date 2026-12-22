@@ -20,6 +20,7 @@ import { unlockCookie } from "~/server/unlock";
 import { attachmentDisposition, downloadUrl } from "~/server/uploads";
 
 import { handleCacheEntry } from "./handle-cache";
+import { withoutNonce } from "./without-nonce";
 
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
@@ -329,7 +330,8 @@ describe("what the page shows is what downloads", () => {
   it("keeps a gated list's files, sizes and count out of the locked page", async () => {
     const owner = await creator();
     const row = await resource(owner.scope, "Guide");
-    const page = async (path: string) => (await visit(owner.handle, path)).text();
+    const page = async (path: string) =>
+      withoutNonce(await (await visit(owner.handle, path)).text());
     // The same page whether the gated list holds no file or several.
     const empty = [await page("/r/guide"), await page("/r/guide.data")];
     await addFile(owner, row.id);

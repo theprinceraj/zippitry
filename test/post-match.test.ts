@@ -10,6 +10,8 @@ import { createResource, setResourceStatus, updateResource } from "~/server/repo
 import { tenantScope } from "~/server/repo/scope";
 import { createTenant, updateTenant } from "~/server/repo/tenants";
 
+import { withoutNonce } from "./without-nonce";
+
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
 const X_POST = "https://x.com/maker/status/1234567890";
@@ -100,7 +102,8 @@ describe("the paste box on the profile", () => {
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>Find resource</);
     expect(html).toMatch(/<noscript>.*This box needs JavaScript/);
     expect(html).not.toContain(SCRIPT_HOST);
-    expect(await profile(c, { "CF-Connecting-IP": "192.0.2.9", Cookie: "zp_u=x" })).toBe(html);
+    const other = await profile(c, { "CF-Connecting-IP": "192.0.2.9", Cookie: "zp_u=x" });
+    expect(withoutNonce(other)).toBe(withoutNonce(html));
   });
 
   it("is hidden when nothing is published", async () => {
@@ -160,7 +163,7 @@ describe("pasting a post link", () => {
       await db.update(resources).set({ status }).where(eq(resources.id, hidden.id));
       const res = await paste(c, X_POST);
       expect(res.status).toBe(404);
-      expect(await res.text()).toBe(unknown);
+      expect(withoutNonce(await res.text())).toBe(withoutNonce(unknown));
     }
   });
 

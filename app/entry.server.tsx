@@ -1,14 +1,16 @@
 // React Router's default entry for Workers (@react-router/dev, entry.server.web.tsx), revealed
-// only so that errors go through logError. Compare with it when upgrading React Router.
+// only so that errors go through logError and inline scripts carry the page policy's nonce. Compare with it when upgrading React Router.
 import { isbot } from "isbot";
 import { renderToReadableStream } from "react-dom/server";
 import {
   type EntryContext,
   type HandleErrorFunction,
   isRouteErrorResponse,
+  type RouterContextProvider,
   ServerRouter,
 } from "react-router";
 
+import { nonceContext } from "~/server/csp";
 import { keepRequestId, logError } from "~/server/log";
 
 export const streamTimeout = 5_000;
@@ -30,6 +32,7 @@ export default async function handleRequest(
   responseStatusCode: number,
   responseHeaders: Headers,
   routerContext: EntryContext,
+  loadContext: Readonly<RouterContextProvider>,
 ) {
   // https://httpwg.org/specs/rfc9110.html#HEAD
   if (request.method.toUpperCase() === "HEAD") {
@@ -40,9 +43,12 @@ export default async function handleRequest(
   const reportLate = keepRequestId((error: unknown) => report(error, request));
   const userAgent = request.headers.get("user-agent");
 
+  // For React Router's inline scripts, and those React streams later content with.
+  const nonce = loadContext.get(nonceContext);
   const body = await renderToReadableStream(
-    <ServerRouter context={routerContext} url={request.url} />,
+    <ServerRouter context={routerContext} url={request.url} nonce={nonce} />,
     {
+      nonce,
       signal: AbortSignal.timeout(streamTimeout + 1000),
       onError(error: unknown) {
         responseStatusCode = 500;

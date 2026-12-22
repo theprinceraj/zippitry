@@ -17,6 +17,8 @@ import { createTenant, updateTenant } from "~/server/repo/tenants";
 import { startSession } from "~/server/session";
 import { unlockCookie } from "~/server/unlock";
 
+import { withoutNonce } from "./without-nonce";
+
 const db = getDb(env.DB);
 const ctx = { db, kv: env.KV };
 const { EVENTS } = env;
@@ -347,7 +349,7 @@ describe("the URL's source", () => {
     const site = await setup();
     const plain = await (await get(`${site.origin}/r/guide`)).text();
     const referred = await get(`${site.origin}/r/guide`, { Referer: "https://t.co/" });
-    expect(await referred.text()).toBe(plain);
+    expect(withoutNonce(await referred.text())).toBe(withoutNonce(plain));
   });
 });
 
