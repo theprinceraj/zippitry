@@ -57,7 +57,7 @@ describe("default blocks", () => {
         },
       ]),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><p style="color:light-dark(#994a37, #e69783);text-align:center"><span><strong>bold </strong></span><span><s><u><em><code class="rounded-sm bg-subtle px-1 font-mono text-sm">all</code></em></u></s></span><span style="color:light-dark(#006d9a, #6ab8e4);background-color:light-dark(#f0e8cb, #453700)"> blue</span><span> odd</span></p></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><p style="color:light-dark(#994a37, #e69783);text-align:center"><span><strong>bold </strong></span><span><s><u><em><code class="rounded-sm bg-subtle px-1 font-mono text-sm">all</code></em></u></s></span><span style="color:light-dark(#006d9a, #6ab8e4);background-color:light-dark(#f0e8cb, #453700)"> blue</span><span> odd</span></p></div>"`,
     );
   });
 
@@ -73,7 +73,7 @@ describe("default blocks", () => {
       },
     ]);
     expect(out).toBe(
-      '<div class="grid gap-3 text-ink"><p><span style="background-color:light-dark(#f0e8cb, #453700)"><strong>a</strong></span><span><u>b</u></span><span>c</span></p></div>',
+      '<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><p><span style="background-color:light-dark(#f0e8cb, #453700)"><strong>a</strong></span><span><u>b</u></span><span>c</span></p></div>',
     );
   });
 
@@ -81,7 +81,7 @@ describe("default blocks", () => {
     expect(
       html([1, 2, 3].map((level) => ({ type: "heading", props: { level }, content: [text("H")] }))),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><h2 class="font-semibold tracking-tight text-2xl"><span>H</span></h2><h3 class="font-semibold tracking-tight text-2xl"><span>H</span></h3><h4 class="font-semibold tracking-tight text-2xl"><span>H</span></h4></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><h2 class="mt-3 font-semibold tracking-tight text-2xl"><span>H</span></h2><h3 class="mt-3 font-semibold tracking-tight text-xl"><span>H</span></h3><h4 class="mt-3 font-semibold tracking-tight text-lg"><span>H</span></h4></div>"`,
     );
   });
 
@@ -98,7 +98,7 @@ describe("default blocks", () => {
         { type: "checkListItem", props: { checked: false }, content: [text("todo")] },
       ]),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><ul class="list-disc pl-6"><li><span>a</span><div class="pl-6"><ol start="3" class="list-decimal pl-6"><li><span>a.1</span></li></ol></div></li><li><span>b</span></li></ul><ul class="list-none"><li><input type="checkbox" disabled="" readOnly="" class="mr-2" checked=""/><span>done</span></li><li><input type="checkbox" disabled="" readOnly="" class="mr-2"/><span>todo</span></li></ul></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><ul class="list-disc space-y-1 pl-6"><li><span>a</span><div class="pl-6"><ol start="3" class="list-decimal space-y-1 pl-6"><li><span>a.1</span></li></ol></div></li><li><span>b</span></li></ul><ul class="list-none space-y-1"><li><input type="checkbox" disabled="" readOnly="" class="mr-2" checked=""/><span>done</span></li><li><input type="checkbox" disabled="" readOnly="" class="mr-2"/><span>todo</span></li></ul></div>"`,
     );
   });
 
@@ -112,7 +112,7 @@ describe("default blocks", () => {
         { type: "paragraph", content: [text("Parent")], children: [{ type: "paragraph" }] },
       ]),
     ).toMatchInlineSnapshot(`
-      "<div class="grid gap-3 text-ink"><blockquote class="border-l-2 border-border-strong pl-4 text-muted"><span>Said</span></blockquote><pre class="overflow-x-auto rounded-md bg-subtle p-3 font-mono text-sm"><code>let a = 1;
+      "<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><blockquote class="border-l-2 border-border-strong pl-4 text-muted"><span>Said</span></blockquote><pre class="overflow-x-auto rounded-md bg-subtle p-4 font-mono text-sm"><code>let a = 1;
         a++</code></pre><hr class="border-border"/><details><summary><span>More</span></summary><div class="pl-6"><p></p></div></details><p><span>Parent</span></p><div class="pl-6"><p></p></div></div>"
     `);
   });
@@ -133,7 +133,7 @@ describe("default blocks", () => {
         },
       ]),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><table class="border-collapse text-sm"><tbody><tr><th class="border border-border px-2 py-1 text-left"><span>Name</span></th></tr><tr><td class="border border-border px-2 py-1 text-left"><span>Ada</span></td></tr></tbody></table></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><div class="overflow-x-auto"><table class="border-collapse text-sm"><tbody><tr><th class="border border-border px-3 py-2 text-left"><span>Name</span></th></tr><tr><td class="border border-border px-3 py-2 text-left"><span>Ada</span></td></tr></tbody></table></div></div>"`,
     );
   });
 });
@@ -142,7 +142,7 @@ describe("custom blocks", () => {
   it("prompt keeps whitespace and has a Copy button", () => {
     expect(html([{ type: "prompt", props: { gated: false, text: "  Act.\n\n\tList." } }]))
       .toMatchInlineSnapshot(`
-      "<div class="grid gap-3 text-ink"><figure class="grid gap-2 rounded-md border border-border bg-surface p-3"><div class="flex justify-end"><button type="button" class="rounded-full border border-border px-2 py-0.5 text-xs text-ink hover:bg-subtle">Copy</button></div><pre class="font-mono text-sm whitespace-pre-wrap">  Act.
+      "<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><figure class="grid grid-cols-1 gap-2 rounded-md bg-subtle p-4"><div class="flex justify-end"><button type="button" class="h-8 rounded-md border border-border-strong bg-surface px-3 text-sm font-medium transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring text-ink">Copy</button></div><pre class="font-mono text-sm leading-6 whitespace-pre-wrap">  Act.
       
       	List.</pre></figure></div>"
     `);
@@ -152,7 +152,7 @@ describe("custom blocks", () => {
     expect(
       html([{ type: "steps", props: { gated: false, text: "Open\n\n Paste \n" } }]),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><ol class="list-decimal pl-6"><li>Open</li><li>Paste</li></ol></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><ol class="list-decimal space-y-2 pl-6 marker:font-medium marker:text-muted"><li>Open</li><li>Paste</li></ol></div>"`,
     );
   });
 
@@ -166,7 +166,7 @@ describe("custom blocks", () => {
         })),
       ),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><aside role="note" class="rounded-md border px-4 py-3 border-border bg-subtle"><span>info</span></aside><aside role="note" class="rounded-md border px-4 py-3 border-success bg-success-soft"><span>tip</span></aside><aside role="note" class="rounded-md border px-4 py-3 border-danger bg-danger-soft"><span>warning</span></aside></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><aside role="note" class="rounded-md px-4 py-3 bg-subtle"><span>info</span></aside><aside role="note" class="rounded-md px-4 py-3 border-l-4 border-accent bg-tint text-tint-ink"><span>tip</span></aside><aside role="note" class="rounded-md px-4 py-3 bg-danger-soft"><span>warning</span></aside></div>"`,
     );
   });
 
@@ -177,7 +177,9 @@ describe("custom blocks", () => {
         { type: "image", props: { gated: false, url: "", alt: "" } },
         { type: "image", props: { gated: false, alt: "", fileId: "" } },
       ]),
-    ).toMatchInlineSnapshot(`"<div class="grid gap-3 text-ink"></div>"`);
+    ).toMatchInlineSnapshot(
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"></div>"`,
+    );
   });
 
   it("keeps the blocks nested under an image it cannot show", () => {
@@ -206,13 +208,13 @@ describe("custom blocks", () => {
         { type: "video", props: { gated: false, url: "https://www.youtube.com/redirect?q=evil" } },
       ]),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" rel="nofollow noopener noreferrer" target="_blank" class="block rounded-md border border-border bg-surface px-4 py-3 font-medium underline-offset-2 hover:underline">Watch on YouTube</a><a href="https://vimeo.com/76979871" rel="nofollow noopener noreferrer" target="_blank" class="block rounded-md border border-border bg-surface px-4 py-3 font-medium underline-offset-2 hover:underline">Watch on Vimeo</a></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" rel="nofollow noopener noreferrer" target="_blank" class="flex min-h-12 items-center rounded-md border border-border-strong px-4 py-3 font-medium transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Watch on YouTube</a><a href="https://vimeo.com/76979871" rel="nofollow noopener noreferrer" target="_blank" class="flex min-h-12 items-center rounded-md border border-border-strong px-4 py-3 font-medium transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Watch on Vimeo</a></div>"`,
     );
   });
 
   it("file list without files", () => {
     expect(html([{ type: "fileList", props: { gated: false } }])).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><p class="text-sm text-muted">No files yet</p></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><p class="text-sm text-muted">No files yet</p></div>"`,
     );
   });
 });
@@ -249,7 +251,7 @@ describe("safety", () => {
         },
       ]),
     ).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><p><a href="https://example.com/a%20b" rel="nofollow noopener noreferrer" target="_blank" class="underline underline-offset-2"><span>HTTPS://Example.com/a b</span></a><a href="mailto:me@example.com" rel="nofollow noopener noreferrer" target="_blank" class="underline underline-offset-2"><span>mailto:me@example.com</span></a><span><span>javascript:alert(1)</span></span><span><span> JavaScript:alert(1)</span></span><span><span>data:text/html,&lt;b&gt;x&lt;/b&gt;</span></span><span><span>/relative</span></span></p></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><p><a href="https://example.com/a%20b" rel="nofollow noopener noreferrer" target="_blank" class="underline decoration-border-strong underline-offset-2 hover:decoration-ink"><span>HTTPS://Example.com/a b</span></a><a href="mailto:me@example.com" rel="nofollow noopener noreferrer" target="_blank" class="underline decoration-border-strong underline-offset-2 hover:decoration-ink"><span>mailto:me@example.com</span></a><span><span>javascript:alert(1)</span></span><span><span> JavaScript:alert(1)</span></span><span><span>data:text/html,&lt;b&gt;x&lt;/b&gt;</span></span><span><span>/relative</span></span></p></div>"`,
     );
     expect(safeHref("javascript:alert(1)")).toBeUndefined();
     expect(safeHref("data:text/html,x")).toBeUndefined();
@@ -270,7 +272,7 @@ describe("safety", () => {
     const locked = html(blocks);
     expect(locked).not.toMatch(/SECRET/);
     expect(locked).toMatchInlineSnapshot(
-      `"<div class="grid gap-3 text-ink"><p data-locked="true" class="rounded-md border border-border px-3 py-2 text-sm text-muted">Locked</p><p data-locked="true" class="rounded-md border border-border px-3 py-2 text-sm text-muted">Locked</p><p data-locked="true" class="rounded-md border border-border px-3 py-2 text-sm text-muted">Locked</p><p><span>public</span></p></div>"`,
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><p data-locked="true" class="flex items-center gap-2 rounded-md bg-tint px-4 py-3 text-sm font-medium text-tint-ink"><svg viewBox="0 0 16 16" aria-hidden="true" class="shrink-0 size-4"><path d="M5 8V5a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"></path><rect x="2.5" y="7" width="11" height="8" rx="2" fill="currentColor"></rect></svg>Locked</p><p data-locked="true" class="flex items-center gap-2 rounded-md bg-tint px-4 py-3 text-sm font-medium text-tint-ink"><svg viewBox="0 0 16 16" aria-hidden="true" class="shrink-0 size-4"><path d="M5 8V5a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"></path><rect x="2.5" y="7" width="11" height="8" rx="2" fill="currentColor"></rect></svg>Locked</p><p data-locked="true" class="flex items-center gap-2 rounded-md bg-tint px-4 py-3 text-sm font-medium text-tint-ink"><svg viewBox="0 0 16 16" aria-hidden="true" class="shrink-0 size-4"><path d="M5 8V5a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"></path><rect x="2.5" y="7" width="11" height="8" rx="2" fill="currentColor"></rect></svg>Locked</p><p><span>public</span></p></div>"`,
     );
     expect(html(blocks, true)).toMatch(/SECRET-1[\s\S]*SECRET-2[\s\S]*SECRET-3[\s\S]*SECRET-4/);
   });
@@ -317,12 +319,14 @@ describe("safety", () => {
         { type: "prompt", props: { gated: "no", text: "x" } },
         { type: "paragraph", content: [{ type: "mention", user: "x" }, text("kept")] },
       ]),
-    ).toMatchInlineSnapshot(`"<div class="grid gap-3 text-ink"><p><span>kept</span></p></div>"`);
+    ).toMatchInlineSnapshot(
+      `"<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"><p><span>kept</span></p></div>"`,
+    );
     expect(renderToStaticMarkup(<BlockRenderer blocks={[null, 1, "x", { type: 5 }]} />)).toBe(
-      '<div class="grid gap-3 text-ink"></div>',
+      '<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"></div>',
     );
     expect(renderToStaticMarkup(<BlockRenderer blocks={{ not: "an array" }} />)).toBe(
-      '<div class="grid gap-3 text-ink"></div>',
+      '<div class="grid grid-cols-1 gap-4 leading-7 break-words text-ink"></div>',
     );
   });
 });
