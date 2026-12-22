@@ -15,6 +15,7 @@ import {
 } from "~/lib/blocks";
 import { formatBytes } from "~/lib/format-bytes";
 
+import { LockIcon } from "../lock-icon";
 import { CopyButton } from "./copy-button";
 
 // BlockNote's colour names, as [text, background] in the light and then the dark theme.
@@ -129,7 +130,7 @@ function Inline({ content }: { content: unknown }) {
         href={href}
         rel="nofollow noopener noreferrer"
         target="_blank"
-        className="underline underline-offset-2"
+        className="underline decoration-border-strong underline-offset-2 hover:decoration-ink"
       >
         {inner}
       </a>
@@ -170,19 +171,24 @@ const cellContent = z
 
 // Page titles are h1, so a level-1 heading is an h2.
 const HEADINGS = ["h2", "h3", "h4", "h5", "h6", "h6"] as const;
+const HEADING_SIZES = ["text-2xl", "text-xl"];
 const LISTS = { bulletListItem: "ul", numberedListItem: "ol", checkListItem: "ul" } as const;
 type ListType = keyof typeof LISTS;
 const isList = (type: string): type is ListType => Object.hasOwn(LISTS, type);
 const TONES = {
-  info: "border-border bg-subtle",
-  tip: "border-success bg-success-soft",
-  warning: "border-danger bg-danger-soft",
+  info: "bg-subtle",
+  tip: "bg-tint text-tint-ink",
+  warning: "bg-danger-soft",
 };
 
 // Where a gated block was, until a visitor unlocks it (M9). It shows none of the block.
 export function GatedPlaceholder() {
   return (
-    <p data-locked className="rounded-md border border-border px-3 py-2 text-sm text-muted">
+    <p
+      data-locked
+      className="flex items-center gap-2 rounded-md bg-tint px-4 py-3 text-sm font-medium text-tint-ink"
+    >
+      <LockIcon className="size-4" />
       Locked
     </p>
   );
@@ -198,15 +204,19 @@ function FileList({ files, bundle }: { files: PageFile[]; bundle: PageBundle | n
   if (files.length === 0) return <p className="text-sm text-muted">No files yet</p>;
   const all = bundle && `Download all (${formatBytes(bundle.size)})`;
   return (
-    <div className="grid gap-2">
-      <ul className="divide-y divide-border rounded-md border border-border bg-surface">
+    <div className="grid grid-cols-1 gap-4">
+      <ul className="divide-y divide-border border-y border-border">
         {files.map((file, i) => (
-          <li key={i} className="flex items-baseline justify-between gap-3 px-4 py-3">
+          <li
+            key={i}
+            className={`relative flex items-baseline justify-between gap-3 py-3.5 ${file.href ? "transition-colors hover:bg-subtle" : ""}`}
+          >
             {file.href ? (
               <a
                 href={file.href}
                 rel="nofollow"
-                className="min-w-0 font-medium break-words underline underline-offset-2"
+                // The whole row is the link.
+                className="min-w-0 font-medium break-words underline decoration-border-strong underline-offset-2 after:absolute after:inset-0"
               >
                 {file.name}
               </a>
@@ -221,7 +231,7 @@ function FileList({ files, bundle }: { files: PageFile[]; bundle: PageBundle | n
         <a
           href={bundle.href}
           rel="nofollow"
-          className="justify-self-start text-sm font-medium underline underline-offset-2"
+          className="flex h-12 items-center justify-center rounded-md bg-accent px-5 font-medium text-accent-foreground transition-colors hover:bg-accent/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:justify-self-start"
         >
           {all}
         </a>
@@ -244,18 +254,18 @@ function customBlock(
   switch (type) {
     case "prompt":
       return (
-        <figure className="grid gap-2 rounded-md border border-border bg-surface p-3">
+        <figure className="grid grid-cols-1 gap-2 rounded-md bg-subtle p-4">
           <div className="flex justify-end">
             <CopyButton text={text} onCopy={onPromptCopy} />
           </div>
-          <pre className="font-mono text-sm whitespace-pre-wrap">{text}</pre>
+          <pre className="font-mono text-sm leading-6 whitespace-pre-wrap">{text}</pre>
         </figure>
       );
     case "steps": {
       const steps = stepsOf(text);
       if (steps.length === 0) return null;
       return (
-        <ol className="list-decimal pl-6">
+        <ol className="list-decimal space-y-2 pl-6 marker:font-medium marker:text-muted">
           {steps.map((step, i) => (
             <li key={i}>{step}</li>
           ))}
@@ -265,7 +275,7 @@ function customBlock(
     case "callout": {
       const tone = TONES[p.tone === "tip" || p.tone === "warning" ? p.tone : "info"];
       return (
-        <aside role="note" className={`rounded-md border px-4 py-3 ${tone}`}>
+        <aside role="note" className={`rounded-md px-4 py-3 ${tone}`}>
           <Inline content={content} />
         </aside>
       );
@@ -295,7 +305,7 @@ function customBlock(
           href={video.href}
           rel="nofollow noopener noreferrer"
           target="_blank"
-          className="block rounded-md border border-border bg-surface px-4 py-3 font-medium underline-offset-2 hover:underline"
+          className="flex min-h-12 items-center rounded-md border border-border-strong px-4 py-3 font-medium transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           Watch on {video.site}
         </a>
@@ -321,7 +331,10 @@ function defaultBlock(block: Node, children: ReactNode): ReactNode {
     case "heading": {
       const Tag = HEADINGS[p.level - 1];
       return (
-        <Tag style={look} className="font-semibold tracking-tight text-2xl">
+        <Tag
+          style={look}
+          className={`mt-3 font-semibold tracking-tight ${HEADING_SIZES[p.level - 1] ?? "text-lg"}`}
+        >
           <Inline content={block.content} />
         </Tag>
       );
@@ -334,7 +347,7 @@ function defaultBlock(block: Node, children: ReactNode): ReactNode {
       );
     case "codeBlock":
       return (
-        <pre className="overflow-x-auto rounded-md bg-subtle p-3 font-mono text-sm">
+        <pre className="overflow-x-auto rounded-md bg-subtle p-4 font-mono text-sm">
           <code>{plainText(block.content)}</code>
         </pre>
       );
@@ -353,22 +366,24 @@ function defaultBlock(block: Node, children: ReactNode): ReactNode {
       const table = tableContent.safeParse(block.content);
       if (!table.success) return null;
       return (
-        <table className="border-collapse text-sm">
-          <tbody>
-            {table.data.rows.map((row, r) => (
-              <tr key={r}>
-                {row.cells.map((cell, c) => {
-                  const Cell = r < (table.data.headerRows ?? 0) ? "th" : "td";
-                  return (
-                    <Cell key={c} className="border border-border px-2 py-1 text-left">
-                      <Inline content={cellContent.parse(cell)} />
-                    </Cell>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="border-collapse text-sm">
+            <tbody>
+              {table.data.rows.map((row, r) => (
+                <tr key={r}>
+                  {row.cells.map((cell, c) => {
+                    const Cell = r < (table.data.headerRows ?? 0) ? "th" : "td";
+                    return (
+                      <Cell key={c} className="border border-border px-3 py-2 text-left">
+                        <Inline content={cellContent.parse(cell)} />
+                      </Cell>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       );
     }
     default:
@@ -456,12 +471,15 @@ function renderBlocks(
   return entries.map((entry, i) => {
     if (!entry.list) return <Fragment key={i}>{keyed(entry.nodes)}</Fragment>;
     const Tag = LISTS[entry.list];
-    const marker = { bulletListItem: "list-disc pl-6", numberedListItem: "list-decimal pl-6" };
+    const marker = {
+      bulletListItem: "list-disc space-y-1 pl-6",
+      numberedListItem: "list-decimal space-y-1 pl-6",
+    };
     return (
       <Tag
         key={i}
         start={entry.list === "numberedListItem" ? entry.start : undefined}
-        className={entry.list === "checkListItem" ? "list-none" : marker[entry.list]}
+        className={entry.list === "checkListItem" ? "list-none space-y-1" : marker[entry.list]}
       >
         {keyed(entry.nodes)}
       </Tag>
@@ -498,5 +516,5 @@ export function BlockRenderer({
 }) {
   const page: Page = { files, bundle, media, fileLists: 0, onPromptCopy };
   const nodes = renderBlocks(blockList(blocks), showGated, 1, page);
-  return <div className="grid gap-3 text-ink">{nodes}</div>;
+  return <div className="grid grid-cols-1 gap-4 leading-7 break-words text-ink">{nodes}</div>;
 }

@@ -8,7 +8,7 @@ export type EmailStepProps = Omit<TurnstileProps, "action"> & { creatorName: str
 // The email gate's field and its Turnstile widget.
 export function EmailStep({ creatorName, ...turnstile }: EmailStepProps) {
   return (
-    <div className="grid w-full gap-3">
+    <div className="grid w-full grid-cols-1 gap-3">
       <Input
         label="Email address"
         hint={`Saved for ${creatorName}, who can see and export it. Nobody checks that it is yours.`}
@@ -16,6 +16,7 @@ export function EmailStep({ creatorName, ...turnstile }: EmailStepProps) {
         name="email"
         autoComplete="email"
         maxLength={254}
+        className="max-sm:text-base"
         required
       />
       <Turnstile {...turnstile} action={EMAIL_GATE_ACTION} />

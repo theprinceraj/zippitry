@@ -1,6 +1,8 @@
 import { type ReactNode, useState } from "react";
 
 import { BlockRenderer, type PageBundle, type PageFile } from "~/components/blocks/block-renderer";
+import { LockIcon } from "~/components/lock-icon";
+import { Pill } from "~/components/ui/pill";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 
 // Only public fields: `blocks` must already be cut to what the visitor may see (visibleBlocks),
@@ -46,16 +48,16 @@ export function ResourceView({
   // blocks. A page that loads unlocked does not animate.
   const [loadedLocked] = useState(!unlocked);
   return (
-    <main className="mx-auto max-w-2xl px-4 py-8 sm:px-8">
+    <main className="mx-auto max-w-2xl px-4 pt-5 pb-10 sm:px-8 sm:pt-8">
       {preview && (
-        <p role="note" className="mb-4 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
+        <p role="note" className="mb-5 rounded-md bg-subtle px-4 py-3 text-sm">
           Preview — not public. Gated blocks show as Locked, as visitors see them before unlocking.
         </p>
       )}
       <header className="flex items-center justify-between gap-3">
         <a
           href={profileHref}
-          className="flex min-w-0 items-center gap-2 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="group flex min-w-0 items-center gap-2.5 rounded-md py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           {creator.avatarKey ? (
             <img
@@ -63,32 +65,41 @@ export function ResourceView({
               alt=""
               width={32}
               height={32}
-              className="size-8 rounded-full border border-border object-cover"
+              className="size-8 shrink-0 rounded-full object-cover"
             />
           ) : (
             <span
               aria-hidden
-              className="flex size-8 items-center justify-center rounded-full bg-subtle text-sm text-muted"
+              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-tint text-sm font-medium text-tint-ink"
             >
               {creator.displayName.slice(0, 1).toUpperCase()}
             </span>
           )}
-          <span className="truncate text-sm font-medium text-ink">{creator.displayName}</span>
-          <span className="text-sm text-muted">@{creator.handle}</span>
+          <span className="truncate text-sm font-medium text-ink group-hover:underline">
+            {creator.displayName}
+          </span>
+          <span className="truncate text-sm text-muted">@{creator.handle}</span>
         </a>
-        <ThemeToggle />
+        {unlocked && (
+          <Pill tone="success" className="shrink-0">
+            <LockIcon open />
+            Unlocked
+          </Pill>
+        )}
       </header>
       <article className="mt-6">
-        <h1 className="font-semibold tracking-tight text-4xl text-ink">{title}</h1>
-        {summary && <p className="mt-2 text-lg text-muted">{summary}</p>}
+        <h1 className="text-3xl font-semibold tracking-tight text-balance break-words text-ink sm:text-4xl">
+          {title}
+        </h1>
+        {summary && <p className="mt-3 text-lg break-words text-muted">{summary}</p>}
         {coverKey && (
           <img
             src={`/_img/${coverKey}`}
             alt=""
-            className="mt-6 aspect-video w-full rounded-xl border border-border object-cover"
+            className="mt-6 aspect-video w-full rounded-xl object-cover"
           />
         )}
-        <div className={`mt-6 ${unlocked && loadedLocked ? "motion-safe:animate-unlock" : ""}`}>
+        <div className={`mt-8 ${unlocked && loadedLocked ? "motion-safe:animate-unlock" : ""}`}>
           <BlockRenderer
             blocks={blocks}
             showGated={unlocked}
@@ -100,14 +111,19 @@ export function ResourceView({
         </div>
         {gate}
       </article>
-      {reportHref && (
-        <footer className="mt-12 text-center">
-          {/* A plain link: the form's Turnstile script stays out of this page (ADR-0004). */}
-          <a href={reportHref} rel="nofollow" className="text-xs text-muted underline">
+      <footer className="mt-12 flex flex-wrap items-center justify-between gap-3">
+        <ThemeToggle />
+        {/* A plain link: the form's Turnstile script stays out of this page (ADR-0004). */}
+        {reportHref && (
+          <a
+            href={reportHref}
+            rel="nofollow"
+            className="rounded-sm py-1 text-sm text-muted underline underline-offset-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
             Report this resource
           </a>
-        </footer>
-      )}
+        )}
+      </footer>
     </main>
   );
 }

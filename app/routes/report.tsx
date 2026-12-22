@@ -4,6 +4,9 @@ import { data, Form, type HeadersFunction, redirect, useNavigation } from "react
 
 import { Turnstile } from "~/components/turnstile";
 import { Button } from "~/components/ui/button";
+import { PageHeader } from "~/components/ui/page-header";
+import { Select } from "~/components/ui/select";
+import { Textarea } from "~/components/ui/textarea";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 import { REPORT_ACTION, REPORT_DETAILS_MAX, REPORT_REASON_LABELS } from "~/lib/report";
 import { siteContext } from "~/lib/site";
@@ -161,34 +164,30 @@ export function meta({ loaderData }: Route.MetaArgs) {
   ];
 }
 
-const fieldClass =
-  "w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-
 export default function Report({ loaderData, actionData }: Route.ComponentProps) {
   const { creatorName, handle, profileHref, sent, siteKey } = loaderData;
   const resource = actionData?.wholePage ? null : loaderData.resource;
   return (
-    <main className="mx-auto max-w-xl px-4 py-8 sm:px-8">
-      <header className="flex items-center justify-between gap-3">
+    <main className="mx-auto max-w-xl px-4 pt-5 pb-10 sm:px-8 sm:pt-8">
+      <nav className="mb-6 flex">
         {/* A plain link: a full load drops Turnstile's script (ADR-0004). */}
         <a
           href={resource?.href ?? profileHref}
-          className="min-w-0 truncate text-sm text-muted underline"
+          className="min-w-0 truncate rounded-sm py-1 text-sm text-muted underline underline-offset-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           Back to {resource?.title ?? creatorName}
         </a>
-        <ThemeToggle />
-      </header>
+      </nav>
       {sent ? (
         <div role="status">
-          <h1 className="mt-6 font-semibold tracking-tight text-4xl text-ink">Report sent</h1>
-          <p className="mt-2 text-muted">Thank you. The Zippitry team will look at it.</p>
+          <PageHeader
+            title="Report sent"
+            description="Thank you. The Zippitry team will look at it."
+          />
         </div>
       ) : (
         <>
-          <h1 className="mt-6 font-semibold tracking-tight text-4xl text-ink">
-            {resource ? "Report this resource" : "Report this page"}
-          </h1>
+          <PageHeader title={resource ? "Report this resource" : "Report this page"} />
           <p className="mt-2 break-words text-ink">
             {resource ? `“${resource.title}” by ` : ""}
             {creatorName} (@{handle})
@@ -206,6 +205,9 @@ export default function Report({ loaderData, actionData }: Route.ComponentProps)
           )}
         </>
       )}
+      <footer className="mt-12">
+        <ThemeToggle />
+      </footer>
     </main>
   );
 }
@@ -226,18 +228,16 @@ function ReportForm({
   return (
     <Form method="post" className="mt-6 grid grid-cols-1 gap-4">
       {target && <input type="hidden" name="resource" value={target} />}
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="reason" className="text-sm font-medium text-ink">
-          Reason
-        </label>
-        <select
+      <div className="grid grid-cols-1 gap-1.5">
+        <Select
           id="reason"
+          label="Reason"
           name="reason"
           required
           defaultValue={result?.reason ?? ""}
           aria-describedby={errors?.reason ? "reason-error" : undefined}
           aria-invalid={errors?.reason ? true : undefined}
-          className={`h-10 ${fieldClass}`}
+          className="max-sm:text-base"
         >
           <option value="">Choose a reason</option>
           {Object.entries(REPORT_REASON_LABELS).map(([value, label]) => (
@@ -245,26 +245,25 @@ function ReportForm({
               {label}
             </option>
           ))}
-        </select>
+        </Select>
         {errors?.reason && (
           <p id="reason-error" role="alert" className="text-sm text-danger">
             {errors.reason}
           </p>
         )}
       </div>
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="details" className="text-sm font-medium text-ink">
-          Details (optional)
-        </label>
-        <textarea
+      {/* The note is not the field's own hint: as an error it is announced. */}
+      <div className="grid grid-cols-1 gap-1.5">
+        <Textarea
           id="details"
+          label="Details (optional)"
           name="details"
           rows={5}
           defaultValue={result?.details}
           maxLength={REPORT_DETAILS_MAX}
           aria-describedby="details-hint"
           aria-invalid={errors?.details ? true : undefined}
-          className={`py-2 ${fieldClass}`}
+          className="max-sm:text-base"
         />
         <p
           id="details-hint"
@@ -287,7 +286,12 @@ function ReportForm({
           {result.error}
         </p>
       )}
-      <Button type="submit" disabled={submitting || !hasToken} className="justify-self-start">
+      <Button
+        type="submit"
+        size="lg"
+        disabled={submitting || !hasToken}
+        className="sm:justify-self-start"
+      >
         {submitting ? "Sending…" : "Send report"}
       </Button>
     </Form>

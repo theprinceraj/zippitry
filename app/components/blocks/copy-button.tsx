@@ -34,7 +34,7 @@ export function CopyButton({
     <button
       type="button"
       onClick={() => void copy()}
-      className="rounded-full border border-border px-2 py-0.5 text-xs text-ink hover:bg-subtle"
+      className={`h-8 rounded-md border border-border-strong bg-surface px-3 text-sm font-medium transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${copied ? "text-success" : "text-ink"}`}
     >
       {copied ? "Copied" : "Copy"}
       {label && <span className="sr-only"> {label}</span>}
