@@ -249,3 +249,29 @@ export function findTenantAccess(path: string, code: string, tenantTables: Set<s
   visit(source);
   return found;
 }
+
+const SCOPE_TYPE = /\b(?:Scope|TenantScope|PlatformScope|HandleScope)\b/;
+// Functions in the repo folder that take a scope and never read it, whatever the parameter is called:
+// they would run unscoped while their signature says otherwise. A platform job reads it with
+// assertPlatform.
+export function findIgnoredScopes(path: string, code: string): string[] {
+  if (!path.startsWith("app/server/repo/")) return [];
+  const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const mentions = (node: ts.Node, name: string): boolean =>
+    (ts.isIdentifier(node) && node.text === name) ||
+    (ts.forEachChild(node, (child) => mentions(child, name) || undefined) ?? false);
+  const visit = (node: ts.Node) => {
+    if (ts.isFunctionLike(node) && "body" in node && node.body) {
+      for (const { name, type } of node.parameters) {
+        if (!type || !SCOPE_TYPE.test(type.getText()) || !ts.isIdentifier(name)) continue;
+        if (mentions(node.body, name.text)) continue;
+        const { line } = source.getLineAndCharacterOfPosition(name.getStart());
+        found.push(`${path}:${line + 1} ignores its scope`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
