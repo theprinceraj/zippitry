@@ -100,6 +100,13 @@ describe("HTTPS", () => {
     }
   });
 
+  it("keeps search engines out unless SEARCH_INDEXING is set", async () => {
+    const off = await visit("http://localhost/", {});
+    expect(off.headers.get("X-Robots-Tag")).toBe("noindex");
+    const on = await visit("http://localhost/", { SEARCH_INDEXING: "on" });
+    expect(on.headers.has("X-Robots-Tag")).toBe(false);
+  });
+
   it("sends HSTS only where the var is set", async () => {
     const secure = await visit("https://zippitry.test/nope", production);
     expect(secure.headers.get("Strict-Transport-Security")).toBe(production.HSTS);

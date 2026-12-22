@@ -29,7 +29,7 @@ export default function WhatIsAFollowGate({ loaderData }: Route.ComponentProps) 
         <li>You publish a post that shows what the resource does.</li>
         <li>Someone who wants it opens your resource page.</li>
         <li>The page lists what you ask for, with a button that opens your profile.</li>
-        <li>They come back to the page and the resource opens.</li>
+        <li>They come back, finish the steps, and the resource opens.</li>
       </ol>
 
       <h2>Follow, like, subscribe or email?</h2>

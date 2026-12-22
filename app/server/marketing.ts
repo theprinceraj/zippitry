@@ -14,7 +14,8 @@ export function marketingLoader({
     throw new Response("Not Found", { status: 404 });
   }
   const urls = marketingUrls(request.url, env.ROOT_DOMAIN);
-  const path = new URL(request.url).pathname.replace(/\/+$/, "");
+  // Routes match in any case and with a trailing slash; each page has one canonical URL.
+  const path = new URL(request.url).pathname.replace(/\/+$/, "").toLowerCase();
   return { ...urls, canonical: new URL(path || "/", urls.home).toString() };
 }
 

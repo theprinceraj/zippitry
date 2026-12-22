@@ -12,6 +12,14 @@ const jsonLd = (value: Record<string, unknown>): MetaDescriptor => ({
   "script:ld+json": { "@context": "https://schema.org", ...value },
 });
 
+const organizationLd = (home: string) => ({
+  "@type": "Organization",
+  "@id": `${home}#organization`,
+  name: "Zippitry",
+  url: home,
+  logo: new URL("/apple-touch-icon.png", home).toString(),
+});
+
 // Title, description, canonical and share tags of one marketing page. Without `marketing` the
 // loader threw (another host), and the error page needs no tags.
 export function pageMeta(
@@ -48,24 +56,20 @@ export function articleMeta(
       dateModified: article.updated ?? article.published,
       url: new URL(articlePath(article.slug), marketing.home).toString(),
       author: { "@type": "Person", name: AUTHOR.name, sameAs: [AUTHOR.linkedin, AUTHOR.x] },
-      publisher: { "@id": `${marketing.home}#organization` },
+      publisher: organizationLd(marketing.home),
     }),
   ];
 }
 
 export function homeJsonLd(home: string): MetaDescriptor {
-  const organization = { "@id": `${home}#organization` };
+  const publisher = { "@id": `${home}#organization` };
   return jsonLd({
     "@graph": [
       {
-        "@type": "Organization",
-        ...organization,
-        name: "Zippitry",
-        url: home,
-        logo: new URL("/apple-touch-icon.png", home).toString(),
+        ...organizationLd(home),
         founder: { "@type": "Person", name: AUTHOR.name, sameAs: [AUTHOR.linkedin, AUTHOR.x] },
       },
-      { "@type": "WebSite", name: "Zippitry", url: home, publisher: organization },
+      { "@type": "WebSite", name: "Zippitry", url: home, publisher },
       {
         "@type": "SoftwareApplication",
         name: "Zippitry",
@@ -74,7 +78,7 @@ export function homeJsonLd(home: string): MetaDescriptor {
         applicationCategory: "BusinessApplication",
         operatingSystem: "Web",
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-        publisher: organization,
+        publisher,
       },
     ],
   });

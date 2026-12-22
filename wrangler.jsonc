@@ -21,6 +21,8 @@
   // Worker refuses outside localhost.
   // POSTHOG_KEY is PostHog's public project key and POSTHOG_HOST its ingestion host (SPEC §8a);
   // an empty key turns product analytics off.
+  // SEARCH_INDEXING: empty sends `X-Robots-Tag: noindex` with every answer, so search engines leave
+  // out staging and previews, which show the same pages as production (#172).
   // HSTS is the Strict-Transport-Security header, empty for none. Production only: browsers remember
   // it, and the staging domain is borrowed.
   // EVENTS_DATASET is the Analytics Engine dataset that app/server/events-query.ts reads (secrets:
@@ -36,6 +38,7 @@
     "POSTHOG_KEY": "",
     "POSTHOG_HOST": "https://us.i.posthog.com",
     "HSTS": "",
+    "SEARCH_INDEXING": "",
   },
   "d1_databases": [
     {
@@ -106,6 +109,7 @@
         "POSTHOG_KEY": "",
         "POSTHOG_HOST": "https://us.i.posthog.com",
         "HSTS": "",
+        "SEARCH_INDEXING": "",
       },
       // Needs the watching.cv zone on this account, with proxied `@` and `*` DNS records.
       "routes": [
@@ -183,6 +187,7 @@
         "POSTHOG_KEY": "",
         "POSTHOG_HOST": "https://us.i.posthog.com",
         "HSTS": "max-age=31536000; includeSubDomains",
+        "SEARCH_INDEXING": "on",
       },
       // Needs the zippitry.com zone on this account, with proxied `@` and `*` DNS records.
       "routes": [

@@ -41,8 +41,14 @@ describe("blog", () => {
       headline: article.title,
       datePublished: article.published,
       author: { name: "Prince Raj" },
+      publisher: { name: "Zippitry" },
       url,
     });
+  });
+
+  it("gives a page one canonical URL, whatever the case or trailing slash", async () => {
+    const page = await (await get("http://localhost/Blog/")).text();
+    expect(page).toContain('<link rel="canonical" href="http://localhost/blog"/>');
   });
 
   // Owner's rule (#172): silent on whether social gates are checked, never the opposite.
