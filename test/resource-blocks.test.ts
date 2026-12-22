@@ -101,7 +101,7 @@ describe("blocks JSON", () => {
     };
     expect(blocksSchema.safeParse([legacy]).success).toBe(false);
     expect(blocksSchema.parse(normalizeLegacyBlocks([legacy]))).toEqual([
-      { ...legacy, props: { gated: false, url: "", alt: "" } },
+      { ...legacy, props: { gated: false, alt: "", fileId: "" } },
     ]);
   });
 

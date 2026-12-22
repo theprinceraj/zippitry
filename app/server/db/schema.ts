@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
+  foreignKey,
   index,
   integer,
   primaryKey,
@@ -396,10 +397,20 @@ export const resources = sqliteTable(
   // The unique index leads with tenant_id, so it is also the tenant_id index.
   (t) => [
     uniqueIndex("resources_tenant_slug_unique").on(t.tenantId, t.slug),
+    // What the child tables' foreign keys point at (ofResource).
+    uniqueIndex("resources_tenant_id_unique").on(t.tenantId, t.id),
     check("resources_status", oneOf(t.status, RESOURCE_STATUSES)),
     check("resources_suspended_from", oneOf(t.suspendedFrom, SUSPENDABLE_RESOURCE_STATUSES)),
   ],
 );
+
+// A child row's resource must be its own tenant's: the database refuses another tenant's, even if a
+// caller forgot to check (SPEC §4). A NULL resource_id is not checked.
+const ofResource = (t: { tenantId: AnySQLiteColumn; resourceId: AnySQLiteColumn }) =>
+  foreignKey({
+    columns: [t.tenantId, t.resourceId],
+    foreignColumns: [resources.tenantId, resources.id],
+  });
 
 // What we know about a linked post, filled in later by a preview fetch; unused until then.
 export const postPreviewSchema = z.object({
@@ -415,9 +426,7 @@ export const resourcePosts = sqliteTable(
     tenantId: text("tenant_id")
       .notNull()
       .references(() => tenants.id),
-    resourceId: text("resource_id")
-      .notNull()
-      .references(() => resources.id),
+    resourceId: text("resource_id").notNull(),
     platform: text("platform", { enum: SOCIAL_PLATFORMS }).notNull(),
     postId: text("post_id").notNull(),
     // The canonical URL (app/lib/post-url.ts), not the text the creator pasted.
@@ -428,6 +437,7 @@ export const resourcePosts = sqliteTable(
   // One post links to one resource per workspace; the index leads with tenant_id, and the
   // resource_id index serves the editor's list.
   (t) => [
+    ofResource(t),
     uniqueIndex("resource_posts_tenant_platform_post_unique").on(t.tenantId, t.platform, t.postId),
     index("resource_posts_resource_idx").on(t.resourceId),
     check("resource_posts_platform", oneOf(t.platform, SOCIAL_PLATFORMS)),
@@ -444,9 +454,7 @@ export const files = sqliteTable(
     tenantId: text("tenant_id")
       .notNull()
       .references(() => tenants.id),
-    resourceId: text("resource_id")
-      .notNull()
-      .references(() => resources.id),
+    resourceId: text("resource_id").notNull(),
     location: text("location", { enum: FILE_LOCATIONS }).notNull().default("trial"),
     objectKey: text("object_key").notNull(),
     name: text("name").notNull(),
@@ -468,6 +476,7 @@ export const files = sqliteTable(
   },
   // The index leads with tenant_id, so it is also the tenant_id index.
   (t) => [
+    ofResource(t),
     index("files_tenant_resource_idx").on(t.tenantId, t.resourceId),
     check("files_location", oneOf(t.location, FILE_LOCATIONS)),
     check("files_kind", oneOf(t.kind, FILE_KINDS)),
@@ -510,7 +519,7 @@ export const leads = sqliteTable(
       .notNull()
       .references(() => tenants.id),
     // NULL once the resource is deleted; `resourceTitle` is NULL until then.
-    resourceId: text("resource_id").references(() => resources.id),
+    resourceId: text("resource_id"),
     resourceTitle: text("resource_title"),
     email: text("email").notNull(),
     createdAt: createdAt(),
@@ -519,6 +528,7 @@ export const leads = sqliteTable(
   // an email. The resource_id index serves the foreign key when a
   // resource is deleted.
   (t) => [
+    ofResource(t),
     uniqueIndex("leads_tenant_resource_email_unique").on(t.tenantId, t.resourceId, t.email),
     index("leads_resource_idx").on(t.resourceId),
     // Serves the leads page and the export, which read a workspace's leads by id.
@@ -538,7 +548,7 @@ export const reports = sqliteTable(
       .references(() => tenants.id),
     // Both NULL when the whole page was reported. Deleting the resource clears `resourceId` and
     // saves its title.
-    resourceId: text("resource_id").references(() => resources.id),
+    resourceId: text("resource_id"),
     resourceTitle: text("resource_title"),
     reason: text("reason", { enum: REPORT_REASONS }).notNull(),
     details: text("details"),
@@ -548,6 +558,7 @@ export const reports = sqliteTable(
   // The admin list reads every workspace's reports by status, newest first (ids are UUIDv7). The
   // resource_id index serves the foreign key when a resource is deleted.
   (t) => [
+    ofResource(t),
     index("reports_status_id_idx").on(t.status, t.id),
     index("reports_tenant_idx").on(t.tenantId),
     index("reports_resource_idx").on(t.resourceId),
