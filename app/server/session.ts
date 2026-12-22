@@ -6,6 +6,7 @@ import { tenantScope, type TenantScope } from "./repo/scope";
 import {
   createSession,
   deleteSession,
+  deleteUserSessions,
   findSession,
   type SessionTenant,
   type SessionUser,
@@ -67,6 +68,12 @@ export async function loadSession(db: Db, request: Request) {
     storageBroken: session.storageStatus === "broken",
     setCookie: session.refreshed ? sessionCookie(token, session.expiresAt) : null,
   };
+}
+
+// Ends every session of the user, and returns the Set-Cookie value that clears this one's cookie.
+export async function endAllSessions(db: Db, userId: string): Promise<string> {
+  await deleteUserSessions(db, userId);
+  return clearSessionCookie();
 }
 
 // The signed-in user, set by the Worker on app.<root>; null when signed out or on other hosts.

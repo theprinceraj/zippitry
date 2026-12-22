@@ -8,10 +8,12 @@ import worker from "../workers/app";
 import { getDb } from "~/server/db/client";
 import { sessions, users } from "~/server/db/schema";
 import {
+  ADMIN_SESSION_MAX_AGE_MS,
   createSession,
   deleteStaleSessions,
   findSession,
   hashSessionToken,
+  SESSION_MAX_AGE_MS,
   SESSION_TTL_MS,
   SWEEP_BATCHES,
 } from "~/server/repo/sessions";
@@ -89,6 +91,45 @@ describe("sessions repo", () => {
     const refreshed = await findSession(db, token, later);
     expect(refreshed).toMatchObject({ refreshed: true });
     expect((await sessionRow(token)).expiresAt.getTime()).toBe(later + SESSION_TTL_MS);
+  });
+
+  it("ends a session 90 days after creation, however recently it was used", async () => {
+    const user = await newUser();
+    const created = Date.now();
+    const { token } = await createSession(db, user.id, created);
+    const end = created + SESSION_MAX_AGE_MS;
+    for (const day of [20, 40, 60]) {
+      expect(await findSession(db, token, created + day * DAY_MS)).toMatchObject({
+        refreshed: true,
+      });
+    }
+    // The last refresh stopped at the cap, so using it again writes nothing.
+    expect((await sessionRow(token)).expiresAt.getTime()).toBe(end);
+    expect(await findSession(db, token, end - 1)).toMatchObject({ refreshed: false });
+    expect(await findSession(db, token, end)).toBeNull();
+    expect(await sessionRow(token)).toBeUndefined();
+  });
+
+  it("refuses a session past the cap even when its row expires later", async () => {
+    const user = await newUser();
+    const now = Date.now();
+    const { token } = await createSession(db, user.id, now - SESSION_MAX_AGE_MS);
+    await db
+      .update(sessions)
+      .set({ expiresAt: new Date(now + DAY_MS) })
+      .where(eq(sessions.userId, user.id));
+    expect(await findSession(db, token, now)).toBeNull();
+    expect(await sessionRow(token)).toBeUndefined();
+  });
+
+  it("ends an admin's session after 7 days", async () => {
+    const admin = await newUser({ platformRole: "admin" });
+    const created = Date.now();
+    const { token } = await createSession(db, admin.id, created);
+    const end = created + ADMIN_SESSION_MAX_AGE_MS;
+    expect(await findSession(db, token, end - 1)).toMatchObject({ user: { id: admin.id } });
+    expect(await findSession(db, token, end)).toBeNull();
+    expect(await sessionRow(token)).toBeUndefined();
   });
 
   it("deletes a presented session of a soft-deleted user", async () => {
@@ -173,6 +214,54 @@ describe("dashboard sessions", () => {
     expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-session=; Max-Age=0;/);
     expect(await sessionRow(token)).toBeUndefined();
     expect((await fetchApp("/", { token })).headers.get("Location")).toBe("/login");
+  });
+
+  it("signs out of all devices from /settings, in a suspended workspace too", async () => {
+    const other = await createSession(db, (await newUser()).id);
+    for (const status of ["active", "suspended"] as const) {
+      const user = await newUser();
+      await createTenant(
+        { db, kv: env.KV },
+        { ownerUserId: user.id, handle: `all-out-${status}`, displayName: "S", status },
+      );
+      const here = await createSession(db, user.id);
+      // Due for a refresh, which must not set the cookie again.
+      const phone = await createSession(db, user.id, Date.now() - 2 * DAY_MS);
+      expect(await (await fetchApp("/settings", { token: here.token })).text()).toContain(
+        "Sign out of all devices",
+      );
+      const post = (origin: string) =>
+        fetchApp("/sign-out?all", {
+          method: "POST",
+          token: phone.token,
+          headers: { Origin: origin },
+        });
+      expect((await post("https://evil.example")).status).toBe(403);
+      expect(await sessionRow(here.token)).toBeDefined();
+
+      const res = await post(APP);
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe("/login");
+      const cookies = res.headers.getSetCookie();
+      expect(cookies).toHaveLength(1);
+      expect(cookies[0]).toMatch(/^__Host-session=; Max-Age=0;/);
+      expect(await db.select().from(sessions).where(eq(sessions.userId, user.id))).toEqual([]);
+    }
+    expect(await sessionRow(other.token)).toBeDefined();
+  });
+
+  it("signs an admin without a workspace out of all devices, from /admin", async () => {
+    const admin = await newUser({ platformRole: "admin" });
+    const { token } = await createSession(db, admin.id);
+    const other = await createSession(db, admin.id);
+    expect(await (await fetchApp("/admin", { token })).text()).toContain("Sign out of all devices");
+    await fetchApp("/sign-out?all", { method: "POST", token, headers: { Origin: APP } });
+    expect(await sessionRow(token)).toBeUndefined();
+    expect(await sessionRow(other.token)).toBeUndefined();
+    // Signed out, it ends nothing and says so by leading back to the button.
+    const res = await fetchApp("/sign-out?all", { method: "POST", headers: { Origin: APP } });
+    expect(res.headers.get("Location")).toBe("/login?redirectTo=/settings");
+    expect(res.headers.has("Set-Cookie")).toBe(false);
   });
 
   it("signs out a session due for a refresh with a single clearing Set-Cookie", async () => {

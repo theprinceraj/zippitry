@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { data, Form } from "react-router";
 
 import { AdminPage, NoteField, Pager, PublicLink, selectClass } from "~/components/admin";
+import { SignOutAll } from "~/components/sign-out-all";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { Pill } from "~/components/ui/pill";
@@ -254,6 +255,7 @@ export default function Admin({ loaderData, actionData }: Route.ComponentProps) 
           ))}
         </ul>
       )}
+      <SignOutAll />
     </AdminPage>
   );
 }
