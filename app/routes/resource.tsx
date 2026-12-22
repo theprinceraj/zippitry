@@ -384,12 +384,26 @@ export function meta({ loaderData }: Route.MetaArgs) {
 // column, outside its element, and join it by this id.
 const DETAILS_FORM = "details";
 
+const DETAILS_FIELDS = { title: "title", summary: "summary", slug: "slug", sort: "order" };
+
+// The result beside each Save: the fields and the page's "Saved." can be off screen from there.
+function SaveResult({ done, errors }: { done: boolean; errors: Errors }) {
+  const wrong = Object.entries(DETAILS_FIELDS).flatMap(([key, name]) =>
+    errors[key] ? [name] : [],
+  );
+  if (wrong.length > 0) {
+    return <p className="text-sm text-danger">{`Not saved. Check the ${wrong.join(" and ")}.`}</p>;
+  }
+  return done && <p className="text-sm text-muted">Saved.</p>;
+}
+
 export default function ResourcePage({ loaderData, actionData }: Route.ComponentProps) {
   // After a POST, show what was submitted (or saved): the loader may have read it before.
   const values = actionData?.values ?? loaderData.values;
   const errors: Errors = actionData?.errors ?? {};
   const { status, coverKey, readOnly } = loaderData;
   const gateEdit = actionData?.gateEdit;
+  const savedDetails = Boolean(actionData?.saved) && !gateEdit;
   return (
     <DashboardFrame current="resources">
       <Link
@@ -462,13 +476,16 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
               maxLength={SUMMARY_MAX}
             />
             {/* The main action once there is nothing to publish. */}
-            <Button
-              type="submit"
-              variant={status === "draft" ? "secondary" : "primary"}
-              className="justify-self-start"
-            >
-              Save
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="submit"
+                variant={status === "draft" ? "secondary" : "primary"}
+                className="justify-self-start"
+              >
+                Save
+              </Button>
+              <SaveResult done={savedDetails} errors={errors} />
+            </div>
           </Form>
           <ResourceEditor
             key={loaderData.id}
@@ -561,14 +578,17 @@ export default function ResourcePage({ loaderData, actionData }: Route.Component
               Featured
             </label>
             {/* The same form's Save, for these fields: on phones the other one is far up. */}
-            <Button
-              form={DETAILS_FORM}
-              type="submit"
-              variant="secondary"
-              className="justify-self-start"
-            >
-              Save
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                form={DETAILS_FORM}
+                type="submit"
+                variant="secondary"
+                className="justify-self-start"
+              >
+                Save
+              </Button>
+              <SaveResult done={savedDetails} errors={errors} />
+            </div>
           </section>
           <PostLinksPanel
             key={loaderData.posts.length}
