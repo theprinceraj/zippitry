@@ -183,7 +183,7 @@ function PostLinkSteps() {
       </PostStep>
       <PostStep title="They paste it on your page">
         <span className="truncate rounded-lg border border-border bg-background px-4 py-3">
-          instagram.com/reel/C8hooks
+          https://instagram.com/reel/C8hooks
         </span>
         <span className={`${pill} bg-accent text-accent-foreground`}>Find resource</span>
       </PostStep>
