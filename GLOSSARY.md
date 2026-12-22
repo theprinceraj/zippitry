@@ -24,6 +24,12 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Avoid: "archive", "deactivate".
 - Resolved ambiguity: "delete" on users, auth accounts and workspaces means soft delete unless stated otherwise.
 
+## Handle hold
+- Definition: a handle a workspace renamed away from, kept for that workspace for 30 days; a row in `handle_holds`.
+- Boundary: to everyone else the handle is taken; the workspace itself can take it back. At most 5 per workspace at once.
+- Avoid: "reserved handle" (that is a name nobody can claim, SPEC §9), "redirect".
+- Resolved ambiguity: a hold expires; a deleted workspace's current handle is never reused.
+
 ## Visitor
 - Definition: an anonymous person viewing a creator's public pages and passing gates.
 - Boundary: never has an account; identified only by the unlock cookie.
