@@ -33,7 +33,7 @@ describe("marketing homepage", () => {
   it("links sign-up and sign-in to app.<root>, keeping the port", async () => {
     const page = await html("http://localhost:5173/");
     const signIn = "http://app.localhost:5173/login";
-    expect(hrefs(page, "Create your page")).toEqual([signIn, signIn]);
+    expect(hrefs(page, "Create your page")).toEqual([signIn]);
     expect(hrefs(page, "Sign in")).toEqual([signIn]);
     expect(page).toMatch(/<h1[^>]*>.*Give it away\..*Get the follow\..*<\/h1>/);
   });
@@ -44,12 +44,19 @@ describe("marketing homepage", () => {
     expect(page).toContain('<link rel="canonical" href="http://localhost/"/>');
   });
 
-  it("says that follows, likes and emails are not checked", async () => {
-    const page = await html("http://localhost/");
-    expect(page).toContain("Follows, subscribes and likes are on trust.");
-    expect(page).toContain("Nobody checks that they followed or liked.");
-    expect(page).toContain("Email addresses are not checked either.");
-    expect(page).not.toMatch(/verified|verifies|guarantee/i);
+  // The owner chose to leave out that nobody checks (#167); it must never claim the opposite.
+  it("does not claim that a follow or like is verified", async () => {
+    for (const url of ["http://localhost/", "http://app.localhost/login"]) {
+      expect(await html(url)).not.toMatch(/verif|guarantee|confirmed|we check/i);
+    }
+  });
+
+  it("sends the name typed in the box to app.<root>'s sign-in page", async () => {
+    const page = await html("http://localhost:5173/");
+    const form = page.match(/<form[^>]*action="http:\/\/app\.localhost:5173\/login"[^]*?<\/form>/);
+    expect(form?.[0]).toContain('method="get"');
+    expect(form?.[0]).toMatch(/<input[^>]*name="handle"/);
+    expect(form?.[0]).toContain("localhost:5173</span>");
   });
 
   it("has a description and share tags", async () => {

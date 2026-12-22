@@ -95,6 +95,38 @@ describe("/onboarding", () => {
     expect(html).toContain('value="Shara K"');
   });
 
+  it("prefills the name typed on the homepage, before the X username", async () => {
+    const { cookie } = await signIn({ name: "Shara K", xUsername: "Shara_K" });
+    const html = await (await fetchApp("/onboarding?handle=%20Mara%20", cookie)).text();
+    expect(html).toContain('value="mara"');
+    expect(html).not.toContain('value="shara-k"');
+    const crafted = `"><script>x</script>${"a".repeat(50)}`;
+    const res = await fetchApp(`/onboarding?handle=${encodeURIComponent(crafted)}`, cookie);
+    const page = await res.text();
+    expect(page).not.toContain("<script>x");
+    // Cut to 30 characters, escaped.
+    expect(page).toContain(`value="&quot;&gt;&lt;script&gt;x&lt;/script&gt;${"a".repeat(10)}"`);
+  });
+
+  it("carries the homepage name through /login, unless redirectTo is set", async () => {
+    const hidden = async (path: string) =>
+      (await (await fetchApp(path)).text()).match(/name="redirectTo" value="([^"]*)"/)?.[1];
+    expect(await hidden("/login?handle=Mara")).toBe("/onboarding?handle=mara");
+    expect(await hidden("/login?handle=a%26b%3Dc")).toBe("/onboarding?handle=a%26b%3Dc");
+    expect(await hidden("/login?handle=")).toBe("/");
+    // The cut at 30 must not split the emoji.
+    const split = `/login?handle=${"a".repeat(29)}%F0%9F%98%80b`;
+    expect(await hidden(split)).toBe(`/onboarding?handle=${"a".repeat(29)}%F0%9F%98%80`);
+    expect(await hidden("/login?handle=mara&redirectTo=%2Fleads")).toBe("/leads");
+    const { user, cookie } = await signIn({ name: "Has page" });
+    const fresh = await fetchApp("/login?handle=mara", cookie);
+    expect(fresh.headers.get("Location")).toBe("/onboarding?handle=mara");
+    await createTenant(ctx, { ownerUserId: user.id, handle: "has-page", displayName: "H" });
+    const res = await fetchApp("/onboarding?handle=mara", cookie);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("/");
+  });
+
   it("prefills an invalid X-derived handle without showing an error until submit", async () => {
     const { cookie } = await signIn({ name: "Jo", xUsername: "jo" });
     const html = await (await fetchApp("/onboarding", cookie)).text();
