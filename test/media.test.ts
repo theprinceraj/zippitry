@@ -207,7 +207,11 @@ describe("image blocks with an uploaded image", () => {
       ...image("a", ""),
       props: { gated: false, url: LINK, alt: "A photo" },
     };
-    expect((await save(resource.id, cookie, [linked])).status).toBe(400);
+    for (const blocks of [[linked], [{ ...image("p", ""), children: [linked] }]]) {
+      const res = await save(resource.id, cookie, blocks);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("Images can no longer be links.");
+    }
 
     await db
       .update(resources)

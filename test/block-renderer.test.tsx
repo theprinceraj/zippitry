@@ -180,6 +180,12 @@ describe("custom blocks", () => {
     ).toMatchInlineSnapshot(`"<div class="grid gap-3 text-ink"></div>"`);
   });
 
+  it("keeps the blocks nested under an image it cannot show", () => {
+    const image = { type: "image", props: { gated: false, alt: "", fileId: "" } };
+    const child = { type: "paragraph", content: [text("child")] };
+    expect(html([{ ...image, children: [child] }])).toContain("child");
+  });
+
   it("an uploaded image only from the URL the server signed for it", () => {
     const id = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
     const blocks = [

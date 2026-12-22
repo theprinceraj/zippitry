@@ -276,6 +276,27 @@ describe("what the page shows is what downloads", () => {
       [block("v", "video", { gated: false, url: "" }, [fileList(false)])],
       { locked: false, unlocked: false },
     ],
+    [
+      "an open list under an image saved with a link",
+      [
+        block("i", "image", { gated: false, url: "https://a.example/i.png", alt: "" }, [
+          fileList(false),
+        ]),
+      ],
+      { locked: true, unlocked: true },
+    ],
+    [
+      "an open list under an uploaded image",
+      [
+        block(
+          "i",
+          "image",
+          { gated: false, alt: "", fileId: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b" },
+          [fileList(false)],
+        ),
+      ],
+      { locked: true, unlocked: true },
+    ],
     // Stored data the write schema would refuse: no `gated` flag, and a list nested too deep.
     ["a list without the flag", [block("f", "fileList", {})], { locked: false, unlocked: true }],
     ["an open list past the depth limit", [deep(BLOCKS_MAX_DEPTH + 1)], NEVER],

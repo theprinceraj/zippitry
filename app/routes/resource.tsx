@@ -29,7 +29,7 @@ import {
   SAVE_UNREACHABLE,
   SEQ_MAX_AHEAD_MS,
 } from "~/lib/autosave";
-import { keepMedia, mediaIdsOf, pageBlocks } from "~/lib/blocks";
+import { IMAGE_LINK_REFUSED, keepMedia, mediaIdsOf, pageBlocks } from "~/lib/blocks";
 import { parsePostUrl } from "~/lib/post-url";
 import { cleanDisplayName } from "~/lib/profile";
 import { creatorSiteUrl, siteContext } from "~/lib/site";
@@ -269,7 +269,9 @@ export async function action(args: Route.ActionArgs) {
     }
     const parsed = blocksSchema.safeParse(json);
     if (!parsed.success) {
-      return fail(400, { blocks: "The content is not valid editor content." }, valuesOf(resource));
+      const linked = parsed.error.issues.some((issue) => issue.message === IMAGE_LINK_REFUSED);
+      const error = linked ? IMAGE_LINK_REFUSED : "The content is not valid editor content.";
+      return fail(400, { blocks: error }, valuesOf(resource));
     }
     // The editor numbers its saves; a missing or malformed number is not a save.
     const seq = Number(field("seq"));

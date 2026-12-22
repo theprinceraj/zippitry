@@ -48,6 +48,9 @@ export const videoUrl = z.union([
 ]);
 
 const blockText = z.string().max(BLOCK_TEXT_MAX);
+// Also what an editor opened before #143 shows: clearing the link there lets its changes save.
+export const IMAGE_LINK_REFUSED =
+  "Images can no longer be links. Clear the image's link and upload the image instead.";
 const imageAlt = z.string().max(IMAGE_ALT_MAX);
 const imageFileId = z.union([z.literal(""), z.uuid()]);
 export const CUSTOM_BLOCK_PROP_SCHEMAS = {
@@ -59,8 +62,8 @@ export const CUSTOM_BLOCK_PROP_SCHEMAS = {
     alt: imageAlt,
     // Optional: documents saved before uploads have none.
     fileId: imageFileId.optional(),
-    // Documents and open editors from before uploads only (#143) still send it, empty.
-    url: z.literal("", { error: "Upload the image instead of linking to it." }).optional(),
+    // Documents and open editors from before #143 still send it, empty.
+    url: z.literal("", { error: IMAGE_LINK_REFUSED }).optional(),
   }),
   video: z.strictObject({ gated: z.boolean(), url: videoUrl }),
   fileList: z.strictObject({ gated: z.boolean() }),
