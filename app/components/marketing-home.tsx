@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router";
 
 import { Art, type ArtName, Heart } from "~/components/art";
 import { Icon, XIcon } from "~/components/icons";
 import { LockIcon } from "~/components/lock-icon";
 import { LockScene } from "~/components/lock-scene";
 import { Logo } from "~/components/logo";
-import { ThemeToggle } from "~/components/ui/theme-toggle";
+import { MarketingFooter } from "~/components/marketing-frame";
 
 export const HOME_HEADLINE = "Give it away. Get the follow.";
 export const HOME_DESCRIPTION =
@@ -294,19 +293,7 @@ export function MarketingHome({ signInUrl, host }: { signInUrl: string; host: st
           </section>
         </div>
       </main>
-      <footer className="mx-auto max-w-6xl px-4 text-sm text-muted sm:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border py-6">
-          <nav aria-label="Legal" className="flex gap-5">
-            <Link className={`rounded-sm underline hover:text-ink ${focusRing}`} to="/privacy">
-              Privacy
-            </Link>
-            <Link className={`rounded-sm underline hover:text-ink ${focusRing}`} to="/terms">
-              Terms
-            </Link>
-          </nav>
-          <ThemeToggle />
-        </div>
-      </footer>
+      <MarketingFooter />
     </>
   );
 }

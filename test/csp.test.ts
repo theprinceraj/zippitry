@@ -78,7 +78,8 @@ describe("Content-Security-Policy", () => {
     for (const url of [`${host}/`, `${host}/`, "http://localhost/", "http://app.localhost/login"]) {
       const { html, nonce } = await page(url);
       const inline = [...html.matchAll(/<script\b([^>]*)>/g)].filter(
-        ([, a]) => !a.includes("src="),
+        // Structured data (#172) is a data block: browsers never run it, so CSP does not cover it.
+        ([, a]) => !a.includes("src=") && !a.includes('type="application/ld+json"'),
       );
       expect(inline.length).toBeGreaterThan(0);
       for (const [, attributes] of inline) expect(attributes).toContain(`nonce="${nonce}"`);
@@ -97,6 +98,13 @@ describe("HTTPS", () => {
       expect(res.status).toBe(308);
       expect(res.headers.get("Location")).toBe(`https://${host}/r/a?s=x`);
     }
+  });
+
+  it("keeps search engines out unless SEARCH_INDEXING is set", async () => {
+    const off = await visit("http://localhost/", {});
+    expect(off.headers.get("X-Robots-Tag")).toBe("noindex");
+    const on = await visit("http://localhost/", { SEARCH_INDEXING: "on" });
+    expect(on.headers.has("X-Robots-Tag")).toBe(false);
   });
 
   it("sends HSTS only where the var is set", async () => {

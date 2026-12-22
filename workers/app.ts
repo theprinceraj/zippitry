@@ -119,6 +119,8 @@ export default {
         isPage ? pagePolicy(new URL(request.url).hostname, env.ROOT_DOMAIN, nonce) : NO_FRAMING,
       );
       // Production only (wrangler.jsonc): a browser remembers it for a year, whatever we do later.
+      // Everywhere but production. Not robots.txt: a crawler kept out never sees a noindex.
+      if (!env.SEARCH_INDEXING) identified.headers.set("X-Robots-Tag", "noindex");
       if (env.HSTS) identified.headers.set("Strict-Transport-Security", env.HSTS);
       return identified;
     });
