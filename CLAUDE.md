@@ -32,6 +32,7 @@ Zippitry lets creators publish resources behind follow/like/email gates on `<han
 - Product + technical spec: `docs/SPEC.md`
 - Decision records: `docs/adr/` (one file per load-bearing decision, numbered)
 - Runbooks: `docs/runbooks/` (`errors.md`: find an error by request id, weekly error digest)
+- Brand: `docs/brand/` (logo for light and dark backgrounds, 1024 px icon); in the app use `app/components/logo.tsx`
 - Glossary: `GLOSSARY.md` — on term conflicts GLOSSARY.md wins; record a new term the moment it settles.
 - Scripts: `scripts/` — repo automation. `board.mjs` keeps the Project board in sync (needs `gh` with the `project` scope).
 
