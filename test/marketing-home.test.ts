@@ -51,6 +51,13 @@ describe("marketing homepage", () => {
     }
   });
 
+  it("shows how a post's link leads to a resource, on X and Instagram only", async () => {
+    const page = await html("http://localhost/");
+    expect(page).toContain("They paste it on your page");
+    expect(page).toContain("add your X or Instagram post&#x27;s link to the resource");
+    expect(page).not.toMatch(/tiktok/i);
+  });
+
   it("sends the name typed in the box to app.<root>'s sign-in page", async () => {
     const page = await html("http://localhost:5173/");
     const form = page.match(/<form[^>]*action="http:\/\/app\.localhost:5173\/login"[^]*?<\/form>/);
