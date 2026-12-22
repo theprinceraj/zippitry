@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { data, Form, Link } from "react-router";
+import { data, Form, Link, redirect } from "react-router";
 import { z } from "zod";
 
 import { Button } from "~/components/ui/button";
@@ -15,7 +15,7 @@ import { SOCIAL_PLATFORMS, type SocialPlatform, socialsSchema } from "~/server/d
 import { TenantConflictError, updateTenant } from "~/server/repo/tenants";
 import type { TenantScope } from "~/server/repo/scope";
 import type { SessionTenant } from "~/server/repo/sessions";
-import { requireWorkspace } from "~/server/session";
+import { endAllSessions, requireWorkspace } from "~/server/session";
 
 import type { Route } from "./+types/settings";
 
@@ -118,11 +118,7 @@ async function setAvatar(tenant: SessionTenant, scope: TenantScope, upload: File
 }
 
 export async function action(args: Route.ActionArgs) {
-  const { tenant, scope } = assertSettings(args);
-  // A suspended workspace's dashboard is read-only (SPEC §4).
-  const readOnly = readOnlyMessage(tenant.status, "its settings");
-  if (readOnly) return fail(403, { form: readOnly }, valuesOf(tenant));
-
+  const { user, tenant, scope } = assertSettings(args);
   // Avatar uploads are the only large bodies; one without a length could be any size.
   if (imageFormTooLarge(args.request)) {
     return fail(413, { avatar: "Use an image of at most 1 MB." }, valuesOf(tenant));
@@ -133,6 +129,15 @@ export async function action(args: Route.ActionArgs) {
     const value = form.get(name);
     return typeof value === "string" ? value : "";
   };
+  // Before the read-only check: a suspended creator can still end their sessions.
+  if (field("intent") === "sign-out-all") {
+    const setCookie = await endAllSessions(getDb(env.DB), user.id);
+    return redirect("/login", { headers: { "Set-Cookie": setCookie } });
+  }
+  // A suspended workspace's dashboard is read-only (SPEC §4).
+  const readOnly = readOnlyMessage(tenant.status, "its settings");
+  if (readOnly) return fail(403, { form: readOnly }, valuesOf(tenant));
+
   if (field("intent") === "remove-avatar") return setAvatar(tenant, scope, null);
   if (field("intent") === "avatar") {
     const upload = form.get("avatar");
@@ -293,6 +298,18 @@ export default function Settings({ loaderData, actionData }: Route.ComponentProp
             ))}
             <Button type="submit">Save</Button>
           </fieldset>
+        </Form>
+      </Card>
+      <Card className="mt-4">
+        <h2 className="text-lg font-semibold">Devices</h2>
+        <p className="mt-2 text-sm text-muted">
+          Ends every session of your account, on this device too. You can sign in again right away.
+        </p>
+        <Form method="post" className="mt-4">
+          <input type="hidden" name="intent" value="sign-out-all" />
+          <Button type="submit" variant="secondary">
+            Sign out of all devices
+          </Button>
         </Form>
       </Card>
     </main>

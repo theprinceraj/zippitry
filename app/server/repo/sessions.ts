@@ -10,6 +10,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const SESSION_TTL_MS = 30 * DAY_MS;
 // Sliding expiry is refreshed at most once a day, so a busy session is not a D1 write per request.
 const REFRESH_AFTER_MS = DAY_MS;
+// However recently it was used, a session ends this long after it was created, so a stolen cookie
+// stops working. Admins can suspend any workspace, so theirs ends sooner.
+export const SESSION_MAX_AGE_MS = 90 * DAY_MS;
+export const ADMIN_SESSION_MAX_AGE_MS = 7 * DAY_MS;
 
 // 32 random bytes in base64url: 43 characters, no padding.
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -32,15 +36,17 @@ export type SessionTenant = typeof tenants.$inferSelect;
 export async function createSession(db: Db, userId: string, now = Date.now()) {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const expiresAt = new Date(now + SESSION_TTL_MS);
-  await db.insert(sessions).values({ id: await hashSessionToken(token), userId, expiresAt });
+  const id = await hashSessionToken(token);
+  await db.insert(sessions).values({ id, userId, expiresAt, createdAt: new Date(now) });
   return { token, expiresAt };
 }
 
 // The signed-in user, their workspace (null before onboarding) and its connection's status (null
 // without one) for a token, or null.
 // One query (SPEC §4): not scoped, because this lookup is what produces the dashboard's scope.
-// Expired sessions and sessions of soft-deleted users are deleted on sight; a session whose
-// expiry was last pushed back over a day ago gets a new 30-day expiry (`refreshed`).
+// Expired sessions, sessions past their maximum age and sessions of soft-deleted users are deleted
+// on sight; a session whose expiry was last pushed back over a day ago gets a new 30-day expiry, or
+// what is left of its maximum age (`refreshed`).
 export async function findSession(db: Db, token: string, now = Date.now()) {
   if (!TOKEN_PATTERN.test(token)) return null;
   const id = await hashSessionToken(token);
@@ -50,6 +56,7 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
       tenant: tenants,
       storageStatus: storageConns.status,
       expiresAt: sessions.expiresAt,
+      createdAt: sessions.createdAt,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
@@ -57,14 +64,16 @@ export async function findSession(db: Db, token: string, now = Date.now()) {
     .leftJoin(storageConns, eq(storageConns.tenantId, tenants.id))
     .where(eq(sessions.id, id));
   if (!row) return null;
-  if (row.expiresAt.getTime() <= now || row.user.deletedAt !== null) {
+  const maxAge = row.user.platformRole === "admin" ? ADMIN_SESSION_MAX_AGE_MS : SESSION_MAX_AGE_MS;
+  const endsAt = row.createdAt.getTime() + maxAge;
+  if (row.expiresAt.getTime() <= now || endsAt <= now || row.user.deletedAt !== null) {
     await db.delete(sessions).where(eq(sessions.id, id));
     return null;
   }
-  if (row.expiresAt.getTime() - now > SESSION_TTL_MS - REFRESH_AFTER_MS) {
+  const expiresAt = new Date(Math.min(now + SESSION_TTL_MS, endsAt));
+  if (expiresAt.getTime() - row.expiresAt.getTime() < REFRESH_AFTER_MS) {
     return { ...row, refreshed: false };
   }
-  const expiresAt = new Date(now + SESSION_TTL_MS);
   await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
   return { ...row, expiresAt, refreshed: true };
 }
@@ -101,4 +110,9 @@ export async function deleteStaleSessions(
 export async function deleteSession(db: Db, token: string) {
   if (!TOKEN_PATTERN.test(token)) return;
   await db.delete(sessions).where(eq(sessions.id, await hashSessionToken(token)));
+}
+
+// "Sign out of all devices": every session of the user, the current one included.
+export async function deleteUserSessions(db: Db, userId: string) {
+  await db.delete(sessions).where(eq(sessions.userId, userId));
 }
