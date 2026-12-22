@@ -19,7 +19,7 @@ describe("/privacy and /terms", () => {
       const res = await fetchPage(`http://localhost${path}`);
       expect(res.status).toBe(200);
       const html = await res.text();
-      expect(html).toContain(`<h1 class="text-2xl font-semibold">${heading}</h1>`);
+      expect(html).toContain(`>${heading}</h1>`);
       expect(html).toContain("22 December 2026");
       expect(html).toContain("profile.princeraj@gmail.com");
     });

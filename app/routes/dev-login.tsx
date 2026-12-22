@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { Form, redirect } from "react-router";
 
+import { Logo } from "~/components/logo";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { isDevLoginEnabled } from "~/lib/dev-ui";
 import { siteContext } from "~/lib/site";
@@ -45,17 +45,16 @@ export const meta: Route.MetaFunction = () => [{ title: "Dev sign-in · Zippitry
 
 export default function DevLogin({ loaderData: { redirectTo } }: Route.ComponentProps) {
   return (
-    <main className="mx-auto max-w-sm p-8">
-      <Card>
-        <p className="font-mono text-xs text-muted uppercase">/_dev/login</p>
-        <h1 className="mt-2 text-2xl font-semibold">Dev sign-in</h1>
-        <p className="mt-2 text-sm text-muted">Signs in without a provider. Local dev only.</p>
-        <Form method="post" className="mt-6 grid gap-4">
-          <input type="hidden" name="redirectTo" value={redirectTo} />
-          <Input label="Name" name="name" defaultValue={DEFAULT_DEV_NAME} maxLength={80} />
-          <Button type="submit">Sign in</Button>
-        </Form>
-      </Card>
+    <main className="mx-auto max-w-sm px-4 py-12 sm:py-20">
+      <Logo className="mb-10 h-10" />
+      <p className="font-mono text-xs text-muted">/_dev/login</p>
+      <h1 className="mt-2 text-3xl font-semibold tracking-tight">Dev sign-in</h1>
+      <p className="mt-2 text-muted">Signs in without a provider. Local dev only.</p>
+      <Form method="post" className="mt-6 grid gap-4">
+        <input type="hidden" name="redirectTo" value={redirectTo} />
+        <Input label="Name" name="name" defaultValue={DEFAULT_DEV_NAME} maxLength={80} />
+        <Button type="submit">Sign in</Button>
+      </Form>
     </main>
   );
 }

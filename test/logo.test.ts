@@ -10,8 +10,8 @@ const html = async (url: string) => (await exports.default.fetch(url)).text();
 const LOGO = '<svg viewBox="14 4 248 90" role="img" aria-label="Zippitry"';
 
 describe("logo", () => {
-  it("is the marketing homepage's heading", async () => {
-    expect(await html("http://localhost/")).toMatch(new RegExp(`<h1[^>]*>${LOGO}[^]*?</h1>`));
+  it("is in the marketing homepage's header", async () => {
+    expect(await html("http://localhost/")).toMatch(new RegExp(`<header[^>]*>${LOGO}`));
   });
 
   it("is on the sign-in page", async () => {

@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { useEffect } from "react";
 import {
   isRouteErrorResponse,
@@ -8,6 +9,7 @@ import {
   Scripts,
   ScrollRestoration,
   useFetcher,
+  useLocation,
   useRouteLoaderData,
 } from "react-router";
 
@@ -15,7 +17,7 @@ import type { Route } from "./+types/root";
 import type { PostHogClient } from "./lib/posthog";
 import "./app.css";
 import { TooManyRequests } from "./components/too-many-requests";
-import { siteContext } from "./lib/site";
+import { marketingUrls, siteContext } from "./lib/site";
 import { isThemePreference, parseThemeCookie, THEME_FETCHER_KEY } from "./lib/theme";
 import { skipSourceRevalidation } from "./lib/use-referrer-source";
 import { postHogClient } from "./server/posthog";
@@ -29,6 +31,8 @@ export function loader({ request, context }: Route.LoaderArgs) {
     theme: parseThemeCookie(request.headers.get("Cookie")),
     storageBroken: context.get(storageBrokenContext),
     analytics: postHogClient(context.get(siteContext), context.get(userContext)?.id ?? null),
+    // The marketing homepage, for the error page.
+    zippitry: marketingUrls(request.url, env.ROOT_DOMAIN).home,
   };
 }
 
@@ -105,19 +109,26 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-  let message = "Oops!";
-  let details = "An unexpected error occurred.";
+  const zippitry = useRouteLoaderData<typeof loader>("root")?.zippitry;
+  const { pathname } = useLocation();
+  let title = "Something went wrong";
+  let details = "An unexpected error occurred. Try again in a moment.";
   let stack: string | undefined;
+  // This host's own home is no use when it is the page that failed.
+  let homeWorks = pathname !== "/";
 
   if (isRouteErrorResponse(error)) {
     if (error.status === 429) return <TooManyRequests />;
-    message = error.status === 404 ? "404" : "Error";
-    details =
-      error.status === 404 ? "The requested page could not be found." : error.statusText || details;
-    // A suspended creator's site (SPEC §4).
-    if (error.status === 451) {
-      message = "Unavailable";
+    if (error.status === 404) {
+      title = "Page not found";
+      details = "The requested page could not be found.";
+    } else if (error.status === 451) {
+      // A suspended creator's site (SPEC §4): every page of it answers this.
+      title = "Unavailable";
       details = "This page is unavailable.";
+      homeWorks = false;
+    } else {
+      details = error.statusText || details;
     }
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
@@ -125,11 +136,18 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   }
 
   return (
-    <main className="pt-16 p-4 container mx-auto">
-      <h1>{message}</h1>
-      <p>{details}</p>
+    <main className="mx-auto max-w-xl px-4 py-16 sm:px-8">
+      <h1 className="text-4xl font-semibold tracking-tight">{title}</h1>
+      <p className="mt-2 text-muted">{details}</p>
+      {/* Plain links: a fresh load, which also recovers from a broken client state. */}
+      <a
+        href={homeWorks ? "/" : (zippitry ?? "/")}
+        className="mt-6 inline-flex h-10 items-center rounded-md border border-border-strong px-4 text-sm font-medium transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        {homeWorks ? "Go to the home page" : "Go to Zippitry"}
+      </a>
       {stack && (
-        <pre className="w-full p-4 overflow-x-auto">
+        <pre className="mt-8 w-full overflow-x-auto rounded-md bg-subtle p-4 text-sm">
           <code>{stack}</code>
         </pre>
       )}
