@@ -1,4 +1,5 @@
 import { ARTICLES, articlePath } from "~/lib/articles";
+import { comparePath, compareTitle, TOOLS } from "~/lib/comparisons";
 import { SITE_DESCRIPTION } from "~/lib/marketing-meta";
 import { marketingLoader, textFile } from "~/server/marketing";
 
@@ -29,5 +30,10 @@ ${link("Terms", "/terms", "the terms of service")}
 ## Articles
 
 ${ARTICLES.map((a) => link(a.title, articlePath(a.slug), a.description)).join("\n")}
+
+## Comparisons
+
+${link("All tools", "/compare", "Zippitry and other creator tools side by side")}
+${TOOLS.map((t) => link(compareTitle(t), comparePath(t.slug), t.answer)).join("\n")}
 `);
 }

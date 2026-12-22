@@ -9,6 +9,7 @@ const focusRing =
 
 const FOOTER_LINKS = [
   { to: "/blog", label: "Blog" },
+  { to: "/compare", label: "Compare" },
   { to: "/privacy", label: "Privacy" },
   { to: "/terms", label: "Terms" },
 ];
@@ -30,7 +31,7 @@ export function MarketingFooter() {
   );
 }
 
-// The frame of the marketing site's reading pages: the blog and its articles.
+// The frame of the marketing site's reading pages: the blog, its articles and the comparisons.
 export function MarketingFrame({
   signInUrl,
   children,

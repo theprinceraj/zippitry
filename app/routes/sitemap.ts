@@ -1,4 +1,5 @@
 import { ARTICLES, articlePath } from "~/lib/articles";
+import { CHECKED_ON, comparePath, TOOLS } from "~/lib/comparisons";
 import { marketingLoader, textFile } from "~/server/marketing";
 
 import type { Route } from "./+types/sitemap";
@@ -9,6 +10,8 @@ export function loader(args: Route.LoaderArgs) {
     { path: "/" },
     { path: "/blog" },
     ...ARTICLES.map((a) => ({ path: articlePath(a.slug), day: a.updated ?? a.published })),
+    { path: "/compare", day: CHECKED_ON },
+    ...TOOLS.map((t) => ({ path: comparePath(t.slug), day: CHECKED_ON })),
     { path: "/privacy" },
     { path: "/terms" },
   ];

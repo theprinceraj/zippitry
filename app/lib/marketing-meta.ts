@@ -61,6 +61,17 @@ export function articleMeta(
   ];
 }
 
+export const breadcrumbJsonLd = (trail: { name: string; url: string }[]): MetaDescriptor =>
+  jsonLd({
+    "@type": "BreadcrumbList",
+    itemListElement: trail.map(({ name, url }, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name,
+      item: url,
+    })),
+  });
+
 export function homeJsonLd(home: string): MetaDescriptor {
   const publisher = { "@id": `${home}#organization` };
   return jsonLd({
