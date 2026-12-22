@@ -4,7 +4,7 @@ import { data, Form, redirect } from "react-router";
 import { Logo } from "~/components/logo";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { handleFromXUsername, handleProblem } from "~/lib/handle";
+import { claimedHandle, handleFromXUsername, handleProblem } from "~/lib/handle";
 import { cleanDisplayName, DISPLAY_NAME_MAX } from "~/lib/profile";
 import { siteContext } from "~/lib/site";
 import { getDb } from "~/server/db/client";
@@ -25,13 +25,14 @@ function assertOnboarding({ context, request }: Route.LoaderArgs | Route.ActionA
   return user;
 }
 
-// The handle is prefilled from the X username even when that is not a valid handle:
-// the error shows on submit, not before.
+// The handle is prefilled with the name typed on the homepage (`?handle=`), else from the X username,
+// even when that is not a valid handle: the error shows on submit, not before.
 export async function loader(args: Route.LoaderArgs) {
   const user = assertOnboarding(args);
   const username = await findXUsername(getDb(env.DB), user.id);
+  const claimed = claimedHandle(new URL(args.request.url).searchParams);
   return {
-    handle: username ? handleFromXUsername(username) : "",
+    handle: claimed || (username ? handleFromXUsername(username) : ""),
     displayName: user.name ?? "",
   };
 }

@@ -1,6 +1,10 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
+import { Art, type ArtName, Heart } from "~/components/art";
+import { Icon, XIcon } from "~/components/icons";
+import { LockIcon } from "~/components/lock-icon";
+import { LockScene } from "~/components/lock-scene";
 import { Logo } from "~/components/logo";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 
@@ -11,215 +15,238 @@ export const HOME_DESCRIPTION =
 const focusRing =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
-// A plain link: the sign-in page is on another host, app.<root>.
-function CreateButton({ signInUrl }: { signInUrl: string }) {
+// A plain GET form: the sign-in page is on another host, app.<root>, and passes `handle` on to
+// onboarding, which checks it. Works without JavaScript.
+function ClaimForm({ signInUrl, host }: { signInUrl: string; host: string }) {
   return (
-    <a
-      href={signInUrl}
-      className={`inline-flex h-12 items-center rounded-md bg-accent px-5 font-medium text-accent-foreground transition-colors hover:bg-accent/85 ${focusRing}`}
+    <form
+      method="get"
+      action={signInUrl}
+      className="flex max-w-lg flex-col gap-1.5 rounded-2xl border border-border bg-surface p-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring min-[480px]:flex-row min-[480px]:rounded-full"
     >
-      Create your page
-    </a>
+      <label className="flex h-12 min-w-0 items-center pl-4 font-medium min-[480px]:flex-1">
+        <span className="sr-only">Your page's name</span>
+        <input
+          name="handle"
+          placeholder="yourname"
+          maxLength={30}
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          className="field-sizing-content w-[9ch] max-w-[16ch] min-w-[1ch] supports-[field-sizing:content]:w-auto bg-transparent outline-none placeholder:text-muted"
+        />
+        <span className="truncate text-ink">.{host}</span>
+      </label>
+      <button
+        type="submit"
+        className="h-12 rounded-full bg-accent px-6 font-semibold text-accent-foreground transition-colors hover:bg-accent/85"
+      >
+        Claim it
+      </button>
+    </form>
   );
 }
 
-function DemoStep({ step, label, done }: { step: number; label: string; done?: boolean }) {
-  return (
-    <div className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3">
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-subtle text-sm font-medium">
-        {step}
-      </span>
-      <span className="min-w-0 flex-1 text-sm font-medium">{label}</span>
-      {done ? (
-        <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-medium text-success">
-          Done
-        </span>
-      ) : (
-        <span className="rounded-md border border-border-strong px-3 py-1 text-sm font-medium">
-          Open
-        </span>
-      )}
-    </div>
-  );
-}
+const tile = "relative flex flex-col justify-between gap-8 overflow-hidden rounded-2xl p-6";
 
-// A picture of a locked resource and its steps (resource-view.tsx, gates/gate-modal.tsx). Nothing in
-// it works, so it has no real controls and screen readers skip it.
-function Demo() {
+function Tile({
+  title,
+  className,
+  children,
+}: {
+  title: string;
+  className: string;
+  children: ReactNode;
+}) {
   return (
-    <div
-      aria-hidden
-      className="grid items-center gap-6 rounded-xl bg-tint p-4 text-left select-none sm:p-10 md:grid-cols-2 md:gap-10"
-    >
-      <div className="text-tint-ink max-md:px-2 max-md:pt-2">
-        <p className="flex items-center gap-2 text-sm font-medium">
-          <span className="flex size-8 items-center justify-center rounded-full bg-surface text-ink">
-            Y
-          </span>
-          Your name
-          <span className="font-normal">@yourname</span>
-        </p>
-        <p className="mt-5 text-3xl font-semibold tracking-tight">Reel hooks that work</p>
-        <p className="mt-2">The openers I use every week, sorted by mood.</p>
-        <p className="mt-5 rounded-md border border-tint-ink/40 px-3 py-2 text-sm">Locked</p>
-      </div>
-      <div className="rounded-xl border border-border bg-surface p-5 text-ink shadow-card">
-        <p className="text-2xl font-semibold tracking-tight">Unlock in 2 steps</p>
-        <div className="mt-4 grid gap-3">
-          <DemoStep step={1} label="Follow @yourname on Instagram" done />
-          <DemoStep step={2} label="Like the post on Instagram" />
-        </div>
-        <p className="mt-4 inline-flex h-10 items-center rounded-md bg-accent px-4 text-sm font-medium text-accent-foreground opacity-50">
-          Unlock
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
-  return (
-    <li className="flex gap-5 py-6 first:pt-0 last:pb-0">
-      <span aria-hidden className="w-5 shrink-0 text-lg font-semibold text-muted">
-        {number}
-      </span>
-      <div className="min-w-0">
-        <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
-        <p className="mt-1 max-w-prose text-muted">{children}</p>
-      </div>
+    <li className={`${tile} ${className}`}>
+      {children}
+      <h3 className="text-2xl font-semibold tracking-tight">{title}</h3>
     </li>
   );
 }
 
-const SHARE = [
+function ArtTile({ art, title, className }: { art: ArtName; title: string; className: string }) {
+  return (
+    <li className={`relative overflow-hidden rounded-2xl ${className}`}>
+      <Art name={art} className="absolute inset-0 size-full" />
+      <h3 className="absolute bottom-4 left-4 flex items-center gap-2 rounded-full bg-surface px-4 py-2 font-semibold">
+        <LockIcon className="size-4" />
+        {title}
+      </h3>
+    </li>
+  );
+}
+
+const chip = "flex size-14 items-center justify-center rounded-xl bg-surface text-ink";
+
+function Tiles({ signInUrl }: { signInUrl: string }) {
+  return (
+    <ul className="mt-10 grid auto-rows-[minmax(16rem,auto)] gap-4 md:grid-cols-12">
+      <Tile title="Ask for a follow" className="bg-tint text-tint-ink md:col-span-5">
+        <div aria-hidden className="flex flex-wrap gap-2.5">
+          <span className={chip}>
+            <Icon name="instagram" className="size-7" />
+          </span>
+          <span className={chip}>
+            <Icon name="tiktok" className="size-7" />
+          </span>
+          <span className={chip}>
+            <Icon name="youtube" className="size-7" />
+          </span>
+          <span className={chip}>
+            <XIcon className="size-6" />
+          </span>
+        </div>
+      </Tile>
+      <Tile title="Or a like" className="bg-blush md:col-span-3">
+        <Heart className="w-28 rotate-6" />
+      </Tile>
+      <Tile
+        title="Or an email"
+        className="bg-ink text-background md:col-span-4 dark:bg-surface dark:text-ink"
+      >
+        <div aria-hidden className="grid gap-2 text-sm">
+          {["ravi", "noor", "jo"].map((name) => (
+            <span key={name} className="rounded-full bg-background/15 dark:bg-subtle px-4 py-2.5">
+              {name}@example.com
+            </span>
+          ))}
+        </div>
+      </Tile>
+      <Tile title="Prompts with a copy button" className="bg-mint md:col-span-5">
+        <div aria-hidden className="grid gap-4">
+          <p className="text-xl leading-snug font-medium">
+            “Rewrite this caption so the first line makes me stop scrolling.”
+          </p>
+          <span className="flex items-center gap-2 justify-self-start rounded-full bg-surface px-4 py-2 font-semibold">
+            <Icon name="copy" className="size-5" />
+            Copy
+          </span>
+        </div>
+      </Tile>
+      <ArtTile art="film" title="Presets and files" className="md:col-span-4" />
+      <ArtTile art="planner" title="Guides" className="md:col-span-3" />
+      <Tile title="Keep your files in your own storage" className="bg-sun md:col-span-7">
+        <div aria-hidden className="flex items-center gap-3">
+          <span className={chip}>
+            <Icon name="file" className="size-7" />
+          </span>
+          <Icon name="arrow" className="size-7" />
+          <span className={chip}>
+            <LockIcon className="size-7" />
+          </span>
+        </div>
+      </Tile>
+      <li className={`${tile} bg-violet text-[#fff] md:col-span-5`}>
+        <h3 className="text-3xl font-semibold tracking-tight text-balance">
+          Put your first resource up
+        </h3>
+        <a
+          href={signInUrl}
+          className="inline-flex h-12 items-center self-start rounded-full bg-[#7df0c8] px-6 font-semibold text-[#0a2a20] transition-colors hover:bg-[#a5f6da] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff]"
+        >
+          Create your page
+        </a>
+      </li>
+    </ul>
+  );
+}
+
+const QUESTIONS = [
   {
-    title: "Prompts",
-    text: "Each prompt gets its own block with a copy button.",
+    question: "What can I ask people to do?",
+    answer:
+      "Follow you on X, Instagram or TikTok, subscribe on YouTube, like a post on any of them, or leave an email. Use one step or several. Emails go into a list you can export.",
   },
   {
-    title: "Guides",
-    text: "Write with headings, numbered steps, images, video links, tables and code.",
+    question: "What do my visitors need?",
+    answer: "Only the link. They don't need a Zippitry account.",
   },
   {
-    title: "Files",
-    text: "Upload templates, presets, PDFs or zips, and list them for download.",
+    question: "What can I put in a resource?",
+    answer:
+      "Prompts with a copy button, guides with headings, steps, images, video links, tables and code, and files such as templates, presets, PDFs or zips.",
+  },
+  {
+    question: "Where are my files kept?",
+    answer:
+      "Every page starts with 50 MB of trial storage with us. Connect your Cloudflare account and your files move to your own R2 bucket, and new ones go there too. We keep your page's text, avatar and cover images. Cloudflare asks for a card to turn R2 on.",
   },
 ];
 
-const ASK = [
-  { step: "Follow", where: "X, Instagram, TikTok" },
-  { step: "Subscribe", where: "YouTube" },
-  { step: "Like", where: "X, Instagram, TikTok, YouTube" },
-  { step: "Email", where: "Saved to your leads list, which you can export" },
-];
-
-const heading = "text-3xl font-semibold tracking-tight text-balance";
+const heading = "text-4xl font-semibold tracking-tight text-balance sm:text-5xl";
 
 // The marketing site's `/`. `signInUrl` is app.<root>/login and `host` is <root> (SPEC §9).
 export function MarketingHome({ signInUrl, host }: { signInUrl: string; host: string }) {
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-8">
-      <header className="flex items-center justify-between gap-3 py-5">
-        <Logo className="h-10" />
-        <a
-          href={signInUrl}
-          className={`inline-flex h-10 items-center rounded-md border border-border-strong px-4 text-sm font-medium transition-colors hover:bg-subtle ${focusRing}`}
-        >
-          Sign in
-        </a>
-      </header>
+    <>
+      <div className="bg-tint text-tint-ink">
+        <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-5 sm:px-8">
+          <Logo className="h-10" />
+          <a
+            href={signInUrl}
+            className={`inline-flex h-11 items-center rounded-full bg-ink px-5 font-semibold text-background transition-colors hover:bg-ink/85 ${focusRing}`}
+          >
+            Sign in
+          </a>
+        </header>
+      </div>
       <main>
-        <section className="pt-12 text-center sm:pt-20">
-          <h1 className="text-4xl font-semibold tracking-tight min-[400px]:text-5xl sm:text-6xl">
-            <span className="block">Give it away.</span>{" "}
-            <span className="block">Get the follow.</span>
-          </h1>
-          <p className="mx-auto mt-5 mb-8 max-w-xl text-lg text-pretty text-muted">
-            {HOME_DESCRIPTION}
-          </p>
-          <CreateButton signInUrl={signInUrl} />
-          <div className="mt-12 sm:mt-16">
-            <Demo />
-          </div>
-        </section>
-
-        <section className="grid gap-8 pt-20 sm:pt-28 md:grid-cols-[1fr_2fr]">
-          <h2 className={heading}>How it works</h2>
-          <ol className="divide-y divide-border">
-            <Step number={1} title="Claim your handle">
-              Sign in with Google or X and pick a name. Your page lives at{" "}
-              <span className="font-medium break-words text-ink">yourname.{host}</span>.
-            </Step>
-            <Step number={2} title="Make a resource">
-              Write it in the editor, add your files, and choose the steps people do before it
-              opens.
-            </Step>
-            <Step number={3} title="Share the link">
-              Put it in your post or bio. Visitors do the steps and get the resource. They don't
-              need a Zippitry account.
-            </Step>
-          </ol>
-        </section>
-
-        <section className="pt-20 sm:pt-28">
-          <h2 className={heading}>What you can share</h2>
-          <dl className="mt-8 grid gap-6 border-t border-border pt-6 sm:grid-cols-3 sm:gap-10">
-            {SHARE.map(({ title, text }) => (
-              <div key={title}>
-                <dt className="text-lg font-semibold tracking-tight">{title}</dt>
-                <dd className="mt-1 text-muted">{text}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-
-        <section className="mt-20 grid gap-8 rounded-xl bg-subtle p-6 sm:mt-28 sm:p-10 md:grid-cols-2 md:gap-12">
-          <div>
-            <h2 className={heading}>What you can ask for</h2>
-            <p className="mt-4 text-muted">
-              Follows, subscribes and likes are on trust. We open the post or profile, and the
-              visitor comes back and presses Done. Nobody checks that they followed or liked.
-            </p>
-            <p className="mt-3 text-muted">Email addresses are not checked either.</p>
-          </div>
-          <dl className="divide-y divide-border">
-            {ASK.map(({ step, where }) => (
-              <div key={step} className="grid grid-cols-[6rem_1fr] gap-3 py-4 first:pt-0 last:pb-0">
-                <dt className="font-semibold">{step}</dt>
-                <dd className="text-muted">{where}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-
-        <section className="max-w-2xl pt-20 sm:pt-28">
-          <h2 className={heading}>Keep your files in your own storage</h2>
-          <p className="mt-4 text-lg">
-            Connect your Cloudflare account and the files you upload go into your own R2 bucket. We
-            keep your page's text, avatar and cover images.
-          </p>
-          <p className="mt-3 text-muted">
-            You can start without it: every page gets 50&nbsp;MB of trial storage with us, and those
-            files move to your bucket when you connect. Cloudflare asks for a card to turn R2 on.
-          </p>
-        </section>
-
-        <section className="mt-20 flex flex-wrap items-center justify-between gap-6 border-t border-border py-14 sm:mt-28">
-          <h2 className={heading}>Put your first resource up</h2>
-          <CreateButton signInUrl={signInUrl} />
-        </section>
+        <div className="overflow-hidden bg-tint text-tint-ink">
+          <section className="mx-auto grid max-w-6xl items-center gap-10 px-4 pt-8 sm:px-8 lg:grid-cols-[1.15fr_1fr] lg:pt-0">
+            <div>
+              <h1 className="text-5xl leading-none font-bold tracking-tighter min-[400px]:text-6xl sm:text-7xl">
+                <span className="block">Give it away.</span>{" "}
+                <span className="block">Get the follow.</span>
+              </h1>
+              <p className="mt-6 mb-8 max-w-md text-lg text-pretty sm:text-xl">
+                {HOME_DESCRIPTION}
+              </p>
+              <ClaimForm signInUrl={signInUrl} host={host} />
+            </div>
+            <LockScene className="mx-auto w-full max-w-md lg:max-w-none" />
+          </section>
+        </div>
+        <div className="mx-auto max-w-6xl px-4 sm:px-8">
+          <section className="pt-20 sm:pt-24">
+            <h2 className={heading}>Pick what opens it</h2>
+            <Tiles signInUrl={signInUrl} />
+          </section>
+          <section className="grid gap-8 py-20 sm:py-24 lg:grid-cols-[1fr_1.6fr]">
+            <h2 className={heading}>Questions</h2>
+            <div className="divide-y divide-border border-y border-border">
+              {QUESTIONS.map(({ question, answer }) => (
+                <details key={question} className="group">
+                  <summary
+                    className={`flex cursor-pointer list-none items-center justify-between gap-4 rounded-sm py-5 text-lg font-semibold [&::-webkit-details-marker]:hidden ${focusRing}`}
+                  >
+                    {question}
+                    <Icon
+                      name="arrow"
+                      className="size-5 rotate-90 text-muted transition-transform group-open:-rotate-90"
+                    />
+                  </summary>
+                  <p className="max-w-prose pb-6 text-muted">{answer}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+        </div>
       </main>
-      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-border py-6 text-sm text-muted">
-        <nav aria-label="Legal" className="flex gap-5">
-          <Link className={`rounded-sm underline hover:text-ink ${focusRing}`} to="/privacy">
-            Privacy
-          </Link>
-          <Link className={`rounded-sm underline hover:text-ink ${focusRing}`} to="/terms">
-            Terms
-          </Link>
-        </nav>
-        <ThemeToggle />
+      <footer className="mx-auto max-w-6xl px-4 text-sm text-muted sm:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border py-6">
+          <nav aria-label="Legal" className="flex gap-5">
+            <Link className={`rounded-sm underline hover:text-ink ${focusRing}`} to="/privacy">
+              Privacy
+            </Link>
+            <Link className={`rounded-sm underline hover:text-ink ${focusRing}`} to="/terms">
+              Terms
+            </Link>
+          </nav>
+          <ThemeToggle />
+        </div>
       </footer>
-    </div>
+    </>
   );
 }

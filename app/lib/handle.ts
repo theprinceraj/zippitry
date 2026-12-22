@@ -44,3 +44,11 @@ export function isValidHandle(handle: string): boolean {
 export function handleFromXUsername(username: string): string {
   return username.toLowerCase().replaceAll("_", "-");
 }
+
+// The name typed in the homepage's box, carried in the URL through sign-in to onboarding; "" if none.
+// Not validated, like the suggestion above. Cut, so a crafted link cannot carry a long text; by whole
+// characters, because encodeURIComponent throws on half an emoji.
+export function claimedHandle(params: URLSearchParams): string {
+  const name = (params.get("handle") ?? "").trim().toLowerCase();
+  return Array.from(name).slice(0, 30).join("");
+}
