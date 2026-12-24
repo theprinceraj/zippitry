@@ -129,7 +129,7 @@ describe("gateStep on a broken stored link", () => {
 });
 
 describe("the gate modal on /r/:slug", () => {
-  it("lists the gates as numbered steps opening in a new tab, Done only without JS", async () => {
+  it("lists the gates as numbered steps opening in a new tab, Done only as a fallback", async () => {
     const { handle, scope } = await creator();
     await resource(scope, "Guide");
     const res = await visit(handle, "/r/guide");
@@ -147,8 +147,9 @@ describe("the gate modal on /r/:slug", () => {
     );
     expect(html).toContain("Each button opens the page in a new tab. Come back here to unlock.");
     expect(html).not.toMatch(/nobody checks/i);
-    // Only without JS is there a checkbox, and the browser makes every one required.
-    expect(html.replace(/<noscript.*?<\/noscript>/g, "")).not.toContain('name="done"');
+    // Every checkbox is the fallback app.css hides while JS loads; the browser makes each required.
+    expect(html.split('type="checkbox"')).toHaveLength(4);
+    expect(html.split('<label class="done-fallback ')).toHaveLength(4);
     const done = items[2].match(/<input [^>]*>/)![0];
     for (const attr of ['type="checkbox"', 'name="done"', 'value="2"', 'required=""']) {
       expect(done).toContain(attr);

@@ -21,8 +21,9 @@ const plain = "border border-border-strong text-ink hover:bg-subtle";
 // that posts to the page's action, which sets the zp_u cookie and redirects back. The <dialog> is
 // rendered open, so without JS it still shows (non-modal) and its form, links and checkboxes work;
 // once hydrated it reopens as a real modal. With JS a step completes by itself after its link was
-// opened; the Done checkbox exists only without JS. An email step needs JS (Turnstile), and says
-// so without it.
+// opened; until hydration there is a Done checkbox, which app.css shows at once without JS and
+// after 5 s when the scripts have not loaded. An email step needs JS (Turnstile), and says so
+// without it.
 export function GateModal({
   steps,
   siteKey,
@@ -41,7 +42,8 @@ export function GateModal({
   const ref = useRef<HTMLDialogElement>(null);
   const timers = useRef<number[]>([]);
   const titleId = useId();
-  // False in the server's HTML and while hydrating, true after: no-JS visitors keep Unlock enabled.
+  // False in the server's HTML and while hydrating, true after: no-JS visitors keep Unlock enabled
+  // and the Done checkboxes.
   const hydrated = useSyncExternalStore(
     noSubscribe,
     () => true,
@@ -146,8 +148,8 @@ export function GateModal({
                     <span role="status" className="sr-only">
                       {done[i] ? "Step done" : ""}
                     </span>
-                    <noscript className="flex flex-1">
-                      <label className={`${control} ${plain} cursor-pointer`}>
+                    {!hydrated && (
+                      <label className={`done-fallback ${control} ${plain} cursor-pointer`}>
                         <input
                           type="checkbox"
                           name="done"
@@ -157,7 +159,7 @@ export function GateModal({
                         />
                         Done
                       </label>
-                    </noscript>
+                    )}
                   </div>
                 ) : (
                   <span className="text-sm text-muted">Not available yet</span>
