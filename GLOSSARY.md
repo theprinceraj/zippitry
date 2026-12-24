@@ -49,7 +49,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Resolved ambiguity: social gates are honor gates in v1.
 
 ## Honor gate
-- Definition: a gate where we open the platform's follow/like/subscribe page and trust the visitor's "Done" after a short delay.
+- Definition: a gate where we open the platform's follow/like/subscribe page and trust that the visitor did it; the step completes after a short delay.
 - Boundary: never calls a platform API; bypassable by design.
 - Avoid: "verified", "checked" in UI copy for these gates.
 - Resolved ambiguity: YouTube subscribe is also an honor gate (decided 2026-12-12).
@@ -58,7 +58,7 @@ One entry per term: definition, boundaries, one resolved ambiguity. Agents write
 - Definition: the dialog on a locked resource page that lists its gates as numbered steps and posts the unlock.
 - Boundary: shown only while the visitor's `zp_u` does not cover the resource; it never holds gated content.
 - Avoid: "paywall", "popup".
-- Resolved ambiguity: "Done" is the visitor's own claim; the modal never says a step was verified (decided 2026-12-15, #25).
+- Resolved ambiguity: a completed step only means its link was opened (without JavaScript, that the visitor ticked "Done"); the modal never says a step was verified, nor that nobody checks (decided 2026-12-24, #179).
 
 ## Lead
 - Definition: an email address a visitor gave at a resource's email gate; a row in `leads`, owned by the workspace.

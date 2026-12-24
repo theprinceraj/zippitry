@@ -123,7 +123,7 @@ describe("the email step on a locked page", () => {
     expect(html.split(`src="${SCRIPT}"`)).toHaveLength(2);
     expect(html).toMatch(/<input[^>]*type="email"[^>]*name="email"/);
     expect(html).toContain("Saved for Name, who can see and export it.");
-    expect(html).toContain("Nobody checks that it is yours.");
+    expect(html).not.toMatch(/nobody checks/i);
     expect(html).toMatch(/<noscript>.*This step needs JavaScript/);
     // No token yet (and none without JS), so Unlock is off.
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>Unlock</);

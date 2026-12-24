@@ -97,9 +97,9 @@ export async function loader({ context, request, params }: Route.LoaderArgs) {
   );
 }
 
-// The gate modal's post (SPEC §7): every step's Done ticked → the zp_u cookie gains this
+// The gate modal's post (SPEC §7): every link step done → the zp_u cookie gains this
 // resource, then back to the page, which the cookie now unlocks. Honor gates cannot be checked,
-// so the ticks are all the proof there is; the rest guards against posts from elsewhere and
+// so the "done" values are all the proof there is; the rest guards against posts from elsewhere and
 // unlocks the page could never offer. An email step also needs an address and a Turnstile token,
 // and stores a lead; the address goes nowhere else (no log, cookie, URL or response).
 export async function action({ context, request, params }: Route.ActionArgs) {

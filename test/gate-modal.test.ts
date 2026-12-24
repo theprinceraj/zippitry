@@ -129,7 +129,7 @@ describe("gateStep on a broken stored link", () => {
 });
 
 describe("the gate modal on /r/:slug", () => {
-  it("lists the gates as numbered steps opening in a new tab, Done waiting ~3 s", async () => {
+  it("lists the gates as numbered steps opening in a new tab, Done only without JS", async () => {
     const { handle, scope } = await creator();
     await resource(scope, "Guide");
     const res = await visit(handle, "/r/guide");
@@ -145,7 +145,10 @@ describe("the gate modal on /r/:slug", () => {
     expect(items[0]).toContain(
       'href="https://x.com/intent/follow?screen_name=maker" target="_blank" rel="noopener noreferrer"',
     );
-    // Without JS the checkboxes work; the browser makes every one required.
+    expect(html).toContain("Each button opens the page in a new tab. Come back here to unlock.");
+    expect(html).not.toMatch(/nobody checks/i);
+    // Only without JS is there a checkbox, and the browser makes every one required.
+    expect(html.replace(/<noscript.*?<\/noscript>/g, "")).not.toContain('name="done"');
     const done = items[2].match(/<input [^>]*>/)![0];
     for (const attr of ['type="checkbox"', 'name="done"', 'value="2"', 'required=""']) {
       expect(done).toContain(attr);
