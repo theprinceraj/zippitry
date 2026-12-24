@@ -43,7 +43,8 @@ export function creatorSiteUrl(requestUrl: string, rootDomain: string, handle: s
 }
 
 // The marketing homepage and the sign-in page, on the scheme and port of `requestUrl`. On a host
-// outside the root (a PR preview) they are the real ones of ROOT_DOMAIN: previews have no app.<host>.
+// outside the root (a PR preview) they are those of ROOT_DOMAIN. Staging's root is a workers.dev
+// address, which has no app.<root>, so sign-in links there and on previews lead nowhere (SPEC §9).
 export function marketingUrls(requestUrl: string, rootDomain: string) {
   const root = trimDot(rootDomain);
   const home = new URL("/", requestUrl);
