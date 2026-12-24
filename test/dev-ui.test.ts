@@ -67,20 +67,20 @@ describe("/_dev/login", () => {
   it("needs a dev build and ROOT_DOMAIN localhost", () => {
     expect(isDevLoginEnabled({ DEV: true }, "localhost")).toBe(true);
     expect(isDevLoginEnabled({ DEV: false, VITE_DEV_UI: "1" }, "localhost")).toBe(true);
-    expect(isDevLoginEnabled({ DEV: true }, "watching.cv")).toBe(false);
-    expect(isDevLoginEnabled({ DEV: false, VITE_DEV_UI: "1" }, "watching.cv")).toBe(false);
+    expect(isDevLoginEnabled({ DEV: true }, "example.com")).toBe(false);
+    expect(isDevLoginEnabled({ DEV: false, VITE_DEV_UI: "1" }, "example.com")).toBe(false);
     expect(isDevLoginEnabled({ DEV: false }, "localhost")).toBe(false);
   });
 
   it("is a 404 on a dashboard whose ROOT_DOMAIN is not localhost", async () => {
     const original = env.ROOT_DOMAIN;
-    // Simulates the staging config on a dev build.
-    Object.assign(env, { ROOT_DOMAIN: "watching.cv" });
+    // Simulates a deployed config on a dev build.
+    Object.assign(env, { ROOT_DOMAIN: "example.com" });
     try {
       // /_dev/ui still answers, so the host is the dashboard and only the runtime guard says no.
-      expect((await exports.default.fetch("http://app.watching.cv/_dev/ui")).status).toBe(200);
-      expect((await exports.default.fetch("http://app.watching.cv/_dev/login")).status).toBe(404);
-      const html = await (await exports.default.fetch("http://app.watching.cv/login")).text();
+      expect((await exports.default.fetch("http://app.example.com/_dev/ui")).status).toBe(200);
+      expect((await exports.default.fetch("http://app.example.com/_dev/login")).status).toBe(404);
+      const html = await (await exports.default.fetch("http://app.example.com/login")).text();
       expect(html).not.toContain("/_dev/login");
     } finally {
       Object.assign(env, { ROOT_DOMAIN: original });

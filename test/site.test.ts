@@ -11,7 +11,7 @@ describe("routeHost", () => {
     expect(routeHost("localhost", "localhost")).toEqual(
       site({ kind: "marketing", offRoot: false }),
     );
-    expect(routeHost("watching.cv", "watching.cv")).toEqual(
+    expect(routeHost("example.com", "example.com")).toEqual(
       site({ kind: "marketing", offRoot: false }),
     );
   });
@@ -25,7 +25,7 @@ describe("routeHost", () => {
     expect(routeHost("shara.localhost", "localhost")).toEqual(
       site({ kind: "creator", handle: "shara" }),
     );
-    expect(routeHost("its-shara-ai.watching.cv", "watching.cv")).toEqual(
+    expect(routeHost("its-shara-ai.example.com", "example.com")).toEqual(
       site({ kind: "creator", handle: "its-shara-ai" }),
     );
   });
@@ -34,7 +34,7 @@ describe("routeHost", () => {
     expect(routeHost("shara.localhost.", "localhost")).toEqual(
       site({ kind: "creator", handle: "shara" }),
     );
-    expect(routeHost("SHARA.Watching.CV", "watching.cv.")).toEqual(
+    expect(routeHost("SHARA.Example.COM", "example.com.")).toEqual(
       site({ kind: "creator", handle: "shara" }),
     );
   });
@@ -73,11 +73,18 @@ describe("routeHost", () => {
   });
 
   it("serves marketing on hosts outside the root (workers.dev, previews)", () => {
-    expect(routeHost("pr-6-zippitry-staging.acme.workers.dev", "watching.cv")).toEqual(
+    expect(routeHost("pr-6-zippitry-staging.acme.workers.dev", "example.com")).toEqual(
       site({ kind: "marketing", offRoot: true }),
     );
+    // A preview of staging: its host only shares the suffix of staging's own workers.dev address.
+    expect(
+      routeHost(
+        "pr-6-zippitry-staging.zippitry.workers.dev",
+        "zippitry-staging.zippitry.workers.dev",
+      ),
+    ).toEqual(site({ kind: "marketing", offRoot: true }));
     // A look-alike suffix is not a subdomain.
-    expect(routeHost("evilwatching.cv", "watching.cv")).toEqual(
+    expect(routeHost("evilexample.com", "example.com")).toEqual(
       site({ kind: "marketing", offRoot: true }),
     );
   });
