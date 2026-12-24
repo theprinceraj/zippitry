@@ -37,8 +37,8 @@ export function GatesPanel({ drafts, errors, notice }: GatesPanelProps) {
       </h2>
       <p className="text-sm text-muted">
         Visitors complete every step, in order, to unlock this resource. Follow and like steps are
-        honor gates: they open the post or profile and trust the visitor to press Done. Nobody
-        checks that the visitor followed or liked.
+        honor gates: they open the post or profile and trust the visitor. Nobody checks that the
+        visitor followed or liked.
       </p>
       {errors.form && <p className="text-sm text-danger">{errors.form}</p>}
       {notice && (

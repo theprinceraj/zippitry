@@ -108,6 +108,28 @@
   }
 }
 
+/* The gate modal's Done checkbox (gate-modal.tsx), for pages whose scripts never ran. Hydration
+   removes it, so with JS it takes no space and stays hidden for the first 5 s. */
+.done-fallback {
+  animation: done-fallback 1ms 5s backwards;
+}
+@media (scripting: none) {
+  .done-fallback {
+    animation: none;
+  }
+}
+@keyframes done-fallback {
+  from,
+  to {
+    visibility: hidden;
+    max-width: 0;
+    margin-left: -0.5rem;
+    padding: 0;
+    border-width: 0;
+    overflow: hidden;
+  }
+}
+
 @layer base {
   /* Keeps what has keyboard focus from sitting behind the bar (gate-modal.tsx). */
   html:has([data-unlock-bar]) {

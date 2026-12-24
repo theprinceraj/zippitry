@@ -11,7 +11,7 @@ export function EmailStep({ creatorName, ...turnstile }: EmailStepProps) {
     <div className="grid w-full grid-cols-1 gap-3">
       <Input
         label="Email address"
-        hint={`Saved for ${creatorName}, who can see and export it. Nobody checks that it is yours.`}
+        hint={`Saved for ${creatorName}, who can see and export it.`}
         type="email"
         name="email"
         autoComplete="email"

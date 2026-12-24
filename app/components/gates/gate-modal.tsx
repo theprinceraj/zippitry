@@ -6,12 +6,12 @@ import { Button } from "~/components/ui/button";
 import { EmailStep } from "./email-step";
 import { type GateStep, isStepAvailable } from "./steps";
 
-// How long after a step's link is opened its Done unlocks (SPEC §7: about 3 s).
+// How long after a step's link is opened the step completes (SPEC §7: about 3 s).
 export const DONE_DELAY_MS = 3000;
 
 const noSubscribe = () => () => {};
 
-// A step's Open link and Done box. The accent marks the one to press next.
+// A step's Open link and, without JS, its Done box. The accent marks the link to press next.
 const control =
   "flex h-11 flex-1 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium transition-colors";
 const next = "bg-accent text-accent-foreground hover:bg-accent/85";
@@ -20,8 +20,10 @@ const plain = "border border-border-strong text-ink hover:bg-subtle";
 // The gate modal on a locked `/r/:slug` (SPEC §7, §8): the gates as numbered steps and one form
 // that posts to the page's action, which sets the zp_u cookie and redirects back. The <dialog> is
 // rendered open, so without JS it still shows (non-modal) and its form, links and checkboxes work;
-// once hydrated it reopens as a real modal and each Done waits until its link was opened. An
-// email step needs JS (Turnstile), and says so without it.
+// once hydrated it reopens as a real modal. With JS a step completes by itself after its link was
+// opened; until hydration there is a Done checkbox, which app.css shows at once without JS and
+// after 5 s when the scripts have not loaded. An email step needs JS (Turnstile), and says so
+// without it.
 export function GateModal({
   steps,
   siteKey,
@@ -40,13 +42,13 @@ export function GateModal({
   const ref = useRef<HTMLDialogElement>(null);
   const timers = useRef<number[]>([]);
   const titleId = useId();
-  // False in the server's HTML and while hydrating, true after: no-JS visitors keep every control.
+  // False in the server's HTML and while hydrating, true after: no-JS visitors keep Unlock enabled
+  // and the Done checkboxes.
   const hydrated = useSyncExternalStore(
     noSubscribe,
     () => true,
     () => false,
   );
-  const [ready, setReady] = useState<boolean[]>(() => steps.map(() => false));
   const [done, setDone] = useState<boolean[]>(() => steps.map(() => false));
   // Turnstile has issued a token that is still good.
   const [hasToken, setHasToken] = useState(false);
@@ -62,19 +64,19 @@ export function GateModal({
     dialog.close();
     dialog.showModal();
   }, []);
-  // A navigation away (or to another resource) must not leave Done timers behind.
+  // A navigation away (or to another resource) must not leave step timers behind.
   useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
 
   const opened = (i: number) => {
     onOpenStep(i);
     const timer = window.setTimeout(() => {
-      setReady((prev) => prev.map((value, j) => value || j === i));
+      setDone((prev) => prev.map((value, j) => value || j === i));
     }, DONE_DELAY_MS);
     timers.current.push(timer);
   };
 
   const allDone = steps.every((step, i) => step.type === "email" || done[i]);
-  // The step to do next: the first link without its Done, then the email address.
+  // The step to do next: the first link not yet completed, then the email address.
   const nextLink = steps.findIndex((step, i) => step.type === "link" && !done[i]);
   const current = nextLink === -1 ? steps.findIndex((step) => step.type === "email") : nextLink;
   return (
@@ -106,8 +108,7 @@ export function GateModal({
         </h2>
         {hasLinks && (
           <p className="mt-2 text-sm text-ink">
-            Each button opens the page in a new tab. Nobody checks that you followed or liked: come
-            back and press Done.
+            Each button opens the page in a new tab. Come back here to unlock.
           </p>
         )}
         <Form method="post" className="mt-4 grid grid-cols-1 gap-4">
@@ -139,28 +140,26 @@ export function GateModal({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => opened(i)}
-                      className={`${control} ${i === current && !ready[i] ? next : plain} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
+                      className={`${control} ${i === current ? next : plain} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
                     >
                       Open
                     </a>
-                    <label
-                      className={`${control} has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring ${done[i] ? "bg-success-soft text-success" : i === current && ready[i] ? next : plain} ${hydrated && !ready[i] ? "pointer-events-none opacity-50" : "cursor-pointer"}`}
-                    >
-                      <input
-                        type="checkbox"
-                        name="done"
-                        value={i}
-                        required
-                        checked={done[i]}
-                        disabled={hydrated && !ready[i]}
-                        onChange={(event) => {
-                          const { checked } = event.target;
-                          setDone((prev) => prev.map((value, j) => (j === i ? checked : value)));
-                        }}
-                        className={`size-4 focus-visible:outline-none ${done[i] ? "accent-success" : "accent-accent"}`}
-                      />
-                      Done
-                    </label>
+                    {done[i] && <input type="hidden" name="done" value={i} />}
+                    <span role="status" className="sr-only">
+                      {done[i] ? "Step done" : ""}
+                    </span>
+                    {!hydrated && (
+                      <label className={`done-fallback ${control} ${plain} cursor-pointer`}>
+                        <input
+                          type="checkbox"
+                          name="done"
+                          value={i}
+                          required
+                          className="size-4 accent-accent"
+                        />
+                        Done
+                      </label>
+                    )}
                   </div>
                 ) : (
                   <span className="text-sm text-muted">Not available yet</span>
